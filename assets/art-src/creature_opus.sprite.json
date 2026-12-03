@@ -1,0 +1,164 @@
+{
+  "id": "creature_opus",
+  "name": "Kora",
+  "concept": "Warm terracotta plush sprite wearing an acorn-beret cap and golden leader badge",
+  "license": "CC-BY-4.0",
+  "size": [
+    16,
+    16
+  ],
+  "directions": [
+    "down",
+    "left",
+    "right",
+    "up"
+  ],
+  "palette": {
+    ".": "#00000000",
+    "K": "#22181A",
+    "O": "#5E2B1F",
+    "A": "#D66335",
+    "B": "#F0924E",
+    "H": "#FFD199",
+    "C": "#FFF3DB",
+    "S": "#E3C598",
+    "G": "#FFD147"
+  },
+  "frames": {
+    "down_idle": {
+      "rows": [
+        "................",
+        ".......OO.......",
+        "....OOOHHOOO....",
+        "...OHHBBBBAAO...",
+        "..OBBBBBBBBAAO..",
+        "..OAAAGGGGAAAO..",
+        ".OOBCCCCCCCCBOO.",
+        ".OBCCKCCCCKCCAO.",
+        ".OACBKCCCCKBCAO.",
+        "..OACCCCCCCSAO..",
+        "..OBBCSGGSCBAO..",
+        "..OBBCCCCCCBAO..",
+        "...OABSSSSBAO...",
+        "...OAAOOOOAAO...",
+        "...KAAK..KAAK...",
+        "...KKKK..KKKK..."
+      ]
+    },
+    "down_step_a": {
+      "base": "down_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": "...OABSSSSBAO...",
+        "13": "...KAAKOOOAAO...",
+        "14": "...KKKK..KAAK...",
+        "15": ".........KKKK..."
+      }
+    },
+    "down_step_b": {
+      "base": "down_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": "...OABSSSSBAO...",
+        "13": "...OAAOOOKAAK...",
+        "14": "...KAAK..KKKK...",
+        "15": "...KKKK........."
+      }
+    },
+    "left_idle": {
+      "rows": [
+        "................",
+        ".......OO.......",
+        "....OOOHHOOO....",
+        "...OHHBBBBAAO...",
+        "..OBBBBBBBBAAO..",
+        "..OGGGGGAAAAAO..",
+        "..OCCCCCCBBAAOO.",
+        "..OCKCCCCBBAAAO.",
+        "..OCKBCCCBBAAAO.",
+        "..OCCCCCCBBOOO..",
+        "..OGGCCCBBBAAO..",
+        "..OCCCCBBBBAAO..",
+        "...OSSBBBAAAO...",
+        "....OOAAAAOO....",
+        "....KAAK.KBAK...",
+        "....KKKK.KKKK..."
+      ]
+    },
+    "left_step_a": {
+      "base": "left_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": "...OSSBBBAAAO...",
+        "13": "...OBBOOOOAAO...",
+        "14": "..KBBK....KAAK..",
+        "15": "..KKKK....KKKK.."
+      }
+    },
+    "left_step_b": {
+      "base": "left_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": "...OSSBBBAAAO...",
+        "13": "...OAAOOOOBBO...",
+        "14": "..KAAK....KBBK..",
+        "15": "..KKKK...KKKK..."
+      }
+    },
+    "right_idle": {
+      "mirror": "left_idle"
+    },
+    "right_step_a": {
+      "mirror": "left_step_a"
+    },
+    "right_step_b": {
+      "mirror": "left_step_b"
+    },
+    "up_idle": {
+      "rows": [
+        "................",
+        ".......OO.......",
+        "....OOOHHOOO....",
+        "...OHHBBBBAAO...",
+        "..OBBBBBBBBAAO..",
+        "..OAAAGGGGAAAO..",
+        ".OOBBBBBBBBAAOO.",
+        ".OBBBBBBBBBAAAO.",
+        ".OABBBBBBBBAAAO.",
+        "..OABBBBBBAAAO..",
+        "..OBBBBGGBBAAO..",
+        "..OBBBBBBBBAAO..",
+        "...OABBBBBAAO...",
+        "...OAAOOOOAAO...",
+        "...KAAK..KAAK...",
+        "...KKKK..KKKK..."
+      ]
+    },
+    "up_step_a": {
+      "base": "up_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": "...OABBBBBAAO...",
+        "13": "...KAAKOOOAAO...",
+        "14": "...KKKK..KAAK...",
+        "15": ".........KKKK..."
+      }
+    },
+    "up_step_b": {
+      "base": "up_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": "...OABBBBBAAO...",
+        "13": "...OAAOOOKAAK...",
+        "14": "...KAAK..KKKK...",
+        "15": "...KKKK........."
+      }
+    }
+  }
+}

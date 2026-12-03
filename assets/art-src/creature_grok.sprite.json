@@ -1,0 +1,165 @@
+{
+  "id": "creature_grok",
+  "name": "Zixi",
+  "concept": "Quick, mischievous berry-violet scout sprite with wide horizontal radar-ears, an asymmetric top tuft, and a golden bandana",
+  "license": "CC-BY-4.0",
+  "size": [
+    16,
+    16
+  ],
+  "directions": [
+    "down",
+    "left",
+    "right",
+    "up"
+  ],
+  "palette": {
+    ".": "#00000000",
+    "K": "#1B1429",
+    "O": "#442266",
+    "B": "#7545B8",
+    "A": "#A472ED",
+    "H": "#DFC7FF",
+    "Y": "#FFD94A",
+    "D": "#CC8B1F",
+    "C": "#FFF4DE",
+    "W": "#FFFFFF"
+  },
+  "frames": {
+    "down_idle": {
+      "rows": [
+        "................",
+        "........OO......",
+        "......OOAO......",
+        "....OOHHAAOO....",
+        ".OOOHHAAAAABOOO.",
+        ".OYHAAAAAAAAHYO.",
+        "..OOAAAAAAAAOO..",
+        "...OAKCCCCKAO...",
+        "...OBKCHHCKBO...",
+        "...OODYYYYDOO...",
+        "...OAADWYDAAO...",
+        "...OABAYYABAO...",
+        "...OBBAAAABBO...",
+        "...OBBO..OBBO...",
+        "...KBBK..KBBK...",
+        "...KKKK..KKKK..."
+      ]
+    },
+    "down_step_a": {
+      "base": "down_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": "...OBBAAAABBO...",
+        "13": "...KBBK..OBBO...",
+        "14": "...KKKK..KBBK...",
+        "15": ".........KKKK..."
+      }
+    },
+    "down_step_b": {
+      "base": "down_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": "...OBBAAAABBO...",
+        "13": "...OBBO..KBBK...",
+        "14": "...KBBK..KKKK...",
+        "15": "...KKKK........."
+      }
+    },
+    "left_idle": {
+      "rows": [
+        "................",
+        "......OO........",
+        "......OAO.......",
+        "....OOHHAOO.....",
+        "...OHHAAAAABOOO.",
+        "..OHAAAAAAAAHYO.",
+        "..OAAAAAAAAAOO..",
+        "..OKCCCAAAAABO..",
+        "..OKCHCAAAAABO..",
+        "...OYYYYDAABOO..",
+        "...OWYDAAAAABOO.",
+        "...OYYAAAAAABBO.",
+        "....OBBAAAABBO..",
+        "....OBO..OBO....",
+        "....KAK..KBK....",
+        "....KKK..KKK...."
+      ]
+    },
+    "left_step_a": {
+      "base": "left_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": "....OBBAAAABBO..",
+        "13": "...OBO....OBO...",
+        "14": "..KAK......KBK..",
+        "15": "..KKK......KKK.."
+      }
+    },
+    "left_step_b": {
+      "base": "left_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": "....OBBAAAABBO..",
+        "13": "...OBO....OBO...",
+        "14": "..KBK......KAK..",
+        "15": "..KKK.....KKK..."
+      }
+    },
+    "right_idle": {
+      "mirror": "left_idle"
+    },
+    "right_step_a": {
+      "mirror": "left_step_a"
+    },
+    "right_step_b": {
+      "mirror": "left_step_b"
+    },
+    "up_idle": {
+      "rows": [
+        "................",
+        "......OO........",
+        "......OAOO......",
+        "....OOAAHHOO....",
+        ".OOOBAAAAAHHOOO.",
+        ".OYHAAAAAAAAHYO.",
+        "..OOAAAAAAAAOO..",
+        "...OAAAAAAAABO..",
+        "...OBAAAAAAABO..",
+        "...OODYYYYDOO...",
+        "...OAADYYDAAO...",
+        "...OABYWWYBAO...",
+        "...OBBAAAABBO...",
+        "...OBBO..OBBO...",
+        "...KBBK..KBBK...",
+        "...KKKK..KKKK..."
+      ]
+    },
+    "up_step_a": {
+      "base": "up_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": "...OBBAAAABBO...",
+        "13": "...KBBK..OBBO...",
+        "14": "...KKKK..KBBK...",
+        "15": ".........KKKK..."
+      }
+    },
+    "up_step_b": {
+      "base": "up_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": "...OBBAAAABBO...",
+        "13": "...OBBO..KBBK...",
+        "14": "...KBBK..KKKK...",
+        "15": "...KKKK........."
+      }
+    }
+  }
+}

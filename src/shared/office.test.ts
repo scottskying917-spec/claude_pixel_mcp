@@ -1,0 +1,60 @@
+import { describe, expect, it } from 'vitest';
+import { OFFICE_HEIGHT, OFFICE_ROWS, OFFICE_WIDTH, OfficeMapError, parseOffice, tileAt } from './office.ts';
+import { MODEL_IDS } from './types.ts';
+
+const office = parseOffice(OFFICE_ROWS);
+const kinds = (y: number) => [...OFFICE_ROWS[y]].map((_, x) => tileAt(office, { x, y })?.kind);
+const replaceAt = (rows: readonly string[], x: number, y: number, ch: string) =>
+  rows.map((row, i) => (i === y ? row.slice(0, x) + ch + row.slice(x + 1) : row));
+
+describe('parseOffice on the shipped map', () => {
+  it('is 20 by 14', () => {
+    expect(OFFICE_ROWS).toHaveLength(OFFICE_HEIGHT);
+    for (const row of OFFICE_ROWS) expect(row).toHaveLength(OFFICE_WIDTH);
+    expect([OFFICE_WIDTH, OFFICE_HEIGHT]).toEqual([20, 14]);
+  });
+
+  it('finds a seat for every model, each with a desk directly below it', () => {
+    expect(Object.keys(office.seats).sort()).toEqual([...MODEL_IDS].sort());
+    for (const id of MODEL_IDS) {
+      const seat = office.seats[id];
+      expect(tileAt(office, seat)).toMatchObject({ kind: 'seat', model: id });
+      expect(tileAt(office, { x: seat.x, y: seat.y + 1 })?.kind).toBe('desk');
+    }
+  });
+
+  it('has outer walls with a door gap at the bottom', () => {
+    expect(kinds(0).every((k) => k === 'wall')).toBe(true);
+    for (let y = 0; y < OFFICE_HEIGHT; y++) {
+      expect(tileAt(office, { x: 0, y })?.kind).toBe('wall');
+      expect(tileAt(office, { x: OFFICE_WIDTH - 1, y })?.kind).toBe('wall');
+    }
+    const bottom = kinds(OFFICE_HEIGHT - 1);
+    expect(bottom).toContain('door');
+    expect(bottom.filter((k) => k !== 'door').every((k) => k === 'wall')).toBe(true);
+  });
+
+  it('has a pantry and a file icon next to a cabinet', () => {
+    const all = OFFICE_ROWS.flatMap((_, y) => kinds(y));
+    expect(all).toContain('pantry_counter');
+    expect(all).toContain('pantry_floor');
+    const fileY = OFFICE_ROWS.findIndex((row) => row.includes('f'));
+    const fileX = OFFICE_ROWS[fileY].indexOf('f');
+    const neighbours = [-1, 1].map((dx) => tileAt(office, { x: fileX + dx, y: fileY })?.kind);
+    expect(neighbours).toContain('cabinet');
+  });
+});
+
+describe('parseOffice rejects bad maps', () => {
+  it.each([
+    ['too few rows', OFFICE_ROWS.slice(1)],
+    ['a short row', OFFICE_ROWS.map((row, y) => (y === 3 ? row.slice(1) : row))],
+    ['an unknown tile', replaceAt(OFFICE_ROWS, 3, 3, 'Z')],
+    ['a missing seat', OFFICE_ROWS.map((row) => row.replace('g', '.'))],
+    ['a second seat for one model', replaceAt(OFFICE_ROWS, 3, 8, 'o')],
+    ['no spawn', OFFICE_ROWS.map((row) => row.replace('@', '.'))],
+    ['two spawns', replaceAt(OFFICE_ROWS, 3, 8, '@')],
+  ])('%s', (_, rows) => {
+    expect(() => parseOffice(rows)).toThrow(OfficeMapError);
+  });
+});

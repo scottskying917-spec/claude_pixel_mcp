@@ -1,0 +1,197 @@
+{
+  "id": "player",
+  "name": "Ren",
+  "concept": "Friendly young office worker in a slate-teal cap, oatmeal-camel trainer jacket, white tee with ID lanyard, charcoal slacks, and crisp sneakers",
+  "license": "CC-BY-4.0",
+  "size": [
+    16,
+    24
+  ],
+  "directions": [
+    "down",
+    "left",
+    "right",
+    "up"
+  ],
+  "palette": {
+    ".": "#00000000",
+    "K": "#1A1D28",
+    "O": "#243447",
+    "T": "#4BA3B5",
+    "D": "#2A6978",
+    "H": "#6E4432",
+    "F": "#FFD7B5",
+    "R": "#F2998D",
+    "J": "#DFB682",
+    "S": "#B3834F",
+    "W": "#F5F7FA",
+    "P": "#3A435C"
+  },
+  "frames": {
+    "down_idle": {
+      "rows": [
+        "................",
+        ".....OOOOOO.....",
+        "...OOTTTTTTOO...",
+        "..OOTTTWWTTTOO..",
+        "..OTTTTTTTTTTO..",
+        "..ODDDDDDDDDDO..",
+        "..OHHFFFFFFHHO..",
+        "..OHFFFFFFFFHO..",
+        "..OHFKFFFFKFHO..",
+        "..OHRKFFFFKRHO..",
+        "...OHFFFFFFHO...",
+        "....OOFFFFOO....",
+        "..OOJWWTTWWJOO..",
+        ".OJJJWWTTWWJJSO.",
+        ".OJSJWWTTWWJSJO.",
+        ".OJSJWWDDWWJSJO.",
+        ".OFSJWWDDWWJSFO.",
+        "..OOSJWWWWJSOO..",
+        "...OJJSSSSJJO...",
+        "...OPPPPPPPPO...",
+        "...OPPPOOPPPO...",
+        "...OPPO..OPPO...",
+        "...KWWK..KWWK...",
+        "...KKKK..KKKK..."
+      ]
+    },
+    "down_step_a": {
+      "base": "down_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 18,
+      "patch": {
+        "19": "...OPPPPPPPPO...",
+        "20": "...OPPPOOPPPO...",
+        "21": "...KWWK..OPPO...",
+        "22": "...KKKK..KWWK...",
+        "23": ".........KKKK..."
+      }
+    },
+    "down_step_b": {
+      "base": "down_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 18,
+      "patch": {
+        "19": "...OPPPPPPPPO...",
+        "20": "...OPPPOOPPPO...",
+        "21": "...OPPO..KWWK...",
+        "22": "...KWWK..KKKK...",
+        "23": "...KKKK........."
+      }
+    },
+    "left_idle": {
+      "rows": [
+        "................",
+        ".....OOOOOO.....",
+        "...OOTTTTTTOO...",
+        "..OWWTTTTTTTOO..",
+        ".OODTTTTTTTTTO..",
+        ".OODDDDDDDDHHO..",
+        "...OFFFFFHHHHO..",
+        "...OFFFFFHHHHO..",
+        "...OFKFFFHHHHO..",
+        "...OFKRFFHHHHO..",
+        "...OFFFFFHHHOO..",
+        "....OOFFFOHOO...",
+        "...OOWTJJJJOO...",
+        "...OWTTJJJJSO...",
+        "...OWTDJJSJSO...",
+        "...OWDDJJSJSO...",
+        "...OOWDJFSJSO...",
+        "...OOWJJJJSSO...",
+        "...OOJJJJSSOO...",
+        "....OPPPPPPO....",
+        "....OPPPPPPO....",
+        "....OPPOPPPO....",
+        "....KWTKKWDK....",
+        "....KKKKKKKK...."
+      ]
+    },
+    "left_step_a": {
+      "base": "left_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 18,
+      "patch": {
+        "19": "....OPPPPPPO....",
+        "20": "...OPPPOPPPPO...",
+        "21": "..OPPO....OPPO..",
+        "22": "..KWTK....KWDK..",
+        "23": "..KKKK....KKK..."
+      }
+    },
+    "left_step_b": {
+      "base": "left_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 18,
+      "patch": {
+        "19": "....OPPPPPPO....",
+        "20": "...OPPPOPPPPO...",
+        "21": "..OPPO....OPPO..",
+        "22": "..KWDK....KWTK..",
+        "23": "...KKK....KKKK.."
+      }
+    },
+    "right_idle": {
+      "mirror": "left_idle"
+    },
+    "right_step_a": {
+      "mirror": "left_step_a"
+    },
+    "right_step_b": {
+      "mirror": "left_step_b"
+    },
+    "up_idle": {
+      "rows": [
+        "................",
+        ".....OOOOOO.....",
+        "...OOTTTTTTOO...",
+        "..OOTTTTTTTTOO..",
+        "..OTTTTTTTTTTO..",
+        "..ODDDWWWWDDDO..",
+        "..OHHHHHHHHHHO..",
+        "..OHHHHHHHHHHO..",
+        "..OHHHHHHHHHHO..",
+        "..OHHHHHHHHHHO..",
+        "...OHHHHHHHHO...",
+        "....OOHHHHOO....",
+        "..OOJJJJJJJJOO..",
+        ".OJJJJJJJJJJJSO.",
+        ".OJSJJJJJJJJSJO.",
+        ".OJSJJJJJJJJSJO.",
+        ".OFSJJSSSSJJSFO.",
+        "..OOSJJJJJJSOO..",
+        "...OJJSSSSJJO...",
+        "...OPPPPPPPPO...",
+        "...OPPPOOPPPO...",
+        "...OPPO..OPPO...",
+        "...KWWK..KWWK...",
+        "...KKKK..KKKK..."
+      ]
+    },
+    "up_step_a": {
+      "base": "up_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 18,
+      "patch": {
+        "19": "...OPPPPPPPPO...",
+        "20": "...OPPPOOPPPO...",
+        "21": "...KWWK..OPPO...",
+        "22": "...KKKK..KWWK...",
+        "23": ".........KKKK..."
+      }
+    },
+    "up_step_b": {
+      "base": "up_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 18,
+      "patch": {
+        "19": "...OPPPPPPPPO...",
+        "20": "...OPPPOOPPPO...",
+        "21": "...OPPO..KWWK...",
+        "22": "...KWWK..KKKK...",
+        "23": "...KKKK........."
+      }
+    }
+  }
+}

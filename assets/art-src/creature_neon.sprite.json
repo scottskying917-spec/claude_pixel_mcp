@@ -1,0 +1,165 @@
+{
+  "id": "creature_neon",
+  "name": "Prizu",
+  "concept": "Luminous electric-cyan lantern sprite with twin glowing orb-antennae and a bright chest core",
+  "license": "CC-BY-4.0",
+  "size": [
+    16,
+    16
+  ],
+  "directions": [
+    "down",
+    "left",
+    "right",
+    "up"
+  ],
+  "palette": {
+    ".": "#00000000",
+    "K": "#161E2E",
+    "O": "#1A5E7A",
+    "B": "#29A8D9",
+    "A": "#5CE8EE",
+    "H": "#C4FCFF",
+    "W": "#FFFFFF",
+    "Y": "#FFE066",
+    "D": "#D99B26",
+    "P": "#FF9EB5"
+  },
+  "frames": {
+    "down_idle": {
+      "rows": [
+        "................",
+        "...DD......DD...",
+        "..DWYD....DWYD..",
+        "...DO.OOOO.OD...",
+        "..OOHHHHHHHHOO..",
+        "..OHHAAAAAAABO..",
+        "..OHAAAAAAAAAO..",
+        "..OAAKAAAAKAAO..",
+        "..OAPKAAAAKPAO..",
+        "...OABAAAABAO...",
+        "...OAAYWWYAAO...",
+        "...OABAYYABAO...",
+        "....OBBBBBBO....",
+        "....OBO..OBO....",
+        "....KAK..KAK....",
+        "....KKK..KKK...."
+      ]
+    },
+    "down_step_a": {
+      "base": "down_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": "....OBBBBBBO....",
+        "13": "....KAK..OBO....",
+        "14": "....KKK..KAK....",
+        "15": ".........KKK...."
+      }
+    },
+    "down_step_b": {
+      "base": "down_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": "....OBBBBBBO....",
+        "13": "....OBO..KAK....",
+        "14": "....KAK..KKK....",
+        "15": "....KKK........."
+      }
+    },
+    "left_idle": {
+      "rows": [
+        "................",
+        "....DD...DD.....",
+        "...DWYD.DWYD....",
+        "....DOOOODO.....",
+        "...OOHHHHHHOO...",
+        "..OHHAAAAAAABO..",
+        "..OHAAAAAAAAAO..",
+        "..OAKAAAAAAABO..",
+        "..OAKPAAAAAABO..",
+        "...OAAAAAAAABO..",
+        "...OWYAAAAABBO..",
+        "...OYYAAAAABBO..",
+        "....OABBBBBO....",
+        "....OBO.OBO.....",
+        "....KAK.KBK.....",
+        "....KKK.KKK....."
+      ]
+    },
+    "left_step_a": {
+      "base": "left_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": "....OABBBBBO....",
+        "13": "...OBO...OBO....",
+        "14": "..KAK.....KBK...",
+        "15": "..KKK.....KKK..."
+      }
+    },
+    "left_step_b": {
+      "base": "left_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": "....OABBBBBO....",
+        "13": "...OBO...OBO....",
+        "14": "..KBK.....KAK...",
+        "15": "..KKK....KKK...."
+      }
+    },
+    "right_idle": {
+      "mirror": "left_idle"
+    },
+    "right_step_a": {
+      "mirror": "left_step_a"
+    },
+    "right_step_b": {
+      "mirror": "left_step_b"
+    },
+    "up_idle": {
+      "rows": [
+        "................",
+        "...DD......DD...",
+        "..DWYD....DWYD..",
+        "...DO.OOOO.OD...",
+        "..OOHHHHHHHHOO..",
+        "..OHAAAAAAAAAO..",
+        "..OAAAAAAAAABO..",
+        "..OAAAHHHAAABO..",
+        "..OAAAHHHAAABO..",
+        "...OABAAAABAO...",
+        "...OAABHHBAAO...",
+        "...OABBBBBBAO...",
+        "....OBBBBBBO....",
+        "....OBO..OBO....",
+        "....KAK..KAK....",
+        "....KKK..KKK...."
+      ]
+    },
+    "up_step_a": {
+      "base": "up_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": "....OBBBBBBO....",
+        "13": "....KAK..OBO....",
+        "14": "....KKK..KAK....",
+        "15": ".........KKK...."
+      }
+    },
+    "up_step_b": {
+      "base": "up_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": "....OBBBBBBO....",
+        "13": "....OBO..KAK....",
+        "14": "....KAK..KKK....",
+        "15": "....KKK........."
+      }
+    }
+  }
+}

@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>像素辦公室可行性評估</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&family=Press+Start+2P&display=swap" rel="stylesheet">
+<style>
+/* VOICE work document with a game-world wink: decision first, every fact kept
+   IDEA an RPG game screen plus its printed manual: blue message windows carry the key calls
+   PICTURE a pixel office mock: original creatures at desks, the player facing Neon, Grok red, Sonnet at the door
+   COLOUR RPG window blue field on top, white (night #12141c) below, quota red, wood floor inside the scene
+   TYPE Noto Sans TC 900/700/400, Press Start 2P only for option letters
+   LAYOUT laptop: title across, game screen left with dialog + cast column right; phone: title, screen, dialog, cast */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#12141c);--ink:light-dark(#1a1d29,#e9eaf2);--mute:light-dark(#596075,#a6abbd);--line:light-dark(#e2e5ee,#2b3040);--panel:light-dark(#f3f5fb,#1a1e2b);--blue:#2a3fb8;--blue2:light-dark(#2a3fb8,#8ea0ff);--red:#e5484d;--ok:#3fa7ff;--amber:#f5a623}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 "Noto Sans TC",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+a{color:var(--blue2)}
+h1,h2,h3{line-height:1.15;letter-spacing:-.01em;text-wrap:balance;margin:0}
+h1{font-size:clamp(30px,4.2vw,48px);font-weight:900}
+h2{font-size:clamp(24px,2.6vw,32px);font-weight:900;margin-bottom:14px}
+h3{font-size:18px;font-weight:700;margin:0 0 6px}
+p{margin:0 0 12px;max-width:70ch}
+.top{background:var(--blue);color:#fff;padding-bottom:clamp(24px,3vw,40px)}
+.top a{color:#fff}
+.lead{font-size:17px;max-width:76ch;margin:14px 0 22px;color:#e6eaff}
+.game{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:900px){.game{grid-template-columns:minmax(0,1.85fr) minmax(0,1fr);align-items:stretch}}
+.screen{border:4px solid #fff;outline:3px solid #0d1447;background:#0d1447;aspect-ratio:320/150;image-rendering:pixelated}
+.screen svg{display:block;width:100%;height:100%}
+.side{display:grid;gap:12px;align-content:start}
+.win{background:linear-gradient(#22339f,#0f1a5e);color:#fff;border:3px solid #fff;outline:2px solid #0d1447;border-radius:6px;padding:14px 16px;position:relative}
+.win b{color:#ffd166}
+.win .more{position:absolute;right:12px;bottom:6px;font-size:12px;color:#ffd166}
+.cast{list-style:none;margin:0;padding:0;display:grid;gap:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(min-width:900px){.cast{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:420px){.cast{grid-template-columns:minmax(0,1fr)}}
+.cast li{display:grid;grid-template-columns:44px minmax(0,1fr);gap:10px;align-items:center;background:#3550cf;border-radius:6px;padding:8px 10px}
+.cast svg{width:40px;height:36px;shape-rendering:crispEdges}
+.cast strong{display:block;font-size:15px}
+.cast span{font-size:13px;color:#dfe4ff;display:block;line-height:1.4}
+.dot{display:inline-block;width:9px;height:9px;margin-right:6px;vertical-align:1px}
+.note{font-size:13px;color:#cdd5ff;margin:12px 0 0}
+nav.toc{display:flex;gap:6px;padding:10px max(5vw,16px);border-bottom:1px solid var(--line);background:var(--bg);overflow-x:auto}
+nav.toc a{flex:none;text-decoration:none;color:var(--ink);font-size:14px;padding:8px 12px;border-radius:4px;background:var(--panel)}
+nav.toc a:hover,nav.toc a:focus-visible{background:var(--blue);color:#fff;outline:none}
+@media(min-width:900px){nav.toc{position:sticky;top:0;z-index:5}}
+section.band+section.band{border-top:1px solid var(--line)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)}
+th{font-weight:700;background:var(--panel)}
+td.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.letter{font-family:"Press Start 2P",monospace;font-size:14px}
+.pick{background:color-mix(in srgb,var(--blue) 12%,transparent)}
+th.pick{background:var(--blue);color:#fff}
+.tag{display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:3px;background:var(--blue);color:#fff;margin-left:6px;vertical-align:2px}
+.ok{color:light-dark(#1d7a52,#5fd39b);font-weight:700;white-space:nowrap}
+.warn{color:light-dark(#a86400,#f5b94a);font-weight:700;white-space:nowrap}
+.key{background:color-mix(in srgb,var(--red) 10%,transparent);border-left:4px solid var(--red);padding:2px 8px;display:block;margin-top:6px}
+.cols{display:grid;gap:20px 32px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:800px){.cols{grid-template-columns:repeat(2,minmax(0,1fr))}}
+ul.px{list-style:none;padding:0;margin:0}
+ul.px li{position:relative;padding-left:20px;margin:0 0 10px}
+ul.px li::before{content:"";position:absolute;left:2px;top:.62em;width:8px;height:8px;background:var(--blue2)}
+.src{font-size:13px;color:var(--mute)}
+.gap{margin-top:22px}
+.decide{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:800px){.decide{grid-template-columns:repeat(2,minmax(0,1fr))}}
+fieldset{border:0;margin:0;padding:0}
+legend{font-weight:700;margin-bottom:6px;color:#ffd166}
+label.opt{display:flex;gap:10px;align-items:center;min-height:44px;padding:4px 8px;border-radius:4px;cursor:pointer}
+label.opt:hover{background:#ffffff1a}
+label.opt input{width:18px;height:18px;accent-color:#ffd166;flex:none}
+#out{background:#0b1240;border:2px dashed #8ea0ff;padding:12px;margin:14px 0 10px;white-space:pre-wrap;font:15px/1.6 "Noto Sans TC",sans-serif;color:#fff}
+button{font:700 16px "Noto Sans TC",sans-serif;min-height:44px;padding:8px 18px;border:3px solid #fff;background:#ffd166;color:#1a1d29;border-radius:4px;cursor:pointer}
+button:focus-visible,label.opt:focus-within{outline:3px solid #ffd166;outline-offset:2px}
+#st{margin-left:12px;font-size:14px;color:#dfe4ff}
+footer{background:var(--blue);color:#dfe4ff;font-size:13px}
+footer p{max-width:none}
+.bob{animation:bob 1s steps(2) infinite}
+@keyframes bob{50%{transform:translateY(-2px)}}
+@media(prefers-reduced-motion:reduce){.bob{animation:none}}
+@media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:6.5em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:6em;margin-inline-start:-6.5em;white-space:normal;color:var(--mute);font-size:13px}.stack td:empty{display:none}.stack td.num{text-align:start}.pick{background:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band top">
+<div class="wrap">
+<h1>像素 RPG 多模型介面：可行，推薦方案 A</h1>
+<p class="lead">所有模型的工作狀態和額度都拿得到，我都實測過了。網路上已經有一批類似作品，但沒有一個同時做到這四點：認得 agy 和 grok、玩家可以走動查看、額度用完變紅、以 Windows 為主。推薦的做法是用一個執行檔同時開 Windows Terminal 和一個獨立的像素視窗。</p>
+<div class="game">
+<div class="screen"><svg id="scene" viewBox="0 0 320 150" shape-rendering="crispEdges" role="img" aria-label="像素辦公室示意：玩家角色 Opus 站在 Neon 面前，Neon 正在搜尋，Grok 因額度用完變成紅色，Sonnet 從門口走進來"></svg></div>
+<div class="side">
+<div class="win"><b>Neon</b>（Gemini 4 Neon）<br>正在用 Google 搜尋「pixel agent office」…已經 2 分 14 秒<br>Gemini 額度：5 小時剩 90%，每週剩 91%<span class="more">▼</span></div>
+<ul class="cast">
+<li><svg viewBox="0 0 10 9" data-spr="opus" aria-hidden="true"></svg><div><strong>Opus 5.5</strong><span>主控，由你操控的角色<br>額度：Claude Code 自己的 5 小時／7 天</span></div></li>
+<li><svg viewBox="0 0 10 9" data-spr="neon" aria-hidden="true"></svg><div><strong>Neon</strong><span><i class="dot" style="background:var(--ok)"></i>Google 搜尋、程式碼審查</span></div></li>
+<li><svg viewBox="0 0 10 9" data-spr="grok" aria-hidden="true"></svg><div><strong>Grok</strong><span><i class="dot" style="background:var(--red)"></i>X 搜尋；額度用完時變紅並顯示重置倒數</span></div></li>
+<li><svg viewBox="0 0 10 9" data-spr="sonnet" aria-hidden="true"></svg><div><strong>Sonnet</strong><span>審查備援子代理，被叫用時從門口走進來</span></div></li>
+</ul>
+</div>
+</div>
+<p class="note">示意畫面：角色都是原創生物；Neon 的任務內容和 Grok 變紅是範例，額度百分比是 2026-12-03 實測值。目前還沒寫任何程式。</p>
+</div>
+</header>
+
+<nav class="toc" aria-label="章節">
+<a href="#options">四種做法</a><a href="#data">資料來源</a><a href="#projects">類似專案</a><a href="#improve">可優化</a><a href="#tech">技術細節</a><a href="#conflicts">說法不一致</a><a href="#side">旁支發現</a><a href="#decide">待你決定</a>
+</nav>
+
+<section class="band" id="options"><div class="wrap">
+<h2>推薦 A：原生終端機加獨立像素視窗</h2>
+<p>你主要用中文打字，B 和 D 內嵌終端機的輸入法 bug 每天都會碰到；C 在 Windows Terminal 裡只能用字元格拼像素，畫質不夠。</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>項目</th><th class="pick"><span class="letter">A</span> 推薦</th><th><span class="letter">B</span></th><th><span class="letter">C</span></th><th><span class="letter">D</span></th></tr></thead>
+<tbody id="optRows"></tbody>
+</table></div>
+</div></section>
+
+<section class="band" id="data"><div class="wrap">
+<h2>四個角色的狀態都拿得到，只有 Grok 的額度要事後偵測</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>角色</th><th>正在做什麼</th><th>額度（決定變不變紅）</th><th>驗證</th></tr></thead>
+<tbody id="dataRows"></tbody>
+</table></div>
+<p class="gap">另外，<code>.ai/STATE.md</code> 的「額度」區塊（<code>exhausted_at</code>、<code>resets_at</code>）也會直接讓對應的角色變紅，並顯示重置倒數。</p>
+<p>要注意的是：Neon 和 Grok 常在背景執行，而背景執行時 Claude Code 在<strong>啟動當下</strong>就回報「完成」，所以真正的結束時間要另外監看輸出檔。</p>
+</div></section>
+
+<section class="band" id="projects"><div class="wrap">
+<h2>現成作品不少，沒有一個同時做到這四點</h2>
+<p>星數與授權已用 GitHub API 核對（2026-12-03）。</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>專案</th><th>形式</th><th>星數</th><th>授權</th><th>值得借鏡</th></tr></thead>
+<tbody id="projRows"></tbody>
+</table></div>
+<div class="cols gap">
+<div>
+<h3>X 上的社群作品（社群訊號，未查證 repo）</h3>
+<ul class="px" id="xList"></ul>
+</div>
+<div>
+<h3>社群怎麼說（社群訊號）</h3>
+<ul class="px">
+<li>最受好評的是「一眼看懂」：等你核准時有泡泡和提示音，閒置時有動作，而且完全不花 token。</li>
+<li>最常見的抱怨是「只支援 Claude Code」，Codex、Gemini、Grok 都只出現在 fork 或規劃裡。</li>
+<li>也有人覺得這只是可愛的外皮，沒有提升生產力。</li>
+</ul>
+<div class="win gap"><b>這次需求的獨特之處</b><br>一、認得 agy 和 grok 這種由 Bash 叫起來的外部模型；二、玩家可以操控角色走過去查看；三、額度用完變紅；四、以 Windows 為主。</div>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="improve"><div class="wrap">
+<h2>八個值得借鏡的做法</h2>
+<div class="cols"><ul class="px" id="impA"></ul><ul class="px" id="impB"></ul></div>
+</div></section>
+
+<section class="band" id="tech"><div class="wrap">
+<h2>引擎選 Phaser，美術用 CC0 素材或原創角色</h2>
+<div class="cols">
+<div>
+<h3>Claude Code mod（已讀 2.1.335 的 API 型別檔）</h3>
+<ul class="px">
+<li><code>$.ui.open</code> 可以開面板；終端機寬度 144 欄以上才會自動並排。</li>
+<li><code>Raster</code> 是彩色字元格（最大 512×256），用半格字元拼像素，1 格等於 2 個縱向像素。</li>
+<li><code>Image</code> 能畫真正的點陣圖，但只支援 kitty、Ghostty、iTerm2，<strong>Windows Terminal 只會顯示替代文字</strong>。</li>
+<li><code>ui.key</code> 能接方向鍵，但面板和輸入框會搶焦點。</li>
+<li><code>process.spawn</code> 可以在 session 開始時開啟外部程式，例如像素視窗。</li>
+</ul>
+<h3 class="gap">單一執行檔</h3>
+<ul class="px">
+<li>Electron + xterm.js：做得到單一視窗，但中文輸入法的候選框會跑位（xterm.js #5734、#5839），Claude 畫面還要另外處理閃爍。</li>
+<li>啟動器 + Windows Terminal + 獨立視窗：沒有輸入法和閃爍問題，方向鍵在遊戲視窗自然隔離。</li>
+</ul>
+</div>
+<div>
+<h3>引擎</h3>
+<ul class="px">
+<li>Phaser 3/4：原生支援 Tiled 地圖、相機、碰撞，首選。</li>
+<li>Excalibur 1.0：TypeScript 的替代選項。PixiJS 只負責渲染，其他都要自己做。</li>
+</ul>
+<h3 class="gap">美術與授權</h3>
+<ul class="px">
+<li>LimeZu Modern Office 最精緻，付費後可以用，但不能把原始 PNG 放進公開 repo。</li>
+<li>Kenney、MetroCity 是 CC0，可以自由散布。</li>
+<li>寶可夢官方圖有被任天堂發侵權通知下架的風險（Pokémon Essentials 在 2018 年被下架），所以改用原創生物。</li>
+<li>AI 直接生成的 sprite 容易出現假像素，動畫幀與幀之間也會飄移。改讓 Neon 輸出「調色盤＋文字像素格」，再用腳本轉成 PNG。</li>
+</ul>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="conflicts"><div class="wrap">
+<h2>三方說法不一致的四處</h2>
+<ul class="px">
+<li><strong>mod 能不能做會走動的 RPG</strong>：Neon 說不行。我讀了 API，低畫質版本做得到，只是畫質差，所以 C 不推薦。</li>
+<li><strong>Grok 能不能查額度</strong>：Neon 說沒有指令。實際上 <code>grok usage --json</code> 存在，但目前回報「需要 Grok 背景服務」而跑不起來。</li>
+<li><strong>agy 查額度的寫法</strong>：Neon 給的 <code>--print /usage</code> 是錯的，正確的是 <code>agy usage --json</code>。</li>
+<li><strong>Claw-Empire 的星數</strong>：Neon 寫 713，GitHub API 實際是 1,468。</li>
+</ul>
+</div></section>
+
+<section class="band" id="side"><div class="wrap">
+<h2>旁支發現：Neon 和 Hydrogen 共用同一份額度</h2>
+<ul class="px">
+<li>Neon 和 Hydrogen 都屬於 <code>agy usage</code> 的「Gemini Models」群組，共用 5 小時和每週上限。CLAUDE.md 的「Neon → Hydrogen」備援在額度用完時沒有用，只對逾時有用。</li>
+<li>「Claude and GPT models」群組（Opus 5.5、Sonnet 5.5）是<strong>透過 agy 使用 Claude 的另一份額度</strong>，和 Claude Code 分開計算；沒用過時顯示 100%，重置時間顯示 1970-01-01。<span class="key">已確認：像素介面裡 Opus 的額度要顯示 Claude Code 自己的額度，不是這一份。</span></li>
+<li>這份 agy 的 Claude 額度，之後可以考慮當 Claude Code 額度用完時的備援。</li>
+<li>驗證時有一次指令寫法錯誤，被 agy 當成一般提示處理，用掉約 1.6 萬 token 的 Neon 額度。</li>
+</ul>
+</div></section>
+
+<section class="band" id="decide"><div class="wrap">
+<h2>待你決定的四件事</h2>
+<form class="win" id="dform">
+<div class="decide">
+<fieldset><legend>1. 架構</legend>
+<label class="opt"><input type="radio" name="arch" id="arch-a" value="A（原生終端機＋獨立像素視窗）" checked>A：原生終端機＋獨立像素視窗（推薦）</label>
+<label class="opt"><input type="radio" name="arch" id="arch-b" value="B（Electron 單一視窗）">B：Electron 單一視窗</label>
+<label class="opt"><input type="radio" name="arch" id="arch-c" value="C（Claude Code mod 面板）">C：Claude Code mod 面板</label>
+<label class="opt"><input type="radio" name="arch" id="arch-d" value="D（fork Pixel Agents）">D：fork Pixel Agents</label>
+</fieldset>
+<fieldset><legend>2. 角色</legend>
+<label class="opt"><input type="radio" name="art" id="art-orig" value="原創口袋怪獸風生物（Neon 設計）" checked>原創的口袋怪獸風生物，由 Neon 設計（推薦）</label>
+<label class="opt"><input type="radio" name="art" id="art-cc0" value="CC0 現成怪獸素材">CC0 現成怪獸素材</label>
+<legend class="gap">3. 會不會公開到 GitHub</legend>
+<label class="opt"><input type="radio" name="pub" id="pub-no" value="不公開，只自己用">不公開，只自己用（可以用 LimeZu）</label>
+<label class="opt"><input type="radio" name="pub" id="pub-yes" value="會公開">會公開（只用 CC0 或原創美術）</label>
+<label class="opt"><input type="radio" name="pub" id="pub-tbd" value="還沒決定" checked>還沒決定</label>
+</fieldset>
+<fieldset><legend>4. 要顯示哪些角色</legend>
+<label class="opt"><input type="checkbox" name="ch" id="ch-opus" value="Opus" checked disabled>Opus（玩家，必選）</label>
+<label class="opt"><input type="checkbox" name="ch" id="ch-neon" value="Neon" checked>Neon</label>
+<label class="opt"><input type="checkbox" name="ch" id="ch-grok" value="Grok" checked>Grok</label>
+<label class="opt"><input type="checkbox" name="ch" id="ch-sonnet" value="Sonnet" checked>Sonnet 子代理</label>
+<label class="opt"><input type="checkbox" name="ch" id="ch-hydro" value="Hydrogen">Hydrogen（和 Neon 共用額度）</label>
+</fieldset>
+</div>
+<div id="out" aria-live="polite"></div>
+<button type="button" id="copy">複製我的決定</button><span id="st" aria-live="polite"></span>
+</form>
+<p class="gap">複製後貼回 Claude Code，我就照三階段流程開始，第一步由 Neon 寫實作計畫。</p>
+</div></section>
+
+<footer class="band"><div class="wrap">
+<p>評估日期 2026-12-03。資料來源：Neon（Google 搜尋）、Grok（X 搜尋）、Opus 自行驗證（GitHub API、Claude Code mod API 型別檔、<code>agy usage</code>、<code>grok usage</code>）。完整的研究紀錄存在作者本機，沒有放進 repo。</p>
+</div></footer>
+
+<script>
+{
+const R=(x,y,w,h,c)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c}"/>`;
+const spr=(rows,pal,x,y,s)=>{let o='';rows.forEach((r,j)=>{let i=0;while(i<r.length){const ch=r[i];if(ch==='.'){i++;continue}let k=i;while(k<r.length&&r[k]===ch)k++;o+=R(x+i*s,y+j*s,(k-i)*s,s,pal[ch]);i=k}});return o};
+const E={W:'#ffffff',B:'#1a1d29'};
+const SP={
+opus:{rows:['.X......X.','.XX....XX.','.XXXXXXXX.','XXWBXXWBXX','XXXXXXXXXX','XXXXSSXXXX','.XXXXXXXX.','..XXXXXX..','..XX..XX..'],pal:{...E,X:'#f08a4b',S:'#ffd7b5'}},
+neon:{rows:['....Y.....','....X.....','..XXXXXX..','.XXXXXXXX.','.XWBXXWBX.','.XXXXXXXX.','.XXXSSXXX.','XXXXXXXXXX','X.X.X.X.X.'],pal:{...E,X:'#3fa7ff',Y:'#fff36b',S:'#bfe6ff'}},
+grok:{rows:['X........X','XX.XXXX.XX','XXXXXXXXXX','.XWBXXWBX.','.XXXXXXXX.','..XXSSXX..','..XXXXXX..','...XXXX...','...X..X...'],pal:{...E,X:'#e5484d',S:'#ffb3b5'}},
+sonnet:{rows:['....XX....','...XX.....','..XXXXXX..','.XXXXXXXX.','.XWBXXWBX.','.XXXOOXXX.','.XXXXXXXX.','..XXXXXX..','..O....O..'],pal:{...E,X:'#c58af9',O:'#ffb03b'}}
+};
+const desk=(x,scr,lines)=>{let o=R(x+2,86,46,3,'#00000026')+R(x,64,46,8,'#9a6a44')+R(x,64,46,2,'#b98558')+R(x,72,46,14,'#7a5034')+R(x+4,75,12,8,'#6a442c')+R(x+8,78,4,1,'#d9b38c')+R(x+30,75,12,8,'#6a442c')+R(x+34,78,4,1,'#d9b38c');o+=R(x+20,60,6,4,'#2b2f3a')+R(x+12,46,22,15,'#2b2f3a')+R(x+14,48,18,11,scr);if(lines)o+=R(x+16,50,10,1,'#ffffffaa')+R(x+16,53,14,1,'#ffffffaa')+R(x+16,56,8,1,'#ffffffaa');return o};
+const win=x=>R(x,8,40,22,'#f4f1ea')+R(x+2,10,36,18,'#8fd0ff')+R(x+19,10,2,18,'#f4f1ea')+R(x+6,14,8,3,'#ffffff')+R(x+26,19,7,2,'#ffffff');
+const plant=(x,y)=>R(x+2,y+14,12,10,'#b5653d')+R(x+1,y+12,14,3,'#c97a4f')+R(x+4,y,3,12,'#3f9a5b')+R(x+8,y-4,3,16,'#4fb36b')+R(x,y+4,4,3,'#4fb36b')+R(x+11,y+2,5,3,'#3f9a5b');
+let s=R(0,0,320,47,'#d8e4e1')+R(0,0,320,3,'#b9cbc7')+R(0,30,320,14,'#c4d6d2')+R(0,44,320,3,'#4f3a2c');
+s+=win(16)+win(236);
+s+=R(110,4,68,28,'#8b929c')+R(112,6,64,24,'#f7f7f4')+R(118,12,20,2,'#3fa7ff')+R(118,17,30,2,'#e5484d')+R(118,22,14,2,'#2a3fb8')+R(156,10,8,8,'#ffe066')+R(166,10,8,8,'#ff9ecf')+R(160,21,10,6,'#a6e3ff');
+s+=R(288,12,26,35,'#3a2a22')+R(306,12,8,35,'#7a4a2a')+R(286,10,30,2,'#5a3a24');
+s+=R(0,47,320,103,'#c98d58');
+for(let k=0;k<11;k++){const y=47+k*10;s+=R(0,y,320,1,'#b57b48');for(let x=(k%2?20:0);x<320;x+=40)s+=R(x,y,1,10,'#b57b48')}
+s+=R(62,96,60,32,'#3a57ad')+R(65,99,54,26,'#5470c9')+R(69,103,46,18,'#6683d6');
+s+=plant(4,46)+plant(298,118);
+s+=desk(30,'#5cc8ff',true)+desk(136,'#ff6b6b',true)+desk(230,'#3a414f',false);
+s+=R(82,79,16,2,'#00000033')+spr(SP.neon.rows,SP.neon.pal,80,62,2);
+s+=R(188,79,16,2,'#00000033')+spr(SP.grok.rows,SP.grok.pal,186,62,2);
+s+=spr(SP.sonnet.rows,SP.sonnet.pal,290,50,2);
+s+=R(84,117,16,2,'#00000033')+spr(SP.opus.rows,SP.opus.pal,82,100,2);
+s+=R(95,42,22,14,'#1a1d29')+R(96,43,20,12,'#ffffff')+R(98,55,4,3,'#1a1d29')+R(99,55,2,2,'#ffffff')+R(99,48,3,3,'#3fa7ff')+R(104,48,3,3,'#3fa7ff')+R(109,48,3,3,'#3fa7ff');
+s+=R(201,42,16,14,'#1a1d29')+R(202,43,14,12,'#e5484d')+R(208,45,2,5,'#ffffff')+R(208,51,2,2,'#ffffff')+R(203,55,4,3,'#1a1d29')+R(204,55,2,2,'#e5484d');
+s+=`<g class="bob">${R(88,92,8,1,'#1a1d29')+R(88,91,8,1,'#ffd166')+R(89,93,6,1,'#ffd166')+R(90,94,4,1,'#ffd166')+R(91,95,2,1,'#ffd166')}</g>`;
+document.getElementById('scene').innerHTML=s;
+document.querySelectorAll('[data-spr]').forEach(el=>{const p=SP[el.dataset.spr];el.innerHTML=spr(p.rows,p.pal,0,0,1)});
+
+const opts=[
+['做法','執行檔同時開 Windows Terminal（跑 claude）和 Phaser 像素視窗','Electron 單一視窗：xterm.js＋node-pty＋Phaser','在 Claude Code CLI 旁開 mod 面板','fork Pixel Agents 再擴充'],
+['畫質','最好，真像素','最好，真像素','低，字元格拼像素','好'],
+['中文輸入','原生終端機，不受影響','候選框跑位（已知 bug）','原生終端機，不受影響','內嵌終端機，同 B'],
+['方向鍵','只在遊戲視窗有效','要切換焦點','和輸入框搶','要切換焦點'],
+['視窗','兩個並排','一個','一個（終端機內）','一個網頁加終端機'],
+['工作量','中','高','中','高'],
+['主要風險','兩個視窗要自己排版','安裝檔大、Claude 畫面要處理閃爍','mod API 很新；終端機要 144 欄以上','跟上游合併；要大改才支援 agy、grok 和玩家角色']];
+document.getElementById('optRows').innerHTML=opts.map(r=>`<tr><th scope="row">${r[0]}</th><td class="pick">${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td><td>${r[4]}</td></tr>`).join('');
+
+const ok='<span class="ok">✓ 實測</span>',half='<span class="warn">Neon 查的官方文件</span>';
+const data=[
+['Opus','Claude Code hooks：工具呼叫、子代理、等待核准；可設 async，不拖慢 Claude',`Claude Code 自己的 5 小時／7 天使用率和重置時間（statusLine 的 rate_limits，或 mod 的 session.measure）<span class="key">已確認：不用 agy 裡附的 Claude 額度</span>`,'<span class="ok">✓ mod API</span>；statusLine 為 '+half],
+['Neon','偵測到 Bash 指令含 agy -p 就標「工作中」，並監看輸出檔判斷結束','agy usage --json：Gemini 群組 5 小時／每週剩餘百分比和重置時間，0 token',ok],
+['Grok','偵測到 grok -p，同上','grok usage 目前跑不起來，改靠偵測 429 錯誤和 .ai/STATE.md',ok],
+['Sonnet','SubagentStart／SubagentStop 事件','和 Opus 共用',half]];
+document.getElementById('dataRows').innerHTML=data.map(r=>`<tr><th scope="row">${r[0]}</th><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td></tr>`).join('');
+
+const proj=[
+['Pixel Agents','https://github.com/pixel-agents-hq/pixel-agents','VS Code 擴充＋網頁版（內嵌終端機）','10,525','MIT；美術 CC0','打字和閱讀動畫、等待核准泡泡＋提示音、子代理出場特效、額度條、context 血條、辦公室編輯器。支援 Windows，但只認得 Claude Code'],
+['AI Town','https://github.com/a16z-infra/ai-town','網頁（PixiJS）','10,892','MIT','玩家可以走進場景、點角色看他在想什麼，最接近「走過去查看」'],
+['Star-Office-UI','https://github.com/ringhyacinth/Star-Office-UI','網頁＋桌面寵物','7,602','程式 MIT；美術禁止商用','6 種狀態對應辦公室區域（含 error 區）、自動產生昨日工作備忘'],
+['Claw-Empire','https://github.com/GreenSheep01201/claw-empire','網頁＋Docker','1,468','Apache-2.0','支援的 CLI 最多（含 Antigravity）、Kanban。當機後角色會卡在「工作中」'],
+['claude-office','https://github.com/paulrobello/claude-office','網頁（Next.js＋PixiJS）','634','MIT','老闆分派工作、10 種白板、context 垃圾桶（壓縮時被踩扁）'],
+['pixtuoid','https://github.com/pixtuoid/pixtuoid','Rust 終端機 TUI＋浮動視窗','596','MIT','螢幕顏色代表工具、閒置去茶水間或打瞌睡、日夜和天氣。Windows Terminal 只能用字元格畫面'],
+['Claude-Office（W17ant）','https://github.com/W17ant/Claude-Office','網頁，等角視角','434','MIT','多樓層、說話泡泡'],
+['Outworked','https://github.com/outworked/outworked','Electron（macOS 為主）','395','GPL-3.0','可替換的資產包、權限審核面板'],
+['claudemon','https://github.com/zamarrowski/claudemon','終端機寵物','65','MIT','寫程式時遇到野生寶可夢；使用寶可夢官方圖'],
+['claude-pokemon-mod','https://github.com/dgokcin/claude-pokemon-mod','Claude Code mod（對話框上方）','38','無授權','證明 mod 能在 CLI 內畫像素角色；使用寶可夢官方圖'],
+['clawdagotchi','https://github.com/cpenned/clawdagotchi','macOS 浮動小工具','9','Apache-2.0','直接在小工具上按 Allow／Deny'],
+['pixel-office（Phaser）','https://github.com/einfachstarten/pixel-office','網頁（Node＋Phaser）','1','MIT','子代理從門口走進來找空位、做完離開；泡泡顯示工具內容']];
+document.getElementById('projRows').innerHTML=proj.map(r=>`<tr><td><a href="${r[1]}">${r[0]}</a></td><td>${r[2]}</td><td class="num">${r[3]}</td><td>${r[4]}</td><td>${r[5]}</td></tr>`).join('');
+
+const xs=[
+['Roster','Mac 選單列辦公室，多種 CLI 各有桌子，做完會走向你','https://x.com/ln_dev7/status/2087607297228890487'],
+['Smolcorp','多 CLI 的像素辦公室，包含 Grok','https://x.com/DeSauzze/status/2115648109736841625'],
+['PixelAgents fork（sencanon）','區分「確定」和「推測」的狀態，閒置去休息室睡覺，區網內手機可看','https://x.com/sencanon/status/2124056504781217829'],
+['claude-pixel-office','用電池表示 5 小時額度，快用完時會打哈欠','https://x.com/yigityildiz_0/status/2128172345454100967'],
+['Cubicle','閒置的角色會去打球','https://x.com/gxfc226/status/2128379455559066045'],
+['agent-pets','每個終端機最多三隻像素寵物，工作時四處走，閒置時打盹','https://x.com/makizuto/status/2127437479364202602']];
+document.getElementById('xList').innerHTML=xs.map(r=>`<li><a href="${r[2]}">${r[0]}</a>：${r[1]}</li>`).join('');
+
+const imp=[
+['額度不只變紅','加額度條和重置倒數，剩 10% 時先變黃','借自 Pixel Agents、claude-pixel-office'],
+['等你核准時','Opus 頭上出現「!」並響提示音，社群評價最高','借自 Pixel Agents、clawdagotchi'],
+['螢幕顏色代表工具','搜尋、讀檔、改檔一眼可辨','借自 pixtuoid'],
+['閒置行為','沒事做的角色去茶水間，工作中和閒置一眼分得出來','借自 pixtuoid、Cubicle'],
+['Sonnet 動態出場','審查時從門口走進來，做完離開','借自 pixel-office（Phaser）'],
+['走到面前的資訊卡','目前任務、已跑多久、上一次結果、額度、最近幾筆歷史','借自 AI Town、Star-Office-UI'],
+['精確的像素美術','Neon 輸出調色盤＋文字像素格，腳本轉成 PNG，每一幀都一致','避開 AI 生圖的假像素問題'],
+['避免殭屍狀態','加逾時自動重設，當機後角色不會一直卡在「工作中」','Claw-Empire 的教訓']];
+const li=r=>`<li><strong>${r[0]}</strong>：${r[1]}<br><span class="src">${r[2]}</span></li>`;
+document.getElementById('impA').innerHTML=imp.slice(0,4).map(li).join('');
+document.getElementById('impB').innerHTML=imp.slice(4).map(li).join('');
+
+const form=document.getElementById('dform'),out=document.getElementById('out'),st=document.getElementById('st');
+const KEY='pixel-office-decide';
+const val=n=>form.querySelector(`input[name=${n}]:checked`)?.value||'';
+const text=()=>`我的決定：\n1. 架構：${val('arch')}\n2. 角色：${val('art')}\n3. GitHub：${val('pub')}\n4. 顯示角色：${[...form.querySelectorAll('input[name=ch]:checked')].map(i=>i.value).join('、')}`;
+const render=()=>{out.textContent=text();try{localStorage.setItem(KEY,JSON.stringify([...form.querySelectorAll('input')].map(i=>[i.id,i.checked])))}catch(e){}};
+try{const saved=JSON.parse(localStorage.getItem(KEY)||'null');if(Array.isArray(saved))saved.forEach(([id,c])=>{const el=document.getElementById(id);if(el&&!el.disabled)el.checked=c})}catch(e){}
+form.addEventListener('change',()=>{st.textContent='';render()});
+document.getElementById('copy').addEventListener('click',()=>{const t=text();try{navigator.clipboard.writeText(t).then(()=>{st.textContent='已複製，貼回 Claude Code 即可'}).catch(()=>{st.textContent='瀏覽器不允許複製，請手動選取上面的文字'})}catch(e){st.textContent='瀏覽器不允許複製，請手動選取上面的文字'}});
+render();
+}
+</script>
+</body>
+</html>

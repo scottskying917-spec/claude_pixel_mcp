@@ -1,0 +1,27 @@
+import * as Phaser from 'phaser';
+import { OFFICE_ROWS, parseOffice } from '../shared/office.ts';
+import { createWorld, dumpState } from '../shared/world.ts';
+import { OfficeScene } from './office-scene.ts';
+
+const office = parseOffice(OFFICE_ROWS);
+const world = createWorld(office);
+
+// The test API appears only once the scene has drawn its first frame and listens for keys,
+// so its presence is the ready signal. A restarted scene must not try to define it twice.
+const publishTestApi = () => {
+  if ('__pixelOffice' in window) return;
+  Object.defineProperty(window, '__pixelOffice', { value: Object.freeze({ state: () => dumpState(world) }) });
+};
+
+new Phaser.Game({
+  type: Phaser.AUTO,
+  parent: 'game',
+  width: 320,
+  height: 224,
+  zoom: 3,
+  pixelArt: true,
+  roundPixels: true,
+  backgroundColor: '#1d1b26',
+  scene: new OfficeScene(office, world, publishTestApi),
+});
+

@@ -1,0 +1,165 @@
+{
+  "id": "creature_sonnet",
+  "name": "Melo",
+  "concept": "Gentle, tidy sage-mint bell-cloak messenger sprite with a warm paper-cream face and coral chin ribbon",
+  "license": "CC-BY-4.0",
+  "size": [
+    16,
+    16
+  ],
+  "directions": [
+    "down",
+    "left",
+    "right",
+    "up"
+  ],
+  "palette": {
+    ".": "#00000000",
+    "K": "#182624",
+    "O": "#245946",
+    "B": "#4FB385",
+    "A": "#7BD8A8",
+    "H": "#C7F7DD",
+    "C": "#FFF6E5",
+    "S": "#E3CEB1",
+    "R": "#F4897B",
+    "D": "#C45750"
+  },
+  "frames": {
+    "down_idle": {
+      "rows": [
+        "................",
+        ".....OOOOOO.....",
+        "...OOHHHHHAOO...",
+        "..OHHAAAAAAABO..",
+        "..OHAOOOOOOABO..",
+        "..OACCCCCCCCBO..",
+        "..OACKCCCCKCBO..",
+        "..OBRKCCCCKRBO..",
+        "..OOBCCCCCCBOO..",
+        ".OOHAARDDRAABOO.",
+        ".OHAAAARRAABBAO.",
+        ".OHAAABAAABBBBO.",
+        ".OOBCCSSSSCCBOO.",
+        "..OOOOOOOOOOOO..",
+        "....KSK..KSK....",
+        "....KKK..KKK...."
+      ]
+    },
+    "down_step_a": {
+      "base": "down_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": ".OOBCCSSSSCCBOO.",
+        "13": "..OOKSKOOOOOOO..",
+        "14": "....KKK..KSK....",
+        "15": ".........KKK...."
+      }
+    },
+    "down_step_b": {
+      "base": "down_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": ".OOBCCSSSSCCBOO.",
+        "13": "..OOOOOOOKSKOO..",
+        "14": "....KSK..KKK....",
+        "15": "....KKK........."
+      }
+    },
+    "left_idle": {
+      "rows": [
+        "................",
+        ".....OOOOOO.....",
+        "...OOHHHHHAOO...",
+        "..OHHAAAAAAABO..",
+        "..OHOOOAAAAABO..",
+        "..OCCCCOAAAABO..",
+        "..OCKCCOAABABO..",
+        "..OCKCROAABABO..",
+        "..OOCCSOOABBBO..",
+        ".OORDDAAAAABBOO.",
+        ".OORHAAAAAABBAO.",
+        ".OHAAAAAABBBBBO.",
+        ".OOBCCSSSSCCBOO.",
+        "..OOOOOOOOOOOO..",
+        "....KCK.KSK.....",
+        "....KKK.KKK....."
+      ]
+    },
+    "left_step_a": {
+      "base": "left_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": ".OOBCCSSSSCCBOO.",
+        "13": "..OOOOOOOOOOOO..",
+        "14": "...KCK....KSK...",
+        "15": "...KKK....KKK..."
+      }
+    },
+    "left_step_b": {
+      "base": "left_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": ".OOBCCSSSSCCBOO.",
+        "13": "..OOOOOOOOOOOO..",
+        "14": "...KSK....KCK...",
+        "15": "...KKK...KKK...."
+      }
+    },
+    "right_idle": {
+      "mirror": "left_idle"
+    },
+    "right_step_a": {
+      "mirror": "left_step_a"
+    },
+    "right_step_b": {
+      "mirror": "left_step_b"
+    },
+    "up_idle": {
+      "rows": [
+        "................",
+        ".....OOOOOO.....",
+        "...OOHHHHHAOO...",
+        "..OHHAAAAAAABO..",
+        "..OHAAAAAAAAAO..",
+        "..OAAAAAAAAABO..",
+        "..OAAABBBBAAAO..",
+        "..OBBAAAAAABBO..",
+        "..OOBBAAAABBOO..",
+        ".OOHAAARRAAABOO.",
+        ".OHAAAADDAABBAO.",
+        ".OHAAABAAABBBBO.",
+        ".OOBCCSSSSCCBOO.",
+        "..OOOOOOOOOOOO..",
+        "....KSK..KSK....",
+        "....KKK..KKK...."
+      ]
+    },
+    "up_step_a": {
+      "base": "up_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": ".OOBCCSSSSCCBOO.",
+        "13": "..OOKSKOOOOOOO..",
+        "14": "....KKK..KSK....",
+        "15": ".........KKK...."
+      }
+    },
+    "up_step_b": {
+      "base": "up_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": ".OOBCCSSSSCCBOO.",
+        "13": "..OOOOOOOKSKOO..",
+        "14": "....KSK..KKK....",
+        "15": "....KKK........."
+      }
+    }
+  }
+}

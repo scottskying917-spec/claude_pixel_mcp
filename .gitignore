@@ -1,0 +1,7 @@
+.ai/
+node_modules/
+dist/
+dist-electron/
+assets/sprites/
+test-results/
+playwright-report/

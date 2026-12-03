@@ -1,0 +1,10 @@
+import type { OfficeStateDump } from '../shared/types.ts';
+
+declare global {
+  interface Window {
+    /** Read-only test API. */
+    readonly __pixelOffice: { state(): OfficeStateDump };
+    /** Exposed by the sandboxed preload. */
+    readonly pixelApi: { versions: { electron: string; chrome: string } };
+  }
+}

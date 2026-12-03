@@ -1,0 +1,25 @@
+{
+  "name": "claude-pixel-office",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist-electron/main/index.js",
+  "scripts": {
+    "sprites": "node scripts/build-sprites.ts",
+    "dev": "npm run sprites && vite",
+    "build": "npm run sprites && tsc -p tsconfig.json && vite build && tsc -p tsconfig.electron.json",
+    "start": "electron .",
+    "test": "npm run sprites && vitest run",
+    "e2e": "npm run build && playwright test"
+  },
+  "dependencies": {
+    "phaser": "^4.2.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "electron": "^45.6.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}
