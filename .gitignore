@@ -5,3 +5,4 @@ dist-electron/
 assets/sprites/
 test-results/
 playwright-report/
+.claude/settings.local.json
