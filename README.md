@@ -25,6 +25,16 @@
 4. 輸入 `/pstack:create-verification-skill`，建立 `.claude/skills/verify-pixel-office/` 並實際跑一次。
 5. 之後每個功能都用 verify skill 證明完成，再交給 Neon 審查。
 
+## Run it
+```sh
+npm install
+npm run launch   # 選專案資料夾，在 Windows Terminal 開 Claude Code，同時開像素視窗
+npm start        # 只開像素視窗（要先 npm run build）
+npm test         # 單元測試
+npm run e2e      # 建置後跑 Playwright 端對端測試
+```
+`npm run launch -- --project <資料夾>` 可以跳過選資料夾的對話框。上次選的資料夾記在 Electron userData 的 `launcher.json`。
+
 ## License
 - 程式碼：[MIT](LICENSE)。
 - 美術（`assets/` 裡的像素圖）：[CC BY 4.0](assets/LICENSE)。

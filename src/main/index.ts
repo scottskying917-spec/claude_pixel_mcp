@@ -1,9 +1,11 @@
-import { app, BrowserWindow, ipcMain } from 'electron';
-import { readdirSync, readFileSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { spawn } from 'node:child_process';
+import { lstatSync, readdirSync, readFileSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { displayPath, redactHome, resolveDataPaths } from '../shared/data-paths.ts';
 import { checkDataDir, formatDoctor, runDoctor, type FsReader } from '../shared/doctor.ts';
+import { launchPlan, loadLastProject, saveLastProject, type SpawnPlan } from '../shared/launcher.ts';
 import type { OfficeStateDump } from '../shared/types.ts';
 
 const APP_ROOT = resolve(import.meta.dirname, '..', '..');
@@ -23,9 +25,12 @@ const diskReader: FsReader = {
   readDir: (path) => readdirSync(path),
 };
 
+/** Prints a one-line message to stderr, with `~` for the home dir. */
+const warn = (message: string) => writeSync(2, `pixel-office: ${redactHome(message, HOME)}\n`);
+
 /** Prints a one-line error to stderr and exits right away (2: usage or config, 1: runtime). */
 function die(message: string, code: number): never {
-  writeSync(2, `pixel-office: ${redactHome(message, HOME)}\n`);
+  warn(message);
   process.exit(code);
 }
 
@@ -57,12 +62,10 @@ function finish(text: string, code: number): void {
 const rawDataDir = process.env.PIXEL_OFFICE_DATA_DIR;
 const dataDir = rawDataDir ? resolve(rawDataDir) : undefined;
 const project = flagValue('--project') ?? process.env.PIXEL_OFFICE_PROJECT;
-const paths = resolveDataPaths({
-  dataDir,
-  homeDir: HOME,
-  userDataDir: app.getPath('userData'),
-  projectDir: project ? resolve(project) : undefined,
-});
+const projectArg = project ? resolve(project) : undefined;
+const USER_DATA = app.getPath('userData');
+/** `--launch` learns its project only from the folder dialog, so callers resolve paths for the project they have. */
+const dataPaths = (projectDir: string | undefined) => resolveDataPaths({ dataDir, homeDir: HOME, userDataDir: USER_DATA, projectDir });
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -71,7 +74,7 @@ ipcMain.on('window-focus-get', (event) => {
   event.returnValue = BrowserWindow.fromWebContents(event.sender)?.isFocused() ?? false;
 });
 
-function createWindow(show: boolean): BrowserWindow {
+function createWindow(show: boolean, projectDir?: string): BrowserWindow {
   const window = new BrowserWindow({
     show,
     width: 960,
@@ -79,7 +82,8 @@ function createWindow(show: boolean): BrowserWindow {
     useContentSize: true,
     resizable: false,
     autoHideMenuBar: true,
-    title: 'Pixel Office',
+    // A drive root (C:\) has an empty basename, so it is shown whole.
+    title: projectDir ? `Pixel Office: ${basename(projectDir) || projectDir}` : 'Pixel Office',
     backgroundColor: '#1d1b26',
     webPreferences: {
       preload: join(APP_ROOT, 'dist-electron', 'preload', 'index.cjs'),
@@ -91,6 +95,7 @@ function createWindow(show: boolean): BrowserWindow {
   // The office is the only page this window shows: no popups, no drag-and-drop or link navigation.
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
+  window.on('page-title-updated', (event) => event.preventDefault()); // the title names the project, not the page
   const sendFocus = () => {
     if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('window-focus', window.isFocused());
   };
@@ -110,33 +115,95 @@ async function dumpState(): Promise<void> {
     const poll = () => (window.__pixelOffice ? done(window.__pixelOffice.state()) : setTimeout(poll, 50));
     poll();
   })`);
+  const paths = dataPaths(projectArg);
   finish(JSON.stringify({ office, dataDir: paths.dataDir && displayPath(paths.dataDir, HOME), mode: paths.mode }), 0);
+}
+
+/** Opens the office for `projectDir`, or focuses the window already open (one window until M4). */
+function openOffice(projectDir: string | undefined): void {
+  // Isolated runs skip the lock so they never touch the user's window.
+  if (!dataDir && !app.requestSingleInstanceLock()) {
+    app.quit();
+    return;
+  }
+  app.on('second-instance', () => {
+    if (mainWindow?.isMinimized()) mainWindow.restore();
+    mainWindow?.focus();
+  });
+  app.on('window-all-closed', () => app.quit());
+  void app.whenReady().then(() => {
+    mainWindow = createWindow(true, projectDir);
+    mainWindow.on('closed', () => (mainWindow = null));
+  });
+}
+
+/** `wt.exe` is an app execution alias: `existsSync` follows the link and reports false, `lstat` sees it. */
+const linkExists = (path: string) => {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Starts the terminal detached and resolves once it started or failed; a failure only warns, the office is still useful. */
+function spawnTerminal({ file, args, cwd, env }: SpawnPlan): Promise<void> {
+  const failed = (error: unknown) => warn(`could not open the terminal: ${(error as Error).message}`);
+  return new Promise((done) => {
+    try {
+      const child = spawn(file, args, { detached: true, stdio: 'ignore', cwd, windowsHide: false, env: { ...process.env, ...env } });
+      child.once('spawn', () => {
+        child.unref();
+        done();
+      });
+      child.once('error', (error) => {
+        failed(error);
+        done();
+      });
+    } catch (error) {
+      failed(error);
+      done();
+    }
+  });
+}
+
+/** `--launch`: picks a project (`--project` or a folder dialog), opens Claude Code there in a terminal, then the office for it. */
+async function launch(): Promise<void> {
+  await app.whenReady();
+  const configFile = join(app.getPath('userData'), 'launcher.json');
+  let dir = projectArg;
+  if (dir === undefined) {
+    const picked = await dialog.showOpenDialog({ title: 'Open a project in Claude Code', properties: ['openDirectory'], defaultPath: loadLastProject(configFile) });
+    if (picked.canceled || picked.filePaths.length === 0) return app.exit(0);
+    dir = picked.filePaths[0];
+  }
+  if (!diskReader.stat(dir)?.isDirectory) die(`--launch: not a folder: ${displayPath(dir, HOME)}`, 2);
+  try {
+    saveLastProject(configFile, dir);
+  } catch (error) {
+    warn(`could not remember the project: ${(error as Error).message}`);
+  }
+  await spawnTerminal(launchPlan({ projectDir: dir, env: process.env, execPath: process.execPath, exists: linkExists }));
+  openOffice(dir);
 }
 
 const fatal = checkDataDir(dataDir, HOME, diskReader);
 if (fatal) {
   die(fatal, 2);
 } else if (process.argv.includes('--doctor')) {
-  finish(formatDoctor(runDoctor(app.getVersion(), paths, diskReader), HOME), 0);
+  finish(formatDoctor(runDoctor(app.getVersion(), dataPaths(projectArg), diskReader), HOME), 0);
 } else {
   if (dataDir) app.setPath('userData', join(dataDir, 'electron-user-data'));
-  if (process.argv.includes('--dump-state')) {
+  if (process.argv.includes('--launch')) {
+    launch().catch((error: unknown) => die(`--launch failed: ${(error as Error).message}`, 1));
+  } else if (process.argv.includes('--dump-state')) {
     setTimeout(() => die(`the office did not publish its state within ${DUMP_TIMEOUT_MS} ms`, 1), DUMP_TIMEOUT_MS);
     app
       .whenReady()
       .then(dumpState)
       .catch((error: unknown) => die(`--dump-state failed: ${(error as Error).message}`, 1));
-  } else if (dataDir || app.requestSingleInstanceLock()) {
-    app.on('second-instance', () => {
-      if (mainWindow?.isMinimized()) mainWindow.restore();
-      mainWindow?.focus();
-    });
-    app.on('window-all-closed', () => app.quit());
-    void app.whenReady().then(() => {
-      mainWindow = createWindow(true);
-      mainWindow.on('closed', () => (mainWindow = null));
-    });
   } else {
-    app.quit();
+    openOffice(projectArg);
   }
 }
