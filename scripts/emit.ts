@@ -144,6 +144,13 @@ function pixelEvent(now: Date, fields: Pick<PixelEvent, 'event' | 'detected_mode
     subagent: null,
     notification_type: null,
     summary: null,
+    background_task_id: null,
+    background_output_path: null,
+    launched_agent_id: null,
+    resolved_model: null,
+    background_task_ids: null,
+    rate_limited: null,
+    is_verify: null,
     ...fields,
   };
 }

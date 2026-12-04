@@ -61,18 +61,3 @@ export function displayPath(path: string, homeDir: string): string {
   const rest = path.slice(home.length);
   return same && (rest === '' || /^[\\/]/.test(rest)) ? `~${rest}` : path;
 }
-
-const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-/**
- * Replaces the home dir anywhere in free text (error messages, summaries) with `~`.
- * On Windows it ignores case and accepts either separator. It never cuts a longer name
- * (home `C:\Users\me` leaves `C:\Users\meg` alone).
- */
-export function redactHome(text: string, homeDir: string): string {
-  const home = homeDir.replace(/[\\/]+$/, '');
-  if (home === '') return text;
-  const pattern = home.split(/[\\/]+/).map(escapeRegExp).join('[\\\\/]+');
-  const flags = /^[a-z]:/i.test(home) ? 'gi' : 'g';
-  return text.replace(new RegExp(`${pattern}(?![\\w.-])`, flags), '~');
-}

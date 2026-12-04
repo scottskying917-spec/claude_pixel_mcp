@@ -1,5 +1,6 @@
 import { tileAt, type Office } from './office.ts';
-import { MODEL_IDS, type AgentState, type Facing, type ModelId, type OfficeStateDump, type Tile } from './types.ts';
+import { buildOfficeSnapshot, createOfficeMachine, fixedInstanceId } from './state-machine.ts';
+import { QUOTA_COLOR, type CreatureSnapshot, type Facing, type OfficeSnapshot, type OfficeStateDump, type PopupDump, type Tile } from './types.ts';
 
 export const STEP_MS = 200;
 export const WALK_SEQUENCE = [0, 1, 0, 2] as const;
@@ -12,23 +13,41 @@ const DELTA: Readonly<Record<Facing, Tile>> = {
   up: { x: 0, y: -1 },
 };
 
-export interface Creature {
-  id: ModelId;
-  tile: Tile;
-  facing: Facing;
-  state: AgentState;
-}
+/** What the state machine says about a creature, plus where the renderer has it. */
+export type Creature = CreatureSnapshot & { tile: Tile; facing: Facing };
 
 export interface World {
   player: { tile: Tile; facing: Facing; moving: boolean; walkMs: number };
+  /** One per seat, in MODEL_IDS order. */
   creatures: Creature[];
+  popup: PopupDump | null;
+  snapshotSeq: number;
 }
 
+/** Everyone at their seat, idle, quota unknown: what an empty office machine reports. */
 export function createWorld(office: Office): World {
   return {
     player: { tile: { ...office.spawn }, facing: 'down', moving: false, walkMs: 0 },
-    creatures: MODEL_IDS.map((id) => ({ id, tile: { ...office.seats[id] }, facing: 'down', state: 'idle' })),
+    creatures: buildOfficeSnapshot(createOfficeMachine(), 0).creatures.map((c) => ({ ...c, tile: { ...office.seats[c.id] }, facing: 'down' })),
+    popup: null,
+    snapshotSeq: 0,
   };
+}
+
+/**
+ * Copies a snapshot onto the seats, keeping each creature's tile and facing. The Sonnet seat shows the
+ * longest-running live subagent, or the idle Sonnet when there is none; M4 gives every subagent its own creature.
+ * A snapshot older than the one applied is ignored.
+ */
+export function applySnapshot(world: World, snapshot: OfficeSnapshot): void {
+  if (snapshot.seq < world.snapshotSeq) return;
+  const byInstance = new Map(snapshot.creatures.map((c) => [c.instanceId, c]));
+  const subagent = snapshot.creatures.find((c) => c.subagent !== null);
+  for (const creature of world.creatures) {
+    const shown = (creature.id === 'sonnet' && subagent) || byInstance.get(fixedInstanceId(creature.id));
+    if (shown) Object.assign(creature, shown);
+  }
+  world.snapshotSeq = snapshot.seq;
 }
 
 export function stepTile(tile: Tile, facing: Facing): Tile {
@@ -57,6 +76,22 @@ export function dumpState(world: World): OfficeStateDump {
   const { player } = world;
   return {
     player: { tile: { ...player.tile }, facing: player.facing, moving: player.moving, frame: player.moving ? walkFrame(player.walkMs) : 0 },
-    creatures: world.creatures.map((c) => ({ id: c.id, tile: { ...c.tile }, facing: c.facing, state: c.state })),
+    creatures: world.creatures.map((c) => ({
+      instanceId: c.instanceId,
+      id: c.id,
+      tile: { ...c.tile },
+      facing: c.facing,
+      state: c.state,
+      quotaColor: QUOTA_COLOR[c.quota.status],
+      remainingPct: c.quota.remainingPct,
+      countdownSec: c.countdownSec,
+      bubble: c.bubble,
+      commandPreview: c.commandPreview,
+      task: c.task,
+      project: c.project,
+      subagent: c.subagent && { ...c.subagent },
+    })),
+    popup: world.popup && { ...world.popup },
+    snapshotSeq: world.snapshotSeq,
   };
 }

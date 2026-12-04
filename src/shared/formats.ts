@@ -169,12 +169,47 @@ export interface PixelEvent {
   detected_model: ModelId | null;
   /** Set only by `emit activity`; M2's state machine derives the state from hook events otherwise. */
   state: AgentState | null;
+  /**
+   * SubagentStart/Stop: the subagent itself. Any other event: the subagent that made it (the hook's `agent_id`
+   * and `agent_type`), or null for the main agent. `model` is null there; it arrives as `resolved_model`.
+   */
   subagent: PixelSubagent | null;
   notification_type: string | null;
   summary: string | null;
+  // Added in M2 (correction C3). Old lines read them as null.
+  /** Background Bash, from PostToolUse `tool_response.backgroundTaskId`. */
+  background_task_id: string | null;
+  /** Its output file, with the home dir folded to `~`. */
+  background_output_path: string | null;
+  /** PostToolUse(Agent): `tool_response.agentId` and `resolvedModel` of the subagent it launched. */
+  launched_agent_id: string | null;
+  resolved_model: string | null;
+  /** Stop/SubagentStop: ids of the background work still running when the turn ended. */
+  background_task_ids: string[] | null;
+  /** PostToolUse of a delegated command whose output reports HTTP 429 or a rate limit. */
+  rate_limited: boolean | null;
+  /**
+   * Bash: whether the full command tests, builds or verifies, decided at hook time because `command_preview` is cut
+   * at 120 characters. Null for other tools and for lines written before it existed.
+   */
+  is_verify: boolean | null;
 }
 
-const NULLABLE_STRINGS = ['session_id', 'project', 'cwd', 'tool_name', 'tool_use_id', 'command_preview', 'notification_type', 'summary'] as const;
+const NULLABLE_STRINGS = [
+  'session_id',
+  'project',
+  'cwd',
+  'tool_name',
+  'tool_use_id',
+  'command_preview',
+  'notification_type',
+  'summary',
+  'background_task_id',
+  'background_output_path',
+  'launched_agent_id',
+  'resolved_model',
+] as const;
+const NULLABLE_BOOLEANS = ['run_in_background', 'rate_limited', 'is_verify'] as const;
 
 /** One `events.jsonl` line. Missing optional fields read as null. */
 export function parsePixelEvent(line: string): PixelEvent {
@@ -188,8 +223,15 @@ export function parsePixelEvent(line: string): PixelEvent {
     event[key] ??= null;
     if (event[key] !== null && typeof event[key] !== 'string') throw new FormatError(`event: ${key} must be a string`);
   }
-  event.run_in_background ??= null;
-  if (event.run_in_background !== null && typeof event.run_in_background !== 'boolean') throw new FormatError('event: run_in_background must be a boolean');
+  for (const key of NULLABLE_BOOLEANS) {
+    event[key] ??= null;
+    if (event[key] !== null && typeof event[key] !== 'boolean') throw new FormatError(`event: ${key} must be a boolean`);
+  }
+  event.background_task_ids ??= null;
+  const ids = event.background_task_ids;
+  if (ids !== null && !(Array.isArray(ids) && ids.every((id) => typeof id === 'string'))) {
+    throw new FormatError('event: background_task_ids must be a list of strings');
+  }
   event.detected_model ??= null;
   if (event.detected_model !== null && !MODEL_IDS.includes(event.detected_model as ModelId)) {
     throw new FormatError(`event: unknown detected_model ${String(event.detected_model)}`);

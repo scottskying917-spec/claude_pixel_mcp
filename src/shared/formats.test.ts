@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { FormatError, findAgyGroup, formatQuotaLine, parseAgyUsage, parsePixelEvent, parseStateQuota, parseStatusline } from './formats.ts';
 
@@ -66,6 +67,11 @@ describe('parsePixelEvent', () => {
       { subagent: { agent_id: '' } },
       { subagent: { agent_id: 'a1', model: 7 } },
       { run_in_background: 'yes' },
+      { rate_limited: 1 },
+      { is_verify: 'true' },
+      { background_task_id: 5 },
+      { background_task_ids: 'b1' },
+      { background_task_ids: ['b1', 2] },
       { ts: '1' },
       { ts: 'May 1 2026' },
       { ts: '2026-12-04' },
@@ -77,5 +83,19 @@ describe('parsePixelEvent', () => {
   it('normalizes a subagent so omitted fields are null', () => {
     const e = parsePixelEvent(JSON.stringify({ v: 1, ts: '2026-12-04T01:00+08:00', source: 'hook', event: 'SubagentStart', subagent: { agent_id: 'a1' } }));
     expect(e.subagent).toEqual({ agent_id: 'a1', agent_type: null, model: null });
+  });
+
+  it('reads every M1 demo line, with the M2 fields as null', () => {
+    const lines = readFileSync(new URL('../../fixtures/demo-data/events.jsonl', import.meta.url), 'utf8').trim().split(/\r?\n/);
+    for (const e of lines.map(parsePixelEvent)) {
+      expect(e).toMatchObject({ v: 1, background_task_id: null, background_output_path: null, launched_agent_id: null, resolved_model: null, background_task_ids: null, rate_limited: null, is_verify: null });
+    }
+  });
+
+  it('keeps the M2 fields when present', () => {
+    const e = parsePixelEvent(
+      JSON.stringify({ v: 1, ts: '2026-12-04T01:00:00Z', source: 'hook', event: 'Stop', background_task_ids: ['b1', 'b2'], rate_limited: false, is_verify: true, resolved_model: 'claude-haiku-5-5' }),
+    );
+    expect(e).toMatchObject({ background_task_ids: ['b1', 'b2'], rate_limited: false, is_verify: true, resolved_model: 'claude-haiku-5-5' });
   });
 });

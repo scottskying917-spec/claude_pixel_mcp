@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { DEMO_HOME, permissionRequest, stop, subagentStart, subagentStop } from '../../fixtures/hook-payloads.ts';
+import { hookPayloadToPixelEvent } from './model-detector.ts';
 import { OFFICE_ROWS, parseOffice } from './office.ts';
+import { applyPixelEvent, buildOfficeSnapshot, createOfficeMachine, setQuotas } from './state-machine.ts';
 import type { Tile } from './types.ts';
-import { createWorld, dumpState, isWalkable, stepTarget, walkFrame } from './world.ts';
+import { applySnapshot, createWorld, dumpState, isWalkable, stepTarget, walkFrame } from './world.ts';
 
 const office = parseOffice(OFFICE_ROWS);
 const find = (ch: string): Tile => {
@@ -35,13 +38,72 @@ describe('createWorld', () => {
   it('puts the player at spawn and the five creatures at their seats, idle and facing down', () => {
     const state = dumpState(createWorld(office));
     expect(state.player).toEqual({ tile: find('@'), facing: 'down', moving: false, frame: 0 });
+    const idle = { state: 'idle', quotaColor: 'gray', remainingPct: null, countdownSec: null, bubble: null, commandPreview: null, task: null, project: null, subagent: null };
     expect(state.creatures).toEqual([
-      { id: 'opus', tile: find('o'), facing: 'down', state: 'idle' },
-      { id: 'neon', tile: find('n'), facing: 'down', state: 'idle' },
-      { id: 'hydrogen', tile: find('h'), facing: 'down', state: 'idle' },
-      { id: 'grok', tile: find('g'), facing: 'down', state: 'idle' },
-      { id: 'sonnet', tile: find('s'), facing: 'down', state: 'idle' },
+      { instanceId: 'model:opus', id: 'opus', tile: find('o'), facing: 'down', ...idle },
+      { instanceId: 'model:neon', id: 'neon', tile: find('n'), facing: 'down', ...idle },
+      { instanceId: 'model:hydrogen', id: 'hydrogen', tile: find('h'), facing: 'down', ...idle },
+      { instanceId: 'model:grok', id: 'grok', tile: find('g'), facing: 'down', ...idle },
+      { instanceId: 'model:sonnet', id: 'sonnet', tile: find('s'), facing: 'down', ...idle },
     ]);
+    expect(state.popup).toBeNull();
+    expect(state.snapshotSeq).toBe(0);
+  });
+});
+
+describe('applySnapshot', () => {
+  const T0 = Date.parse('2026-12-04T01:00:00Z');
+  const at = (sec: number) => new Date(T0 + sec * 1000);
+  const hook = (sec: number, payload: Record<string, unknown>) => hookPayloadToPixelEvent(payload, at(sec), DEMO_HOME)!;
+
+  function busyOffice() {
+    const machine = createOfficeMachine();
+    setQuotas(machine, { ...machine.quotas, grok: { status: 'exhausted', remainingPct: 0, bottleneckWindow: 'state_md', resetsAtEpochMs: T0 + 90_000 } });
+    applyPixelEvent(machine, hook(0, permissionRequest('Bash', { command: 'rm -rf build' })));
+    applyPixelEvent(machine, hook(1, subagentStart('agent-a1', 'Explore')));
+    applyPixelEvent(machine, hook(2, subagentStart('agent-b2', 'Plan')));
+    return machine;
+  }
+
+  it('copies state onto the seats and keeps tiles and facing', () => {
+    const world = createWorld(office);
+    world.creatures[0].facing = 'left';
+    const machine = busyOffice();
+    applySnapshot(world, buildOfficeSnapshot(machine, T0 + 30_000));
+    const dump = dumpState(world);
+    expect(dump.snapshotSeq).toBe(machine.seq);
+    expect(dump.creatures[0]).toMatchObject({ instanceId: 'model:opus', tile: find('o'), facing: 'left', state: 'waiting_user', bubble: '!', commandPreview: 'rm -rf build' });
+    expect(dump.creatures[3]).toMatchObject({ id: 'grok', state: 'exhausted', quotaColor: 'red', remainingPct: 0, countdownSec: 60 });
+  });
+
+  it('seats the longest-running subagent at the Sonnet desk, and the idle Sonnet once all leave', () => {
+    const world = createWorld(office);
+    const machine = busyOffice();
+    applySnapshot(world, buildOfficeSnapshot(machine, T0 + 3_000));
+    expect(dumpState(world).creatures[4]).toMatchObject({
+      instanceId: 'subagent:agent-a1',
+      id: 'sonnet',
+      tile: find('s'),
+      state: 'working',
+      subagent: { agentId: 'agent-a1', agentType: 'Explore', actualModel: null },
+    });
+    applyPixelEvent(machine, hook(4, subagentStop('agent-a1', 'Explore')));
+    applySnapshot(world, buildOfficeSnapshot(machine, T0 + 5_000));
+    expect(dumpState(world).creatures[4].instanceId).toBe('subagent:agent-b2');
+    applyPixelEvent(machine, hook(6, subagentStop('agent-b2', 'Plan')));
+    applySnapshot(world, buildOfficeSnapshot(machine, T0 + 7_000));
+    expect(dumpState(world).creatures[4]).toMatchObject({ instanceId: 'model:sonnet', state: 'idle', subagent: null });
+    expect(world.creatures).toHaveLength(5);
+  });
+
+  it('ignores a snapshot older than the one shown', () => {
+    const world = createWorld(office);
+    const machine = busyOffice();
+    const old = buildOfficeSnapshot(machine, T0 + 3_000);
+    applyPixelEvent(machine, hook(4, stop()));
+    applySnapshot(world, buildOfficeSnapshot(machine, T0 + 5_000));
+    applySnapshot(world, old);
+    expect(dumpState(world).creatures[0].state).toBe('idle');
   });
 });
 

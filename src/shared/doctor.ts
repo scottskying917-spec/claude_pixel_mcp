@@ -1,6 +1,7 @@
 /** `--doctor`: a read-only report on every data source. Pure over an injected reader, so tests never touch disk. */
 import { join } from 'node:path';
-import { DATA_SOURCE_IDS, displayPath, redactHome, type DataPaths, type DataSourceId } from './data-paths.ts';
+import { DATA_SOURCE_IDS, displayPath, type DataPaths, type DataSourceId } from './data-paths.ts';
+import { redactHome } from './redact.ts';
 import { findAgyGroup, parseAgyUsage, parsePixelEvent, parseStateQuota, parseStatusline, type StatuslineWindow } from './formats.ts';
 
 export interface FsReader {

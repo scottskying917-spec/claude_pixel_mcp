@@ -1,6 +1,6 @@
 import { join, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DATA_SOURCE_IDS, displayPath, redactHome, resolveDataPaths } from './data-paths.ts';
+import { DATA_SOURCE_IDS, displayPath, resolveDataPaths } from './data-paths.ts';
 
 const home = join(sep, 'home', 'someone');
 const userData = join(home, 'app-data', 'pixel-office');
@@ -61,23 +61,5 @@ describe('displayPath', () => {
 
   it('matches Windows paths written with the other separator', () => {
     expect(displayPath('c:/users/someone/AppData/x', 'C:\\Users\\Someone')).toBe('~/AppData/x');
-  });
-});
-
-describe('redactHome', () => {
-  const winHome = 'C:\\Users\\Someone';
-
-  it('hides a Windows home dir anywhere in free text, any case or separator', () => {
-    const text = "ENOENT: open 'c:/USERS/someone/.claude/x.json' (also C:\\Users\\Someone\\y)";
-    expect(redactHome(text, winHome)).toBe("ENOENT: open '~/.claude/x.json' (also ~\\y)");
-  });
-
-  it('never cuts a longer name', () => {
-    expect(redactHome('C:\\Users\\Someone2\\x', winHome)).toBe('C:\\Users\\Someone2\\x');
-    expect(redactHome('/home/someone-else/x', '/home/someone')).toBe('/home/someone-else/x');
-  });
-
-  it('stays case-sensitive for POSIX homes', () => {
-    expect(redactHome('/home/someone/x and /HOME/someone/y', '/home/someone')).toBe('~/x and /HOME/someone/y');
   });
 });
