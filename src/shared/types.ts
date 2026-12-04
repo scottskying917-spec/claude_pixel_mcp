@@ -5,7 +5,8 @@ export type ModelId = (typeof MODEL_IDS)[number];
 export const FACINGS = ['down', 'left', 'right', 'up'] as const;
 export type Facing = (typeof FACINGS)[number];
 
-export type AgentState = 'idle' | 'working' | 'delegating' | 'verifying' | 'waiting_user' | 'exhausted';
+export const AGENT_STATES = ['idle', 'working', 'delegating', 'verifying', 'waiting_user', 'exhausted'] as const;
+export type AgentState = (typeof AGENT_STATES)[number];
 
 export interface Tile {
   x: number;

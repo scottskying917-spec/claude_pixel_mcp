@@ -24,3 +24,7 @@
 3. **實作（Opus，poteto-mode）**：先做出第一個能啟動的版本。
 4. 輸入 `/pstack:create-verification-skill`，建立 `.claude/skills/verify-pixel-office/` 並實際跑一次。
 5. 之後每個功能都用 verify skill 證明完成，再交給 Neon 審查。
+
+## License
+- 程式碼：[MIT](LICENSE)。
+- 美術（`assets/` 裡的像素圖）：[CC BY 4.0](assets/LICENSE)。

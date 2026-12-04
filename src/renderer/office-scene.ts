@@ -47,6 +47,8 @@ export class OfficeScene extends Phaser.Scene {
       const facing = KEY_FACING[event.key];
       // Ctrl/Alt/Win + arrow belong to the OS (window snapping, etc.), and their keyup may never reach us.
       if (!facing || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+      // Only the focused window may walk the player, whatever else delivers a key.
+      if (!window.pixelApi.isWindowFocused()) return;
       this.held = [...this.held.filter((f) => f !== facing), facing];
       this.queued = facing;
     });
@@ -74,6 +76,12 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   private takeDirection(): Facing | undefined {
+    // Native focus can drop without a DOM blur (another window takes it): drop every pending key then too.
+    if (!window.pixelApi.isWindowFocused()) {
+      this.held = [];
+      this.queued = null;
+      return undefined;
+    }
     const facing = this.queued ?? this.held.at(-1);
     this.queued = null;
     return facing;

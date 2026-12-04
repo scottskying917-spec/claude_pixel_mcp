@@ -5,6 +5,6 @@ declare global {
     /** Read-only test API. */
     readonly __pixelOffice: { state(): OfficeStateDump };
     /** Exposed by the sandboxed preload. */
-    readonly pixelApi: { versions: { electron: string; chrome: string } };
+    readonly pixelApi: { versions: { electron: string; chrome: string }; isWindowFocused(): boolean };
   }
 }

@@ -1,0 +1,81 @@
+import { describe, expect, it } from 'vitest';
+import { FormatError, findAgyGroup, formatQuotaLine, parseAgyUsage, parsePixelEvent, parseStateQuota, parseStatusline } from './formats.ts';
+
+describe('parseStatusline', () => {
+  const valid = { updated_at: '2026-12-04T09:00:00+08:00', rate_limits: { five_hour: { used_percentage: 40, resets_at: 1796360400 } } };
+
+  it('accepts the Claude format with Unix-second resets', () => {
+    expect(parseStatusline(JSON.stringify(valid)).rate_limits.five_hour).toEqual({ used_percentage: 40, resets_at: 1796360400 });
+  });
+
+  it('rejects an ISO resets_at, broken JSON and a missing rate_limits', () => {
+    const iso = { ...valid, rate_limits: { five_hour: { used_percentage: 40, resets_at: '2026-12-04T05:00:00Z' } } };
+    expect(() => parseStatusline(JSON.stringify(iso))).toThrow(FormatError);
+    expect(() => parseStatusline('{"updated_at":')).toThrow(FormatError);
+    expect(() => parseStatusline(JSON.stringify({ updated_at: valid.updated_at }))).toThrow(FormatError);
+  });
+});
+
+describe('parseAgyUsage', () => {
+  const usage = (buckets: unknown[]) =>
+    JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', data: { groups: [{ name: 'Renamed group', description: 'Models within this group: Gemini 4 Neon, Gemini 4 Hydrogen', buckets }] } } });
+
+  it('finds the Neon group by description, not by name', () => {
+    const parsed = parseAgyUsage(usage([{ id: 'g-5h', window: '5h', remaining_fraction: 0.08, reset_time: '2026-12-04T03:30:00Z' }]));
+    expect(findAgyGroup(parsed, 'Gemini 4 Hydrogen')?.buckets[0].remaining_fraction).toBe(0.08);
+    expect(findAgyGroup(parsed, 'Claude Opus')).toBeUndefined();
+  });
+
+  it('rejects a bucket without remaining_fraction', () => {
+    expect(() => parseAgyUsage(usage([{ id: 'g-5h', window: '5h', reset_time: '2026-12-04T03:30:00Z' }]))).toThrow(FormatError);
+  });
+});
+
+describe('parseStateQuota', () => {
+  const line = { modelId: 'grok', exhaustedAt: '2026-12-04T08:10:00+08:00', resetsAt: '2026-12-04T10:10:00+08:00' };
+
+  it('reads only the 額度 block, and round-trips formatQuotaLine', () => {
+    const md = ['# STATE', '- not-quota exhausted_at=x', '## 額度', formatQuotaLine(line), '', '## Next', '- grok exhausted_at=2026-01-01T00:00:00Z resets_at=2026-01-01T01:00:00Z'].join('\r\n');
+    expect(parseStateQuota(md)).toEqual([line]);
+  });
+
+  it('an empty block or no block means nothing is exhausted', () => {
+    expect(parseStateQuota('# STATE\n## 額度\n')).toEqual([]);
+    expect(parseStateQuota('# STATE\n')).toEqual([]);
+  });
+
+  it('rejects a malformed line inside the block', () => {
+    expect(() => parseStateQuota('## 額度\n- grok exhausted_at=soon resets_at=later\n')).toThrow(FormatError);
+  });
+});
+
+describe('parsePixelEvent', () => {
+  it('fills missing optional fields with null', () => {
+    const e = parsePixelEvent(JSON.stringify({ v: 1, ts: '2026-12-04T01:00:00Z', source: 'emit', event: 'Notification', detected_model: 'opus', summary: '任務完成' }));
+    expect(e).toMatchObject({ detected_model: 'opus', summary: '任務完成', cwd: null, state: null, subagent: null, tool_name: null });
+  });
+
+  it('rejects another version, an unknown source, model or state', () => {
+    const base = { v: 1, ts: '2026-12-04T01:00:00Z', source: 'hook', event: 'Stop' };
+    for (const bad of [
+      { v: 2 },
+      { source: 'mouse' },
+      { detected_model: 'gpt' },
+      { state: 'dancing' },
+      { subagent: { agent_type: 'Explore' } },
+      { subagent: { agent_id: '' } },
+      { subagent: { agent_id: 'a1', model: 7 } },
+      { run_in_background: 'yes' },
+      { ts: '1' },
+      { ts: 'May 1 2026' },
+      { ts: '2026-12-04' },
+    ]) {
+      expect(() => parsePixelEvent(JSON.stringify({ ...base, ...bad })), JSON.stringify(bad)).toThrow(FormatError);
+    }
+  });
+
+  it('normalizes a subagent so omitted fields are null', () => {
+    const e = parsePixelEvent(JSON.stringify({ v: 1, ts: '2026-12-04T01:00+08:00', source: 'hook', event: 'SubagentStart', subagent: { agent_id: 'a1' } }));
+    expect(e.subagent).toEqual({ agent_id: 'a1', agent_type: null, model: null });
+  });
+});

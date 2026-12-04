@@ -1,0 +1,9 @@
+{
+  "updated_at": "2026-12-04T09:00:00+08:00",
+  "model": "Opus 5.5",
+  "rate_limits": {
+    "five_hour": { "used_percentage": 40, "resets_at": 1796360400 },
+    "seven_day": { "used_percentage": 55, "resets_at": 1796781600 }
+  },
+  "input_keys": ["context_window", "cost", "cwd", "model", "rate_limits", "session_id", "version", "workspace"]
+}

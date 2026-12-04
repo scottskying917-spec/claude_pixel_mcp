@@ -1,0 +1,221 @@
+/**
+ * Injects quota and activity into an isolated data dir, so tests and verify runs never need real quota.
+ * Usage: PIXEL_OFFICE_DATA_DIR=<dir> node scripts/emit.ts <quota|activity|subagent|notify> ...
+ * Refuses without PIXEL_OFFICE_DATA_DIR, so it can never touch the user's real files.
+ */
+import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import {
+  QUOTA_HEADING,
+  findAgyGroup,
+  findQuotaBlock,
+  formatQuotaLine,
+  isIsoDate,
+  parseAgyUsage,
+  parseStatusline,
+  type AgyUsage,
+  type PixelEvent,
+  type StatuslineState,
+} from '../src/shared/formats.ts';
+import { AGENT_STATES, MODEL_IDS, type ModelId } from '../src/shared/types.ts';
+
+const USAGE = `usage: PIXEL_OFFICE_DATA_DIR=<dir> node scripts/emit.ts <command> ...
+  quota    --model opus|neon|hydrogen|grok (--used N | --remaining N) [--resets-at ISO]
+  activity --model <${MODEL_IDS.join('|')}> --state <${AGENT_STATES.join('|')}> --task "..."
+  subagent --start|--stop --agent-id X [--agent-type T] [--model M]
+  notify   --model <${MODEL_IDS.join('|')}> --summary "..."`;
+
+const QUOTA_MODELS = ['opus', 'neon', 'hydrogen', 'grok'] as const;
+type QuotaModel = (typeof QUOTA_MODELS)[number];
+const HOUR_MS = 3_600_000;
+
+class UsageError extends Error {}
+
+const fail = (message: string): never => {
+  throw new UsageError(message);
+};
+
+function oneOf<T extends string>(name: string, value: string | undefined, allowed: readonly T[]): T {
+  if (value === undefined) return fail(`--${name} is required`);
+  return allowed.includes(value as T) ? (value as T) : fail(`--${name} must be one of ${allowed.join(', ')}`);
+}
+
+function required(name: string, value: string | undefined): string {
+  return value === undefined || value === '' ? fail(`--${name} is required`) : value;
+}
+
+function percent(name: string, value: string): number {
+  const n = Number(value);
+  return value.trim() !== '' && Number.isFinite(n) && n >= 0 && n <= 100 ? n : fail(`--${name} must be a number from 0 to 100`);
+}
+
+function isoTime(value: string | undefined, fallback: Date): Date {
+  if (value === undefined) return fallback;
+  return isIsoDate(value) ? new Date(value) : fail('--resets-at must be an ISO 8601 time with a zone, e.g. 2026-12-04T05:00:00Z');
+}
+
+/** agy's own format: ISO UTC without milliseconds. */
+const agyIso = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
+
+/** Temp file, then rename: a reader never sees half a file. */
+function writeAtomic(path: string, text: string): void {
+  const temp = `${path}.${process.pid}.tmp`;
+  writeFileSync(temp, text);
+  try {
+    renameSync(temp, path);
+  } catch (error) {
+    // Windows refuses the rename while another process holds the target; leave no temp file behind.
+    rmSync(temp, { force: true });
+    throw error;
+  }
+}
+
+function emitQuota(dataDir: string, values: Record<string, string | undefined>, now: Date): string {
+  const model = oneOf('model', values.model, QUOTA_MODELS);
+  if ((values.used === undefined) === (values.remaining === undefined)) fail('give exactly one of --used and --remaining');
+  const remaining = values.remaining !== undefined ? percent('remaining', values.remaining) : 100 - percent('used', values.used!);
+  const resetsAt = isoTime(values['resets-at'], new Date(now.getTime() + HOUR_MS));
+  const write = WRITE_QUOTA[model];
+  return write(dataDir, remaining, resetsAt, now);
+}
+
+const WRITE_QUOTA: Readonly<Record<QuotaModel, (dataDir: string, remaining: number, resetsAt: Date, now: Date) => string>> = {
+  /** Claude statusline: used %, Unix-second reset, on the 5h window. */
+  opus(dataDir, remaining, resetsAt, now) {
+    const path = join(dataDir, 'statusline-state.json');
+    const state: StatuslineState = existsSync(path) ? parseStatusline(readFileSync(path, 'utf8')) : { updated_at: '', rate_limits: {} };
+    state.updated_at = now.toISOString();
+    state.rate_limits.five_hour = { used_percentage: 100 - remaining, resets_at: Math.floor(resetsAt.getTime() / 1000) };
+    writeAtomic(path, `${JSON.stringify(state, null, 2)}\n`);
+    return path;
+  },
+  /** Neon and Hydrogen share one agy group, so either name moves both. */
+  neon: writeAgyGroup,
+  hydrogen: writeAgyGroup,
+  /** Grok has no usage API: exhausted means a line in STATE.md's 額度 block, anything else means no line. */
+  grok(dataDir, remaining, resetsAt, now) {
+    const path = join(dataDir, 'STATE.md');
+    const lines = existsSync(path) ? readFileSync(path, 'utf8').replace(/\r?\n$/, '').split(/\r?\n/) : ['# STATE'];
+    let block = findQuotaBlock(lines);
+    if (!block) {
+      lines.push('', QUOTA_HEADING);
+      block = { start: lines.length, end: lines.length };
+    }
+    const body = lines.slice(block.start, block.end).filter((l) => !/^- grok\S* exhausted_at=/.test(l));
+    if (remaining <= 0) body.unshift(formatQuotaLine({ modelId: 'grok', exhaustedAt: now.toISOString(), resetsAt: resetsAt.toISOString() }));
+    lines.splice(block.start, block.end - block.start, ...body);
+    writeAtomic(path, `${lines.join('\n')}\n`);
+    return path;
+  },
+};
+
+function writeAgyGroup(dataDir: string, remaining: number, resetsAt: Date): string {
+  const path = join(dataDir, 'agy-usage.json');
+  const usage: AgyUsage = existsSync(path)
+    ? parseAgyUsage(readFileSync(path, 'utf8'))
+    : { status: 'SUCCESS', command: { name: 'usage', data: { groups: [] } } };
+  let group = findAgyGroup(usage, 'Gemini 4 Neon');
+  if (!group) {
+    group = { name: 'Gemini Models', description: 'Models within this group: Gemini 4 Neon, Gemini 4 Hydrogen', buckets: [] };
+    usage.command.data.groups.push(group);
+  }
+  const bucket = { id: 'gemini-5h', window: '5h', remaining_fraction: remaining / 100, reset_time: agyIso(resetsAt) };
+  const at = group.buckets.findIndex((b) => b.window === '5h');
+  if (at < 0) group.buckets.push(bucket);
+  else group.buckets[at] = { ...group.buckets[at], remaining_fraction: bucket.remaining_fraction, reset_time: bucket.reset_time };
+  writeAtomic(path, `${JSON.stringify(usage, null, 2)}\n`);
+  return path;
+}
+
+function pixelEvent(now: Date, fields: Pick<PixelEvent, 'event' | 'detected_model'> & Partial<PixelEvent>): PixelEvent {
+  return {
+    v: 1,
+    ts: now.toISOString(),
+    source: 'emit',
+    session_id: null,
+    project: null,
+    cwd: null,
+    tool_name: null,
+    tool_use_id: null,
+    run_in_background: null,
+    command_preview: null,
+    state: null,
+    subagent: null,
+    notification_type: null,
+    summary: null,
+    ...fields,
+  };
+}
+
+const EVENTS: Readonly<Record<'activity' | 'subagent' | 'notify', (values: Record<string, string | boolean | undefined>, now: Date) => PixelEvent>> = {
+  activity: (v, now) =>
+    pixelEvent(now, {
+      event: 'Activity',
+      detected_model: oneOf('model', v.model as string | undefined, MODEL_IDS),
+      state: oneOf('state', v.state as string | undefined, AGENT_STATES),
+      summary: required('task', v.task as string | undefined),
+    }),
+  subagent(v, now) {
+    if (Boolean(v.start) === Boolean(v.stop)) fail('give exactly one of --start and --stop');
+    const agentId = required('agent-id', v['agent-id'] as string | undefined);
+    const agentType = (v['agent-type'] as string | undefined) ?? null;
+    return pixelEvent(now, {
+      event: v.start ? 'SubagentStart' : 'SubagentStop',
+      // Every Claude subagent is drawn as the Sonnet creature (plan correction 6).
+      detected_model: 'sonnet' satisfies ModelId,
+      subagent: { agent_id: agentId, agent_type: agentType, model: (v.model as string | undefined) ?? null },
+      summary: `Subagent ${v.start ? 'started' : 'stopped'}${agentType ? `: ${agentType}` : ''}`,
+    });
+  },
+  notify: (v, now) =>
+    pixelEvent(now, {
+      event: 'Notification',
+      detected_model: oneOf('model', v.model as string | undefined, MODEL_IDS),
+      notification_type: 'ai_calls_you',
+      summary: required('summary', v.summary as string | undefined),
+    }),
+};
+
+const text = { type: 'string' } as const;
+const flag = { type: 'boolean' } as const;
+
+/** Each command accepts only its own options, so a flag meant for another command is an error, not ignored. */
+const COMMAND_OPTIONS = {
+  quota: { model: text, used: text, remaining: text, 'resets-at': text },
+  activity: { model: text, state: text, task: text },
+  subagent: { start: flag, stop: flag, 'agent-id': text, 'agent-type': text, model: text },
+  notify: { model: text, summary: text },
+} as const;
+type Command = keyof typeof COMMAND_OPTIONS;
+
+function main(argv: string[], env: NodeJS.ProcessEnv, now: Date): string {
+  const raw = env.PIXEL_OFFICE_DATA_DIR;
+  if (!raw) fail('PIXEL_OFFICE_DATA_DIR is not set; emit only writes to an isolated data dir');
+  const dataDir = resolve(raw!);
+  if (!existsSync(dataDir) || !statSync(dataDir).isDirectory()) fail(`PIXEL_OFFICE_DATA_DIR is not a directory: ${raw}`);
+
+  const [command, ...rest] = argv;
+  if (command === undefined || command.startsWith('-')) return fail('missing command');
+  if (!Object.hasOwn(COMMAND_OPTIONS, command)) return fail(`unknown command: ${command}`);
+  let parsed;
+  try {
+    parsed = parseArgs({ args: rest, options: COMMAND_OPTIONS[command as Command], allowPositionals: true, strict: true });
+  } catch (error) {
+    return fail((error as Error).message);
+  }
+  if (parsed.positionals.length) fail(`unexpected argument: ${parsed.positionals[0]}`);
+  const values = parsed.values as Record<string, string | boolean | undefined>;
+  if (command === 'quota') return `wrote ${basename(emitQuota(dataDir, values as Record<string, string | undefined>, now))}`;
+  const event = EVENTS[command as Exclude<Command, 'quota'>](values, now);
+  appendFileSync(join(dataDir, 'events.jsonl'), `${JSON.stringify(event)}\n`);
+  return `appended ${event.event} to events.jsonl`;
+}
+
+try {
+  console.log(main(process.argv.slice(2), process.env, new Date()));
+} catch (error) {
+  if (!(error instanceof UsageError)) throw error;
+  console.error(`emit: ${error.message}\n${USAGE}`);
+  process.exitCode = 2;
+}
