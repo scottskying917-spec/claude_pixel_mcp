@@ -1,7 +1,7 @@
 {
   "id": "creature_opus",
-  "name": "Kora",
-  "concept": "Warm terracotta plush sprite wearing an acorn-beret cap and golden leader badge",
+  "name": "Koru",
+  "concept": "Warm amber-terracotta little owl with gold-tipped ear tufts, a pale cream heart-shaped facial disc, big sparkling eyes, tiny ochre beak, side wing nubs, feathered tail tuft, and a small gold leader badge",
   "license": "CC-BY-4.0",
   "size": [
     16,
@@ -15,34 +15,36 @@
   ],
   "palette": {
     ".": "#00000000",
-    "K": "#22181A",
-    "O": "#5E2B1F",
-    "A": "#D66335",
-    "B": "#F0924E",
-    "H": "#FFD199",
-    "C": "#FFF3DB",
-    "S": "#E3C598",
-    "G": "#FFD147"
+    "K": "#1C1416",
+    "O": "#562116",
+    "A": "#AD3F20",
+    "B": "#E06E33",
+    "H": "#FFA96E",
+    "C": "#FBEAD0",
+    "S": "#DBB788",
+    "D": "#D48A18",
+    "G": "#FFE14D",
+    "W": "#FFFFFF"
   },
   "frames": {
     "down_idle": {
       "rows": [
         "................",
-        ".......OO.......",
-        "....OOOHHOOO....",
-        "...OHHBBBBAAO...",
-        "..OBBBBBBBBAAO..",
-        "..OAAAGGGGAAAO..",
-        ".OOBCCCCCCCCBOO.",
-        ".OBCCKCCCCKCCAO.",
-        ".OACBKCCCCKBCAO.",
-        "..OACCCCCCCSAO..",
-        "..OBBCSGGSCBAO..",
-        "..OBBCCCCCCBAO..",
-        "...OABSSSSBAO...",
-        "...OAAOOOOAAO...",
-        "...KAAK..KAAK...",
-        "...KKKK..KKKK..."
+        "..OO........OO..",
+        ".OGBO......OBGO.",
+        "..OHBOOOOOOBAO..",
+        "..OHHBBBBBBAAO..",
+        "..OBCCCBBCCCAO..",
+        "..OCWKCBBCWKCO..",
+        "..OCKKCDDCKKCO..",
+        "...OSCCCCCCSO...",
+        ".OOHBSCCCCSAAOO.",
+        ".OHBASCCGDSABAO.",
+        "..OASCSCCSCSAO..",
+        "...OASSCCSSAO...",
+        "....OOOOOOOO....",
+        "....KDK..KDK....",
+        "....KKK..KKK...."
       ]
     },
     "down_step_a": {
@@ -50,10 +52,10 @@
       "body_bob_y": -1,
       "bob_end_row": 11,
       "patch": {
-        "12": "...OABSSSSBAO...",
-        "13": "...KAAKOOOAAO...",
-        "14": "...KKKK..KAAK...",
-        "15": ".........KKKK..."
+        "12": "...OASSCCSSAO...",
+        "13": "....KDKOOOOO....",
+        "14": "....KKK..KDK....",
+        "15": ".........KKK...."
       }
     },
     "down_step_b": {
@@ -61,30 +63,30 @@
       "body_bob_y": -1,
       "bob_end_row": 11,
       "patch": {
-        "12": "...OABSSSSBAO...",
-        "13": "...OAAOOOKAAK...",
-        "14": "...KAAK..KKKK...",
-        "15": "...KKKK........."
+        "12": "...OASSCCSSAO...",
+        "13": "....OOOOOKDK....",
+        "14": "....KDK..KKK....",
+        "15": "....KKK........."
       }
     },
     "left_idle": {
       "rows": [
         "................",
-        ".......OO.......",
-        "....OOOHHOOO....",
-        "...OHHBBBBAAO...",
-        "..OBBBBBBBBAAO..",
-        "..OGGGGGAAAAAO..",
-        "..OCCCCCCBBAAOO.",
-        "..OCKCCCCBBAAAO.",
-        "..OCKBCCCBBAAAO.",
-        "..OCCCCCCBBOOO..",
-        "..OGGCCCBBBAAO..",
-        "..OCCCCBBBBAAO..",
-        "...OSSBBBAAAO...",
-        "....OOAAAAOO....",
-        "....KAAK.KBAK...",
-        "....KKKK.KKKK..."
+        "....OO....OO....",
+        "...OGBO..OBGO...",
+        "...OHBOOOOBAO...",
+        "...OHHBBBBAAOO..",
+        "...OCCCCBBBBAO..",
+        "..OOCWKCBBBBAO..",
+        ".ODDCKKCBBBAAO..",
+        "..OOSCCSBBAAO...",
+        "...OCCCCHBBAAO..",
+        "...OGDCOHBABAOO.",
+        "...OSCCOABBOHAO.",
+        "....OSSOOOOOOO..",
+        ".....OOOOOOO....",
+        ".....KDK.KAK....",
+        ".....KKK.KKK...."
       ]
     },
     "left_step_a": {
@@ -92,10 +94,10 @@
       "body_bob_y": -1,
       "bob_end_row": 11,
       "patch": {
-        "12": "...OSSBBBAAAO...",
-        "13": "...OBBOOOOAAO...",
-        "14": "..KBBK....KAAK..",
-        "15": "..KKKK....KKKK.."
+        "12": "....OSSOOOOOOO..",
+        "13": ".....OOOOKAK....",
+        "14": "....KDK..KKK....",
+        "15": "....KKK........."
       }
     },
     "left_step_b": {
@@ -103,10 +105,10 @@
       "body_bob_y": -1,
       "bob_end_row": 11,
       "patch": {
-        "12": "...OSSBBBAAAO...",
-        "13": "...OAAOOOOBBO...",
-        "14": "..KAAK....KBBK..",
-        "15": "..KKKK...KKKK..."
+        "12": "....OSSOOOOOOO..",
+        "13": "....KAKOOOOO....",
+        "14": "....KKK..KDK....",
+        "15": ".........KKK...."
       }
     },
     "right_idle": {
@@ -121,21 +123,21 @@
     "up_idle": {
       "rows": [
         "................",
-        ".......OO.......",
-        "....OOOHHOOO....",
-        "...OHHBBBBAAO...",
+        "..OO........OO..",
+        ".OGBO......OBGO.",
+        "..OHBOOOOOOBAO..",
+        "..OHHBBBBBBAAO..",
+        "..OHBBBBBBBAAO..",
+        "..OBBABAABABAO..",
         "..OBBBBBBBBAAO..",
-        "..OAAAGGGGAAAO..",
-        ".OOBBBBBBBBAAOO.",
-        ".OBBBBBBBBBAAAO.",
-        ".OABBBBBBBBAAAO.",
-        "..OABBBBBBAAAO..",
-        "..OBBBBGGBBAAO..",
-        "..OBBBBBBBBAAO..",
-        "...OABBBBBAAO...",
-        "...OAAOOOOAAO...",
-        "...KAAK..KAAK...",
-        "...KKKK..KKKK..."
+        "...OBBAAAABAO...",
+        ".OOHBBAOOABBAOO.",
+        ".OHBABAOOABABAO.",
+        "..OBAOABBAOAAO..",
+        "...OOOBHBAOOO...",
+        "....OOOHBOOO....",
+        "....KDKOOKDK....",
+        "....KKK..KKK...."
       ]
     },
     "up_step_a": {
@@ -143,10 +145,10 @@
       "body_bob_y": -1,
       "bob_end_row": 11,
       "patch": {
-        "12": "...OABBBBBAAO...",
-        "13": "...KAAKOOOAAO...",
-        "14": "...KKKK..KAAK...",
-        "15": ".........KKKK..."
+        "12": "...OOOBHBAOOO...",
+        "13": "....KDKHBOOO....",
+        "14": "....KKKOOKDK....",
+        "15": ".........KKK...."
       }
     },
     "up_step_b": {
@@ -154,10 +156,10 @@
       "body_bob_y": -1,
       "bob_end_row": 11,
       "patch": {
-        "12": "...OABBBBBAAO...",
-        "13": "...OAAOOOKAAK...",
-        "14": "...KAAK..KKKK...",
-        "15": "...KKKK........."
+        "12": "...OOOBHBAOOO...",
+        "13": "....OOOHBKDK....",
+        "14": "....KDKOOKKK....",
+        "15": "....KKK........."
       }
     }
   }

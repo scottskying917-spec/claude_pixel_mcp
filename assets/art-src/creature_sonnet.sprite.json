@@ -1,7 +1,7 @@
 {
   "id": "creature_sonnet",
   "name": "Melo",
-  "concept": "Gentle, tidy sage-mint bell-cloak messenger sprite with a warm paper-cream face and coral chin ribbon",
+  "concept": "Gentle, tidy soft mint-green chibi bunny courier with six-row tall pink-lined ears (one playfully tilted at the tip), big round head, compact body with clear cream belly, round cotton tail, and a tiny 3x3 warm brown hip satchel on a thin crossbody strap",
   "license": "CC-BY-4.0",
   "size": [
     16,
@@ -15,34 +15,35 @@
   ],
   "palette": {
     ".": "#00000000",
-    "K": "#182624",
-    "O": "#245946",
-    "B": "#4FB385",
-    "A": "#7BD8A8",
-    "H": "#C7F7DD",
-    "C": "#FFF6E5",
-    "S": "#E3CEB1",
-    "R": "#F4897B",
-    "D": "#C45750"
+    "K": "#1A2422",
+    "O": "#2D6352",
+    "B": "#56B892",
+    "A": "#8CE2BE",
+    "H": "#D4FAEA",
+    "C": "#FFF8EE",
+    "P": "#FFAEC4",
+    "L": "#C47F45",
+    "D": "#7C4823",
+    "Y": "#F7D774"
   },
   "frames": {
     "down_idle": {
       "rows": [
         "................",
-        ".....OOOOOO.....",
-        "...OOHHHHHAOO...",
-        "..OHHAAAAAAABO..",
-        "..OHAOOOOOOABO..",
-        "..OACCCCCCCCBO..",
-        "..OACKCCCCKCBO..",
-        "..OBRKCCCCKRBO..",
-        "..OOBCCCCCCBOO..",
-        ".OOHAARDDRAABOO.",
-        ".OHAAAARRAABBAO.",
-        ".OHAAABAAABBBBO.",
-        ".OOBCCSSSSCCBOO.",
-        "..OOOOOOOOOOOO..",
-        "....KSK..KSK....",
+        "..OO......OO....",
+        ".OHAO....OAAO...",
+        "..OHPO...OPBO...",
+        "...OHPO..OPBO...",
+        "...OAPO..OPBO...",
+        "...OAPO..OPBO...",
+        "...OHHAOOAABO...",
+        "..OHAKAAAAKABO..",
+        "..OAPKCCCCKPBO..",
+        "...OOBCCCCBOO...",
+        "....OACDCCDLD...",
+        "....OBCCDDLYD...",
+        ".....OBOOODDD...",
+        "....KCK..KCK....",
         "....KKK..KKK...."
       ]
     },
@@ -51,9 +52,9 @@
       "body_bob_y": -1,
       "bob_end_row": 11,
       "patch": {
-        "12": ".OOBCCSSSSCCBOO.",
-        "13": "..OOKSKOOOOOOO..",
-        "14": "....KKK..KSK....",
+        "12": "....OBCCDDLYD...",
+        "13": "....KCKOOODDD...",
+        "14": "....KKK..KCK....",
         "15": ".........KKK...."
       }
     },
@@ -62,29 +63,29 @@
       "body_bob_y": -1,
       "bob_end_row": 11,
       "patch": {
-        "12": ".OOBCCSSSSCCBOO.",
-        "13": "..OOOOOOOKSKOO..",
-        "14": "....KSK..KKK....",
+        "12": "....OBCCDDLYD...",
+        "13": ".....OBOOKCKD...",
+        "14": "....KCK..KKK....",
         "15": "....KKK........."
       }
     },
     "left_idle": {
       "rows": [
         "................",
-        ".....OOOOOO.....",
-        "...OOHHHHHAOO...",
-        "..OHHAAAAAAABO..",
-        "..OHOOOAAAAABO..",
-        "..OCCCCOAAAABO..",
-        "..OCKCCOAABABO..",
-        "..OCKCROAABABO..",
-        "..OOCCSOOABBBO..",
-        ".OORDDAAAAABBOO.",
-        ".OORHAAAAAABBAO.",
-        ".OHAAAAAABBBBBO.",
-        ".OOBCCSSSSCCBOO.",
-        "..OOOOOOOOOOOO..",
-        "....KCK.KSK.....",
+        ".....OO...OO....",
+        "....OHAO..OAO...",
+        "....OPAO.OAO....",
+        "....OPAO.OBO....",
+        "....OPAO.OBO....",
+        "....OPAO.OBO....",
+        "...OHHAAOABO....",
+        "..OAKAAAAAABO...",
+        ".OCCKPAAAAABO...",
+        "..OOCCCAABOOO...",
+        "....OCDDLDBCCO..",
+        "....OCCLYDBCCO..",
+        ".....OODDDOOO...",
+        "....KCK.KBK.....",
         "....KKK.KKK....."
       ]
     },
@@ -93,10 +94,10 @@
       "body_bob_y": -1,
       "bob_end_row": 11,
       "patch": {
-        "12": ".OOBCCSSSSCCBOO.",
-        "13": "..OOOOOOOOOOOO..",
-        "14": "...KCK....KSK...",
-        "15": "...KKK....KKK..."
+        "12": "....OCCLYDBCCO..",
+        "13": ".....OODDDOOO...",
+        "14": "...KCK...KBK....",
+        "15": "...KKK...KKK...."
       }
     },
     "left_step_b": {
@@ -104,9 +105,9 @@
       "body_bob_y": -1,
       "bob_end_row": 11,
       "patch": {
-        "12": ".OOBCCSSSSCCBOO.",
-        "13": "..OOOOOOOOOOOO..",
-        "14": "...KSK....KCK...",
+        "12": "....OCCLYDBCCO..",
+        "13": ".....OODDDOOO...",
+        "14": "...KBK...KCK....",
         "15": "...KKK...KKK...."
       }
     },
@@ -122,20 +123,20 @@
     "up_idle": {
       "rows": [
         "................",
-        ".....OOOOOO.....",
-        "...OOHHHHHAOO...",
-        "..OHHAAAAAAABO..",
-        "..OHAAAAAAAAAO..",
-        "..OAAAAAAAAABO..",
-        "..OAAABBBBAAAO..",
-        "..OBBAAAAAABBO..",
-        "..OOBBAAAABBOO..",
-        ".OOHAAARRAAABOO.",
-        ".OHAAAADDAABBAO.",
-        ".OHAAABAAABBBBO.",
-        ".OOBCCSSSSCCBOO.",
-        "..OOOOOOOOOOOO..",
-        "....KSK..KSK....",
+        "....OO......OO..",
+        "...OAAO....OABO.",
+        "...OHAO...OABO..",
+        "...OHAO..OABO...",
+        "...OAAO..OABO...",
+        "...OAAO..OABO...",
+        "...OHHAOOAABO...",
+        "..OHAAAAAAAABO..",
+        "..OAAAAAAAABBO..",
+        "...OOBAAAABOO...",
+        "...DLADCCDBO....",
+        "...DLDCCCCBO....",
+        "...DDDOOOBO.....",
+        "....KCK..KCK....",
         "....KKK..KKK...."
       ]
     },
@@ -144,9 +145,9 @@
       "body_bob_y": -1,
       "bob_end_row": 11,
       "patch": {
-        "12": ".OOBCCSSSSCCBOO.",
-        "13": "..OOKSKOOOOOOO..",
-        "14": "....KKK..KSK....",
+        "12": "...DLDCCCCBO....",
+        "13": "...DKCKOOBO.....",
+        "14": "....KKK..KCK....",
         "15": ".........KKK...."
       }
     },
@@ -155,9 +156,9 @@
       "body_bob_y": -1,
       "bob_end_row": 11,
       "patch": {
-        "12": ".OOBCCSSSSCCBOO.",
-        "13": "..OOOOOOOKSKOO..",
-        "14": "....KSK..KKK....",
+        "12": "...DLDCCCCBO....",
+        "13": "...DDDOOOKCK....",
+        "14": "....KCK..KKK....",
         "15": "....KKK........."
       }
     }
