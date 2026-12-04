@@ -52,6 +52,16 @@ describe('watchFile', () => {
     await expect.poll(() => calls.n).toBe(2);
   });
 
+  it('one write makes one call: the poll does not report a change fs.watch already reported', async () => {
+    const file = join(dir, 'a.json');
+    writeFileSync(file, '0');
+    const calls = count(file, { debounceMs: 20, pollMs: 300 });
+    await sleep(100);
+    writeFileSync(file, '1');
+    await sleep(900); // three polls
+    expect(calls.n).toBe(1);
+  });
+
   it('ignores other files in the folder', async () => {
     const calls = count(join(dir, 'a.json'), { debounceMs: 30, pollMs: 60_000 });
     await sleep(50);

@@ -12,6 +12,6 @@
     "outDir": "dist-electron",
     "skipLibCheck": true
   },
-  "include": ["src/main", "src/preload"],
+  "include": ["src/main", "src/preload", "src/hook"],
   "exclude": ["src/**/*.test.ts"]
 }

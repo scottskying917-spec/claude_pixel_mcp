@@ -107,9 +107,14 @@ export function startOfficeStore({
     pushedSeq = s.seq;
     onSnapshot(s);
   }
+  /** No timer once closed: a tick still awaiting its output checks can finish after `close()`. */
+  function schedulePush(): void {
+    if (closed) return;
+    pushTimer ??= setTimeout(push, Math.max(0, lastPushMs + minPushMs - Date.now()));
+  }
   function changed(): void {
-    if (closed || !loaded || pushTimer || m.seq === pushedSeq) return;
-    pushTimer = setTimeout(push, Math.max(0, lastPushMs + minPushMs - Date.now()));
+    if (closed || !loaded || m.seq === pushedSeq) return;
+    schedulePush();
   }
 
   // ---- Sources ----
@@ -203,7 +208,7 @@ export function startOfficeStore({
       if (JSON.stringify(quotas) !== JSON.stringify(m.quotas)) setQuotas(m, quotas);
       if (m.seq !== pushedSeq) changed();
       // A visible countdown moves every second even when nothing else does.
-      else if (!pushTimer && snapshot().creatures.some((c) => c.countdownSec !== null)) push();
+      else if (snapshot().creatures.some((c) => c.countdownSec !== null)) schedulePush();
     } finally {
       ticking = false;
     }

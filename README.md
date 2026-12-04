@@ -35,6 +35,27 @@ npm run e2e      # 建置後跑 Playwright 端對端測試
 ```
 `npm run launch -- --project <資料夾>` 可以跳過選資料夾的對話框。上次選的資料夾記在 Electron userData 的 `launcher.json`。
 
+## 接上 Claude Code（hook，手動安裝）
+像素視窗靠 Claude Code 的 hook 得知各模型在做什麼。hook 是一支很小的 Node 腳本（`dist-electron/hook/pixel-hook.js`）：
+- 每個事件把 hook 資料遮罩後（金鑰、prompt、家目錄路徑），附加一行到辦公室的 `events.jsonl`。
+- 設成 `async`，Claude Code 不會等它；視窗沒開也不會報錯，事件會在下次開視窗時重播。
+- 任何錯誤都安靜地結束，不會干擾 Claude Code。
+
+**本專案絕不自動修改 Claude Code 的設定檔。** 安裝步驟：
+1. 產生設定片段（會先 build，片段裡填好這台電腦上 node 和 hook 腳本的絕對路徑）：
+   ```sh
+   npm run -s hook-snippet
+   ```
+2. 把輸出的 `"hooks"` 內容合併到 `~/.claude/settings.json`（全域）或專案的 `.claude/settings.json`。原本就有 `hooks` 時，把各事件的陣列合併，不要整段覆蓋。
+3. 重新開 Claude Code。之後執行 `npx electron . --doctor` 可以看到 `events` 的行數增加。
+
+說明：
+- 片段掛 9 個事件：SessionStart、PreToolUse、PostToolUse、PermissionRequest、Notification、SubagentStart、SubagentStop、Stop、SessionEnd，全部 `"async": true, "timeout": 5`。
+- Windows 上 Claude Code 用 Git Bash 執行 hook 指令，所以路徑用正斜線並加上引號。
+- 事件檔的位置和 app 相同：有設 `PIXEL_OFFICE_DATA_DIR` 就寫到那裡（必須是已存在的資料夾），否則寫到 Electron 的 userData（Windows 是 `%APPDATA%\claude-pixel-office\events.jsonl`）。
+- 移動 repo 資料夾或換 node 之後，重新產生片段並替換。
+- 解除安裝：從設定檔刪掉這 9 個事件裡指向 `pixel-hook.js` 的項目。
+
 ## License
 - 程式碼：[MIT](LICENSE)。
 - 美術（`assets/` 裡的像素圖）：[CC BY 4.0](assets/LICENSE)。

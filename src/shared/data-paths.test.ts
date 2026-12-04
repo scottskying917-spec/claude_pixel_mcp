@@ -1,6 +1,7 @@
-import { join, sep } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DATA_SOURCE_IDS, displayPath, expandHome, resolveDataPaths } from './data-paths.ts';
+import { APP_NAME, DATA_SOURCE_IDS, defaultUserDataDir, displayPath, expandHome, resolveDataPaths } from './data-paths.ts';
 
 const home = join(sep, 'home', 'someone');
 const userData = join(home, 'app-data', 'pixel-office');
@@ -41,6 +42,25 @@ describe('resolveDataPaths', () => {
 
   it('an empty data dir counts as unset', () => {
     expect(resolveDataPaths({ dataDir: '', homeDir: home, userDataDir: userData }).mode).toBe('default');
+  });
+});
+
+describe('defaultUserDataDir', () => {
+  it('APP_NAME is the folder Electron picks: package.json name, with no productName to override it', () => {
+    const pkg = JSON.parse(readFileSync(resolve(import.meta.dirname, '..', '..', 'package.json'), 'utf8'));
+    expect(pkg.name).toBe(APP_NAME);
+    expect(pkg.productName).toBeUndefined();
+  });
+
+  it('Windows: APPDATA, else the roaming folder under home', () => {
+    expect(defaultUserDataDir('win32', { APPDATA: join(home, 'Roam') }, home)).toBe(join(home, 'Roam', APP_NAME));
+    expect(defaultUserDataDir('win32', {}, home)).toBe(join(home, 'AppData', 'Roaming', APP_NAME));
+  });
+
+  it('macOS: Application Support; Linux: XDG_CONFIG_HOME, else ~/.config', () => {
+    expect(defaultUserDataDir('darwin', { XDG_CONFIG_HOME: join(home, 'x') }, home)).toBe(join(home, 'Library', 'Application Support', APP_NAME));
+    expect(defaultUserDataDir('linux', { XDG_CONFIG_HOME: join(home, 'x') }, home)).toBe(join(home, 'x', APP_NAME));
+    expect(defaultUserDataDir('linux', {}, home)).toBe(join(home, '.config', APP_NAME));
   });
 });
 

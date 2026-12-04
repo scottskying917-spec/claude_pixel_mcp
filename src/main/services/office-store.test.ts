@@ -144,6 +144,16 @@ describe('live changes', () => {
     for (let i = 1; i < times.length; i++) expect(times[i] - times[i - 1]).toBeGreaterThanOrEqual(290);
     expect(pushed.length).toBeGreaterThan(0);
   });
+
+  it('countdown pushes keep to minPushMs too', async () => {
+    writeFileSync(join(data, 'statusline-state.json'), statusline(100)); // Opus at 0%: a countdown shows
+    await start(isolated(), { tickMs: 20, minPushMs: 300 }).initialLoad();
+    appendFileSync(join(data, 'events.jsonl'), activity('neon', 'working', Date.now()));
+    await sleep(1000);
+    const times = pushed.map((s) => s.generatedAtMs);
+    expect(times.length).toBeGreaterThanOrEqual(2);
+    for (let i = 1; i < times.length; i++) expect(times[i] - times[i - 1]).toBeGreaterThanOrEqual(290);
+  });
 });
 
 describe('background jobs', () => {

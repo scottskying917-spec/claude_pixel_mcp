@@ -1,5 +1,22 @@
 import { join } from 'node:path';
 
+/** `package.json`'s `name`, which Electron uses for the `userData` folder (there is no `productName`). */
+export const APP_NAME = 'claude-pixel-office';
+
+/**
+ * Electron's default `app.getPath('userData')`, for code that runs outside Electron (the hook script):
+ * the platform's app-data folder plus `APP_NAME`.
+ */
+export function defaultUserDataDir(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, homeDir: string): string {
+  const appData =
+    platform === 'win32'
+      ? env.APPDATA || join(homeDir, 'AppData', 'Roaming')
+      : platform === 'darwin'
+        ? join(homeDir, 'Library', 'Application Support')
+        : env.XDG_CONFIG_HOME || join(homeDir, '.config');
+  return join(appData, APP_NAME);
+}
+
 export const DATA_SOURCE_IDS = ['statusline', 'agyUsage', 'events', 'state', 'cabinet'] as const;
 export type DataSourceId = (typeof DATA_SOURCE_IDS)[number];
 

@@ -4,7 +4,7 @@
  * into one call.
  */
 import { watch, type FSWatcher } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { open, stat } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -25,12 +25,17 @@ export async function withRetry<T>(fn: () => Promise<T>, { attempts = 4, delayMs
   }
 }
 
-/** The file's text and mtime, or null when it does not exist. */
+/** The file's text and mtime, both from one open handle so a rename between them cannot mix two files; null when it does not exist. */
 export async function readTextOrNull(path: string): Promise<{ text: string; mtimeMs: number } | null> {
   try {
     return await withRetry(async () => {
-      const { mtimeMs } = await stat(path);
-      return { text: await readFile(path, 'utf8'), mtimeMs };
+      const file = await open(path, 'r');
+      try {
+        const { mtimeMs } = await file.stat();
+        return { text: await file.readFile('utf8'), mtimeMs };
+      } finally {
+        await file.close();
+      }
     });
   } catch (error) {
     if (errorCode(error) === 'ENOENT') return null;
@@ -63,11 +68,16 @@ export function watchFile(path: string, onChange: () => void, { debounceMs = 200
   const name = basename(path);
   const sameName = process.platform === 'win32' ? (n: string) => n.toLowerCase() === name.toLowerCase() : (n: string) => n === name;
   let closed = false;
+  let last: string | undefined;
   let debounce: NodeJS.Timeout | undefined;
   const changed = () => {
     if (closed) return;
     clearTimeout(debounce);
-    debounce = setTimeout(() => !closed && onChange(), debounceMs);
+    debounce = setTimeout(async () => {
+      // The poll compares against what the caller has now been told about, so it does not report this change again.
+      last = await signature(path);
+      if (!closed) onChange();
+    }, debounceMs);
   };
 
   let watcher: FSWatcher | undefined;
@@ -79,7 +89,6 @@ export function watchFile(path: string, onChange: () => void, { debounceMs = 200
     // No folder yet: the poll alone notices the file.
   }
 
-  let last: string | undefined;
   void signature(path).then((s) => (last ??= s));
   const poll = setInterval(() => {
     void signature(path).then((s) => {
