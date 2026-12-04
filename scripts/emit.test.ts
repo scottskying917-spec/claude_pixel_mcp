@@ -1,8 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { FAKE_KEY, agentInput, agentLaunched, postToolUse, preToolUse } from '../fixtures/hook-payloads.ts';
 import { findAgyGroup, parseAgyUsage, parsePixelEvent, parseStateQuota, parseStatusline } from '../src/shared/formats.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -12,10 +13,10 @@ const FIXTURES = join(ROOT, 'fixtures', 'demo-data');
 let dir: string;
 
 /** Runs emit with a scrubbed env: HOME points into the temp dir, so nothing real is reachable. */
-function emit(args: string[], dataDir: string | null = join(dir, 'data')) {
+function emit(args: string[], dataDir: string | null = join(dir, 'data'), input?: string) {
   const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: dir, USERPROFILE: dir };
   if (dataDir !== null) env.PIXEL_OFFICE_DATA_DIR = dataDir;
-  const r = spawnSync(process.execPath, [EMIT, ...args], { env, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [EMIT, ...args], { env, encoding: 'utf8', input: input ?? '' });
   return { code: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
@@ -60,6 +61,10 @@ describe('emit refuses to run outside an isolated data dir', () => {
       ['quota', '--model', 'neon', '--remaining', '5', '--resets-at', '1'],
       ['quota', '--model', 'neon', '--remaining', '5', '--resets-at', 'May 1 2026'],
       ['--model', 'opus', 'notify', '--summary', 'x'],
+      ['quota', '--model', 'grok', '--remaining', '0', '--stale'],
+      ['activity', '--model', 'opus', '--state', 'working', '--task', 'x', '--ts', 'yesterday'],
+      ['activity', '--model', 'opus', '--state', 'working', '--task', 'x', '--stale'],
+      ['hook'], // no payload on stdin
     ]) {
       const r = emit(args);
       expect(r.code, args.join(' ')).toBe(2);
@@ -129,5 +134,40 @@ describe('emit events', () => {
     expect(added[0]).toMatchObject({ state: 'working', summary: 'X 搜尋：demo' });
     expect(added[1].subagent).toEqual({ agent_id: 'agent-demo-9', agent_type: 'Explore', model: 'opus' });
     expect(added[3].summary).toBe('需要你核准：Bash');
+  });
+});
+
+describe('emit for M2 replay and staleness', () => {
+  const HOUR = 3_600_000;
+
+  it('quota --stale: opus updated_at and the agy file mtime are an hour old', () => {
+    expect(emit(['quota', '--model', 'opus', '--used', '10', '--stale']).code).toBe(0);
+    const age = Date.now() - Date.parse(parseStatusline(read('statusline-state.json')).updated_at);
+    expect(age).toBeGreaterThan(HOUR - 60_000);
+    expect(age).toBeLessThan(HOUR + 60_000);
+
+    expect(emit(['quota', '--model', 'neon', '--remaining', '50', '--stale']).code).toBe(0);
+    expect(Date.now() - statSync(join(dir, 'data', 'agy-usage.json')).mtimeMs).toBeGreaterThan(HOUR - 60_000);
+  });
+
+  it('activity --ts backdates the line', () => {
+    expect(emit(['activity', '--model', 'neon', '--state', 'working', '--task', 'old', '--ts', '2026-12-01T00:00:00Z']).code).toBe(0);
+    expect(parsePixelEvent(events().at(-1)!).ts).toBe('2026-12-01T00:00:00.000Z');
+  });
+
+  it('hook converts a raw payload from stdin like the real hook, redacted', () => {
+    const command = { command: `agy -p "use ${FAKE_KEY}" --model gemini-4-neon-high`, run_in_background: false };
+    expect(emit(['hook'], undefined, JSON.stringify(preToolUse('Bash', command, 'toolu_1'))).code).toBe(0);
+    expect(emit(['hook', '--ts', '2026-12-01T00:00:00Z'], undefined, JSON.stringify(postToolUse('Agent', agentInput('Explore'), 'toolu_2', agentLaunched('agent-9', 'claude-sonnet-5')))).code).toBe(0);
+    const [pre, post] = events().slice(-2).map(parsePixelEvent);
+    expect(pre).toMatchObject({ source: 'hook', event: 'PreToolUse', tool_name: 'Bash', detected_model: 'neon' });
+    expect(post).toMatchObject({ ts: '2026-12-01T00:00:00.000Z', launched_agent_id: 'agent-9', resolved_model: 'claude-sonnet-5' });
+    expect(read('events.jsonl')).not.toContain(FAKE_KEY);
+  });
+
+  it('hook refuses stdin that is not a hook payload', () => {
+    expect(emit(['hook'], undefined, '{"hello":1}')).toMatchObject({ code: 2 });
+    expect(emit(['hook'], undefined, 'not json')).toMatchObject({ code: 2 });
+    expect(events()).toHaveLength(5);
   });
 });

@@ -1,9 +1,10 @@
 /**
  * Injects quota and activity into an isolated data dir, so tests and verify runs never need real quota.
- * Usage: PIXEL_OFFICE_DATA_DIR=<dir> node scripts/emit.ts <quota|activity|subagent|notify> ...
+ * Usage: PIXEL_OFFICE_DATA_DIR=<dir> node scripts/emit.ts <quota|activity|subagent|notify|hook> ...
  * Refuses without PIXEL_OFFICE_DATA_DIR, so it can never touch the user's real files.
  */
-import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
@@ -18,13 +19,16 @@ import {
   type PixelEvent,
   type StatuslineState,
 } from '../src/shared/formats.ts';
+import { hookPayloadToPixelEvent } from '../src/shared/model-detector.ts';
 import { AGENT_STATES, MODEL_IDS, type ModelId } from '../src/shared/types.ts';
 
 const USAGE = `usage: PIXEL_OFFICE_DATA_DIR=<dir> node scripts/emit.ts <command> ...
-  quota    --model opus|neon|hydrogen|grok (--used N | --remaining N) [--resets-at ISO]
-  activity --model <${MODEL_IDS.join('|')}> --state <${AGENT_STATES.join('|')}> --task "..."
+  quota    --model opus|neon|hydrogen|grok (--used N | --remaining N) [--resets-at ISO] [--stale]
+           --stale: written an hour ago (opus: updated_at, neon/hydrogen: the file's mtime), so it reads as unknown
+  activity --model <${MODEL_IDS.join('|')}> --state <${AGENT_STATES.join('|')}> --task "..." [--ts ISO]
   subagent --start|--stop --agent-id X [--agent-type T] [--model M]
-  notify   --model <${MODEL_IDS.join('|')}> --summary "..."`;
+  notify   --model <${MODEL_IDS.join('|')}> --summary "..."
+  hook     [--ts ISO] < payload.json   (a raw Claude Code hook payload, converted and redacted like the real hook)`;
 
 const QUOTA_MODELS = ['opus', 'neon', 'hydrogen', 'grok'] as const;
 type QuotaModel = (typeof QUOTA_MODELS)[number];
@@ -50,9 +54,9 @@ function percent(name: string, value: string): number {
   return value.trim() !== '' && Number.isFinite(n) && n >= 0 && n <= 100 ? n : fail(`--${name} must be a number from 0 to 100`);
 }
 
-function isoTime(value: string | undefined, fallback: Date): Date {
+function isoTime(name: string, value: string | undefined, fallback: Date): Date {
   if (value === undefined) return fallback;
-  return isIsoDate(value) ? new Date(value) : fail('--resets-at must be an ISO 8601 time with a zone, e.g. 2026-12-04T05:00:00Z');
+  return isIsoDate(value) ? new Date(value) : fail(`--${name} must be an ISO 8601 time with a zone, e.g. 2026-12-04T05:00:00Z`);
 }
 
 /** agy's own format: ISO UTC without milliseconds. */
@@ -71,13 +75,17 @@ function writeAtomic(path: string, text: string): void {
   }
 }
 
-function emitQuota(dataDir: string, values: Record<string, string | undefined>, now: Date): string {
-  const model = oneOf('model', values.model, QUOTA_MODELS);
+function emitQuota(dataDir: string, values: Record<string, string | boolean | undefined>, now: Date): string {
+  const model = oneOf('model', values.model as string | undefined, QUOTA_MODELS);
   if ((values.used === undefined) === (values.remaining === undefined)) fail('give exactly one of --used and --remaining');
-  const remaining = values.remaining !== undefined ? percent('remaining', values.remaining) : 100 - percent('used', values.used!);
-  const resetsAt = isoTime(values['resets-at'], new Date(now.getTime() + HOUR_MS));
-  const write = WRITE_QUOTA[model];
-  return write(dataDir, remaining, resetsAt, now);
+  const remaining = values.remaining !== undefined ? percent('remaining', values.remaining as string) : 100 - percent('used', values.used as string);
+  const resetsAt = isoTime('resets-at', values['resets-at'] as string | undefined, new Date(now.getTime() + HOUR_MS));
+  if (values.stale && model === 'grok') fail('--stale applies to opus, neon and hydrogen; Grok has no reading to go stale');
+  const writtenAt = values.stale ? new Date(now.getTime() - HOUR_MS) : now;
+  const path = WRITE_QUOTA[model](dataDir, remaining, resetsAt, writtenAt);
+  // agy-usage.json has no timestamp of its own: the office takes its mtime as the time agy was asked.
+  if (values.stale) utimesSync(path, writtenAt, writtenAt);
+  return path;
 }
 
 const WRITE_QUOTA: Readonly<Record<QuotaModel, (dataDir: string, remaining: number, resetsAt: Date, now: Date) => string>> = {
@@ -155,9 +163,10 @@ function pixelEvent(now: Date, fields: Pick<PixelEvent, 'event' | 'detected_mode
   };
 }
 
-const EVENTS: Readonly<Record<'activity' | 'subagent' | 'notify', (values: Record<string, string | boolean | undefined>, now: Date) => PixelEvent>> = {
+const EVENTS: Readonly<Record<'activity' | 'subagent' | 'notify' | 'hook', (values: Record<string, string | boolean | undefined>, now: Date, readStdin: () => string) => PixelEvent>> = {
+  /** `--ts` backdates the line, so a replay can prove a timeout without waiting for it. */
   activity: (v, now) =>
-    pixelEvent(now, {
+    pixelEvent(isoTime('ts', v.ts as string | undefined, now), {
       event: 'Activity',
       detected_model: oneOf('model', v.model as string | undefined, MODEL_IDS),
       state: oneOf('state', v.state as string | undefined, AGENT_STATES),
@@ -182,6 +191,15 @@ const EVENTS: Readonly<Record<'activity' | 'subagent' | 'notify', (values: Recor
       notification_type: 'ai_calls_you',
       summary: required('summary', v.summary as string | undefined),
     }),
+  hook(v, now, readStdin) {
+    let payload: unknown;
+    try {
+      payload = JSON.parse(readStdin());
+    } catch {
+      return fail('hook needs a JSON hook payload on stdin');
+    }
+    return hookPayloadToPixelEvent(payload, isoTime('ts', v.ts as string | undefined, now), homedir()) ?? fail('stdin is not a hook payload (no hook_event_name)');
+  },
 };
 
 const text = { type: 'string' } as const;
@@ -189,14 +207,15 @@ const flag = { type: 'boolean' } as const;
 
 /** Each command accepts only its own options, so a flag meant for another command is an error, not ignored. */
 const COMMAND_OPTIONS = {
-  quota: { model: text, used: text, remaining: text, 'resets-at': text },
-  activity: { model: text, state: text, task: text },
+  quota: { model: text, used: text, remaining: text, 'resets-at': text, stale: flag },
+  activity: { model: text, state: text, task: text, ts: text },
   subagent: { start: flag, stop: flag, 'agent-id': text, 'agent-type': text, model: text },
   notify: { model: text, summary: text },
+  hook: { ts: text },
 } as const;
 type Command = keyof typeof COMMAND_OPTIONS;
 
-function main(argv: string[], env: NodeJS.ProcessEnv, now: Date): string {
+function main(argv: string[], env: NodeJS.ProcessEnv, now: Date, readStdin: () => string): string {
   const raw = env.PIXEL_OFFICE_DATA_DIR;
   if (!raw) fail('PIXEL_OFFICE_DATA_DIR is not set; emit only writes to an isolated data dir');
   const dataDir = resolve(raw!);
@@ -213,14 +232,14 @@ function main(argv: string[], env: NodeJS.ProcessEnv, now: Date): string {
   }
   if (parsed.positionals.length) fail(`unexpected argument: ${parsed.positionals[0]}`);
   const values = parsed.values as Record<string, string | boolean | undefined>;
-  if (command === 'quota') return `wrote ${basename(emitQuota(dataDir, values as Record<string, string | undefined>, now))}`;
-  const event = EVENTS[command as Exclude<Command, 'quota'>](values, now);
+  if (command === 'quota') return `wrote ${basename(emitQuota(dataDir, values, now))}`;
+  const event = EVENTS[command as Exclude<Command, 'quota'>](values, now, readStdin);
   appendFileSync(join(dataDir, 'events.jsonl'), `${JSON.stringify(event)}\n`);
   return `appended ${event.event} to events.jsonl`;
 }
 
 try {
-  console.log(main(process.argv.slice(2), process.env, new Date()));
+  console.log(main(process.argv.slice(2), process.env, new Date(), () => readFileSync(0, 'utf8')));
 } catch (error) {
   if (!(error instanceof UsageError)) throw error;
   console.error(`emit: ${error.message}\n${USAGE}`);

@@ -1,10 +1,14 @@
 import * as Phaser from 'phaser';
 import { OFFICE_ROWS, parseOffice } from '../shared/office.ts';
-import { createWorld, dumpState } from '../shared/world.ts';
+import { applySnapshot, createWorld, dumpState } from '../shared/world.ts';
 import { OfficeScene } from './office-scene.ts';
 
 const office = parseOffice(OFFICE_ROWS);
 const world = createWorld(office);
+
+// Subscribe before asking, so a push that lands meanwhile is not missed; an older snapshot is ignored.
+window.pixelApi.onSnapshot((snapshot) => applySnapshot(world, snapshot));
+void window.pixelApi.getSnapshot().then((snapshot) => applySnapshot(world, snapshot));
 
 // The test API appears only once the scene has drawn its first frame and listens for keys,
 // so its presence is the ready signal. A restarted scene must not try to define it twice.

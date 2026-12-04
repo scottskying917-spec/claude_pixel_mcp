@@ -1,6 +1,6 @@
 import { join, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DATA_SOURCE_IDS, displayPath, resolveDataPaths } from './data-paths.ts';
+import { DATA_SOURCE_IDS, displayPath, expandHome, resolveDataPaths } from './data-paths.ts';
 
 const home = join(sep, 'home', 'someone');
 const userData = join(home, 'app-data', 'pixel-office');
@@ -61,5 +61,24 @@ describe('displayPath', () => {
 
   it('matches Windows paths written with the other separator', () => {
     expect(displayPath('c:/users/someone/AppData/x', 'C:\\Users\\Someone')).toBe('~/AppData/x');
+  });
+});
+
+describe('expandHome', () => {
+  const home = join(sep, 'home', 'demo');
+  it('turns a leading ~ back into the home dir, with either separator', () => {
+    expect(expandHome('~/tasks/a.output', home)).toBe(join(home, 'tasks', 'a.output'));
+    expect(expandHome('~\\tasks\\a.output', home)).toBe(join(home, 'tasks', 'a.output'));
+    expect(expandHome('~', home)).toBe(home);
+  });
+
+  it('leaves other paths alone, including a name that starts with ~', () => {
+    expect(expandHome(join(sep, 'tmp', 'a.output'), home)).toBe(join(sep, 'tmp', 'a.output'));
+    expect(expandHome('~other/a', home)).toBe('~other/a');
+  });
+
+  it('undoes displayPath', () => {
+    const file = join(home, 'AppData', 'x.output');
+    expect(expandHome(displayPath(file, home), home)).toBe(file);
   });
 });

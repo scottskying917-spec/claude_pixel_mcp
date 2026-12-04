@@ -312,7 +312,11 @@ async function playerMove(s: Session): Promise<void> {
     for (let t = await tile(); t[axis] !== goal; ) {
       const from = t[axis];
       t = (await press(key)).after.player.tile;
-      if (t[axis] === from) throw new Error(`${key} made no progress at ${axis}=${from}`);
+      if (t[axis] === from) {
+        // Tell a stolen OS focus (another window came to the front, so the focus guard rightly ate the key) from an app bug.
+        const focus = { app: await s.page.evaluate(() => window.pixelApi.isWindowFocused()), os: await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.isFocused())) };
+        throw new Error(`${key} made no progress at ${axis}=${from}; window focus ${show(focus)}${focus.os.includes(true) ? '' : ' (another window has the OS focus: rerun on a quiet desktop)'}`);
+      }
     }
   };
 

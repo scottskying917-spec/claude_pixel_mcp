@@ -61,3 +61,8 @@ export function displayPath(path: string, homeDir: string): string {
   const rest = path.slice(home.length);
   return same && (rest === '' || /^[\\/]/.test(rest)) ? `~${rest}` : path;
 }
+
+/** The inverse of `displayPath` for a leading `~`, as `events.jsonl` stores paths. Anything else is returned as is. */
+export function expandHome(path: string, homeDir: string): string {
+  return /^~(?=$|[\\/])/.test(path) ? join(homeDir, path.slice(1)) : path;
+}

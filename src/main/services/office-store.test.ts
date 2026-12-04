@@ -1,0 +1,235 @@
+import { spawnSync } from 'node:child_process';
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { resolveDataPaths, type DataPaths } from '../../shared/data-paths.ts';
+import type { PixelEvent } from '../../shared/formats.ts';
+import type { ModelId, OfficeSnapshot } from '../../shared/types.ts';
+import { startOfficeStore, type OfficeStore, type OfficeStoreOptions } from './office-store.ts';
+
+const FIXTURES = resolve(import.meta.dirname, '..', '..', '..', 'fixtures', 'demo-data');
+const MINUTE = 60_000;
+
+let dir: string;
+let data: string;
+let store: OfficeStore | undefined;
+let pushed: OfficeSnapshot[];
+let agyCalls: number;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'pixel-office-store-'));
+  data = join(dir, 'data');
+  mkdirSync(data);
+  pushed = [];
+  agyCalls = 0;
+});
+afterEach(() => {
+  store?.close();
+  store = undefined;
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const isolated = (): DataPaths => resolveDataPaths({ dataDir: data, homeDir: join(dir, 'home'), userDataDir: join(dir, 'user-data') });
+
+/** Fast timings; an agy runner that only counts and answers with the fixture. */
+function start(paths = isolated(), options: Partial<OfficeStoreOptions> = {}): OfficeStore {
+  store = startOfficeStore({
+    paths,
+    homeDir: join(dir, 'home'),
+    onSnapshot: (s) => pushed.push(s),
+    runAgy: async () => {
+      agyCalls++;
+      return readFileSync(join(FIXTURES, 'agy-usage.json'), 'utf8');
+    },
+    tickMs: 50,
+    minPushMs: 10,
+    agyPollMs: 20,
+    outputQuietMs: 100,
+    watch: { debounceMs: 20, pollMs: 50 },
+    ...options,
+  });
+  return store;
+}
+
+const iso = (ms: number) => new Date(ms).toISOString();
+const event = (fields: Partial<PixelEvent> & Pick<PixelEvent, 'event'>): string =>
+  `${JSON.stringify({ v: 1, ts: iso(Date.now()), source: 'emit', ...fields })}\n`;
+const activity = (model: ModelId, state: string, atMs: number) => event({ event: 'Activity', detected_model: model, state: state as PixelEvent['state'], summary: `${model} task`, ts: iso(atMs) });
+const creature = (s: OfficeSnapshot, id: ModelId) => s.creatures.find((c) => c.instanceId === `model:${id}`)!;
+const latest = () => store!.snapshot();
+
+const statusline = (usedPct: number, updatedMs = Date.now()) =>
+  JSON.stringify({ updated_at: iso(updatedMs), rate_limits: { five_hour: { used_percentage: usedPct, resets_at: Math.floor((Date.now() + 60 * MINUTE) / 1000) } } });
+
+describe('initial load', () => {
+  it('replays events.jsonl, then ends work whose timeout passed while the office was closed', async () => {
+    writeFileSync(join(data, 'events.jsonl'), activity('neon', 'working', Date.now() - 20 * MINUTE) + activity('grok', 'working', Date.now() - MINUTE));
+    const first = await start().initialLoad();
+    expect(creature(first, 'neon').state).toBe('idle');
+    expect(creature(first, 'neon').history).toEqual([expect.objectContaining({ outcome: 'timed_out', summary: 'neon task' })]);
+    expect(creature(first, 'grok').state).toBe('working');
+  });
+
+  it('sets quotas from every source at startup, so seq is above 0', async () => {
+    writeFileSync(join(data, 'statusline-state.json'), statusline(40));
+    // Written, not copied: a copy keeps the fixture's old mtime, which reads as stale.
+    writeFileSync(join(data, 'agy-usage.json'), readFileSync(join(FIXTURES, 'agy-usage.json')));
+    writeFileSync(join(data, 'STATE.md'), `## 額度\n- grok exhausted_at=${iso(Date.now())} resets_at=${iso(Date.now() + 30 * MINUTE)}\n`);
+    const first = await start().initialLoad();
+    expect(first.seq).toBeGreaterThan(0);
+    expect(creature(first, 'opus').quota).toMatchObject({ status: 'ok', remainingPct: 60 });
+    expect(creature(first, 'neon').quota).toMatchObject({ status: 'low', remainingPct: 8 });
+    expect(creature(first, 'hydrogen').quota).toEqual(creature(first, 'neon').quota);
+    expect(creature(first, 'grok')).toMatchObject({ state: 'exhausted', quota: { status: 'exhausted' } });
+    expect(creature(first, 'grok').countdownSec).toBeGreaterThan(29 * 60);
+  });
+
+  it('an empty data dir still loads, every quota unknown, seq above 0', async () => {
+    const first = await start().initialLoad();
+    expect(first.seq).toBeGreaterThan(0);
+    for (const c of first.creatures) expect(c.quota.status).toBe('unknown');
+  });
+});
+
+describe('STATE.md quota block', () => {
+  const grokAfter = async (text: string | null) => {
+    if (text !== null) writeFileSync(join(data, 'STATE.md'), text);
+    return creature(await start().initialLoad(), 'grok').quota.status;
+  };
+
+  it('a missing file is unknown', async () => expect(await grokAfter(null)).toBe('unknown'));
+  it('an unparsable quota line is unknown', async () => expect(await grokAfter('## 額度\n- grok exhausted_at=soon resets_at=later\n')).toBe('unknown'));
+  it('a block with no grok line is unmeasured', async () => expect(await grokAfter('# STATE\n\n## 額度\n')).toBe('unmeasured'));
+  it('a reset already past is unmeasured', async () =>
+    expect(await grokAfter(`## 額度\n- grok exhausted_at=${iso(Date.now() - 2 * MINUTE)} resets_at=${iso(Date.now() - MINUTE)}\n`)).toBe('unmeasured'));
+});
+
+describe('live changes', () => {
+  it('pushes a snapshot when a quota file changes, and when an event is appended', async () => {
+    writeFileSync(join(data, 'statusline-state.json'), statusline(40));
+    await start().initialLoad();
+    writeFileSync(join(data, 'statusline-state.json'), statusline(100));
+    await expect.poll(() => pushed.at(-1) && creature(pushed.at(-1)!, 'opus').state).toBe('exhausted');
+    appendFileSync(join(data, 'events.jsonl'), activity('neon', 'verifying', Date.now()));
+    await expect.poll(() => pushed.at(-1) && creature(pushed.at(-1)!, 'neon').state).toBe('verifying');
+  });
+
+  it('a statusline turns gray once it goes stale, with no file change', async () => {
+    writeFileSync(join(data, 'statusline-state.json'), statusline(40, Date.now() - 10 * MINUTE + 300));
+    const first = await start().initialLoad();
+    expect(creature(first, 'opus').quota.status).toBe('ok');
+    await expect.poll(() => creature(latest(), 'opus').quota.status).toBe('unknown');
+  });
+
+  it('pushes about every second while a countdown shows, even when nothing changes', async () => {
+    writeFileSync(join(data, 'statusline-state.json'), statusline(100));
+    await start(isolated(), { tickMs: 1000 }).initialLoad();
+    await sleep(2600);
+    const counts = pushed.map((s) => creature(s, 'opus').countdownSec!);
+    expect(pushed.length).toBeGreaterThanOrEqual(2);
+    expect(counts.at(-1)).toBeLessThan(counts[0]);
+  });
+
+  it('pushes at most every minPushMs', async () => {
+    await start(isolated(), { minPushMs: 300 }).initialLoad();
+    for (let i = 0; i < 5; i++) {
+      appendFileSync(join(data, 'events.jsonl'), activity('opus', i % 2 ? 'working' : 'verifying', Date.now()));
+      await sleep(80);
+    }
+    await sleep(400);
+    const times = pushed.map((s) => s.generatedAtMs);
+    for (let i = 1; i < times.length; i++) expect(times[i] - times[i - 1]).toBeGreaterThanOrEqual(290);
+    expect(pushed.length).toBeGreaterThan(0);
+  });
+});
+
+describe('background jobs', () => {
+  const bash = { tool_name: 'Bash', run_in_background: true, detected_model: 'neon' as const, command_preview: 'agy -p [prompt] --model gemini-4-neon-high' };
+  const launch = (outputPath: string) =>
+    event({ event: 'PreToolUse', ...bash }) + event({ event: 'PostToolUse', ...bash, background_task_id: 'job-1', background_output_path: outputPath });
+
+  it('ends a background agy job once its output file is non-empty and quiet', async () => {
+    const output = join(data, 'tasks', 'job-1.output');
+    mkdirSync(join(data, 'tasks'), { recursive: true });
+    writeFileSync(join(data, 'events.jsonl'), launch(output));
+    await start().initialLoad();
+    expect(creature(latest(), 'neon').state).toBe('working');
+    writeFileSync(output, '');
+    await sleep(300);
+    expect(creature(latest(), 'neon').state).toBe('working'); // empty means not written yet
+    writeFileSync(output, '{"response":"done"}');
+    await expect.poll(() => creature(latest(), 'neon').state).toBe('idle');
+    expect(creature(latest(), 'neon').history.at(-1)).toMatchObject({ outcome: 'done' });
+  });
+
+  it('in isolated mode never looks at an output outside the data dir, such as one under the home dir', async () => {
+    mkdirSync(join(dir, 'home', 'tasks'), { recursive: true });
+    writeFileSync(join(dir, 'home', 'tasks', 'job-1.output'), '{"response":"done"}');
+    writeFileSync(join(data, 'events.jsonl'), launch('~/tasks/job-1.output'));
+    await start().initialLoad();
+    await sleep(400); // several ticks past outputQuietMs
+    expect(creature(latest(), 'neon').state).toBe('working'); // Stop's background_tasks or the timeout ends it instead
+  });
+});
+
+describe('agy', () => {
+  it('isolated mode never runs agy; it reads agy-usage.json with its mtime as the fetch time', async () => {
+    cpSync(join(FIXTURES, 'agy-usage.json'), join(data, 'agy-usage.json'));
+    const old = (Date.now() - 6 * MINUTE) / 1000;
+    utimesSync(join(data, 'agy-usage.json'), old, old);
+    const first = await start().initialLoad();
+    expect(creature(first, 'neon').quota.status).toBe('unknown'); // older than AGY_STALE_MS by its mtime
+    await sleep(200); // ten poll intervals
+    expect(agyCalls).toBe(0);
+  });
+
+  it('default mode polls agy, without overlapping runs, and shows what it returns', async () => {
+    const paths = resolveDataPaths({ homeDir: join(dir, 'home'), userDataDir: join(dir, 'user-data') });
+    let running = 0;
+    let overlapped = false;
+    start(paths, {
+      runAgy: async () => {
+        agyCalls++;
+        overlapped ||= running > 0;
+        running++;
+        await sleep(70); // slower than the 20 ms poll
+        running--;
+        return readFileSync(join(FIXTURES, 'agy-usage.json'), 'utf8');
+      },
+    });
+    await store!.initialLoad();
+    await expect.poll(() => creature(latest(), 'neon').quota.remainingPct).toBe(8);
+    expect(agyCalls).toBeGreaterThan(0);
+    expect(overlapped).toBe(false);
+    expect(JSON.parse(readFileSync(paths.sources.agyUsage!, 'utf8')).status).toBe('SUCCESS');
+  });
+});
+
+describe('close', () => {
+  it('leaves no timer or watcher running: a process that closes the store exits on its own', () => {
+    const url = (file: string) => pathToFileURL(resolve(import.meta.dirname, file)).href;
+    const script = `
+      import { startOfficeStore } from ${JSON.stringify(url('office-store.ts'))};
+      import { resolveDataPaths } from ${JSON.stringify(url('../../shared/data-paths.ts'))};
+      const dir = process.argv[1];
+      const store = startOfficeStore({ paths: resolveDataPaths({ homeDir: dir, userDataDir: dir }), homeDir: dir, onSnapshot() {}, runAgy: async () => '{}' });
+      await store.initialLoad();
+      store.close();`;
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', script, dir], { encoding: 'utf8', timeout: 15_000 });
+    expect(r.signal, 'still running after close').toBeNull();
+    expect(r.status, r.stderr).toBe(0);
+  });
+
+  it('pushes nothing after close', async () => {
+    await start().initialLoad();
+    store!.close();
+    const count = pushed.length;
+    writeFileSync(join(data, 'statusline-state.json'), statusline(100));
+    appendFileSync(join(data, 'events.jsonl'), activity('neon', 'working', Date.now()));
+    await sleep(300);
+    expect(pushed.length).toBe(count);
+  });
+});

@@ -7,7 +7,8 @@ import { displayPath, resolveDataPaths } from '../shared/data-paths.ts';
 import { redactHome } from '../shared/redact.ts';
 import { checkDataDir, formatDoctor, runDoctor, type FsReader } from '../shared/doctor.ts';
 import { launchPlan, loadLastProject, saveLastProject, type SpawnPlan } from '../shared/launcher.ts';
-import type { OfficeStateDump } from '../shared/types.ts';
+import type { OfficeSnapshot, OfficeStateDump } from '../shared/types.ts';
+import { startOfficeStore, type OfficeStore } from './services/office-store.ts';
 
 const APP_ROOT = resolve(import.meta.dirname, '..', '..');
 const HOME = homedir();
@@ -69,6 +70,26 @@ const USER_DATA = app.getPath('userData');
 const dataPaths = (projectDir: string | undefined) => resolveDataPaths({ dataDir, homeDir: HOME, userDataDir: USER_DATA, projectDir });
 
 let mainWindow: BrowserWindow | null = null;
+let store: OfficeStore | undefined;
+
+/** Starts the one office store for `projectDir`, pushing each snapshot to every window; stops it before quitting. */
+function startStore(projectDir: string | undefined): OfficeStore {
+  const push = (snapshot: OfficeSnapshot) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('office:snapshot', snapshot);
+    }
+  };
+  store = startOfficeStore({ paths: dataPaths(projectDir), homeDir: HOME, onSnapshot: push, onError: (error) => warn(`office data: ${(error as Error).message}`) });
+  app.once('before-quit', () => store?.close());
+  return store;
+}
+
+// The renderer asks once at startup, then follows 'office:snapshot' pushes.
+ipcMain.handle('office:get-snapshot', async () => {
+  if (!store) throw new Error('the office store has not started');
+  await store.initialLoad();
+  return store.snapshot();
+});
 
 // The preload asks once at startup; later changes are pushed as 'window-focus'.
 ipcMain.on('window-focus-get', (event) => {
@@ -109,11 +130,14 @@ function createWindow(show: boolean, projectDir?: string): BrowserWindow {
 
 /** Boots the office in a hidden window and prints its state once the test API is published. */
 async function dumpState(): Promise<void> {
+  const loading = startStore(projectArg).initialLoad();
   const window = createWindow(false);
   // A missing or broken dist/ fails now, not after the full timeout.
   window.webContents.once('did-fail-load', (_event, _code, description) => die(`the office page failed to load: ${description}`, 1));
+  await loading;
+  // Ready means the scene is drawn and the renderer has applied a loaded snapshot.
   const office: OfficeStateDump = await window.webContents.executeJavaScript(`new Promise((done) => {
-    const poll = () => (window.__pixelOffice ? done(window.__pixelOffice.state()) : setTimeout(poll, 50));
+    const poll = () => (window.__pixelOffice && window.__pixelOffice.state().snapshotSeq > 0 ? done(window.__pixelOffice.state()) : setTimeout(poll, 50));
     poll();
   })`);
   const paths = dataPaths(projectArg);
@@ -133,6 +157,7 @@ function openOffice(projectDir: string | undefined): void {
   });
   app.on('window-all-closed', () => app.quit());
   void app.whenReady().then(() => {
+    startStore(projectDir);
     mainWindow = createWindow(true, projectDir);
     mainWindow.on('closed', () => (mainWindow = null));
   });
