@@ -54,10 +54,16 @@ export function readFrontmatter(text: string): Frontmatter {
 export interface CabinetSpec {
   /** Single CLAUDE.md files. Each must stay inside its `root` once real paths are resolved. */
   files: { tab: 'claude_md'; scope: 'global' | 'project'; root: string; path: string }[];
-  /** Folders whose `<name>/SKILL.md` files are listed; each must stay inside its `dir`. */
-  skillDirs: { scope: 'global' | 'project'; dir: string }[];
-  /** Installed plugins: their skills show a name and a description, never a path or a body. */
-  plugins: { root: string; index: string };
+  /**
+   * Folders whose `<name>/SKILL.md` files are listed. Once real paths are resolved, `dir` must stay inside `root`
+   * (`~/.claude` or the project) and each skill inside `dir`, so neither the folder nor a skill can lead out.
+   */
+  skillDirs: { scope: 'global' | 'project'; root: string; dir: string }[];
+  /**
+   * Installed plugins: their skills show a name and a description, never a path or a body. `dir` must stay inside
+   * `root`, each install inside `dir`, and each plugin skill inside its own install.
+   */
+  plugins: { root: string; dir: string; index: string };
   /** The project folder's name; null when no project is bound. */
   projectName: string | null;
 }
@@ -71,8 +77,8 @@ export function cabinetSpec({ dataDir, homeDir, projectDir }: Pick<DataPathsInpu
   const project = dataDir ? join(globalRoot, 'project') : (projectDir ?? null);
   const spec: CabinetSpec = {
     files: [{ tab: 'claude_md', scope: 'global', root: globalRoot, path: join(globalRoot, 'CLAUDE.md') }],
-    skillDirs: [{ scope: 'global', dir: join(globalRoot, 'skills') }],
-    plugins: { root: join(globalRoot, 'plugins'), index: join(globalRoot, 'plugins', 'installed_plugins.json') },
+    skillDirs: [{ scope: 'global', root: globalRoot, dir: join(globalRoot, 'skills') }],
+    plugins: { root: globalRoot, dir: join(globalRoot, 'plugins'), index: join(globalRoot, 'plugins', 'installed_plugins.json') },
     projectName: project ? basename(project) || project : null,
   };
   if (project) {
@@ -80,7 +86,7 @@ export function cabinetSpec({ dataDir, homeDir, projectDir }: Pick<DataPathsInpu
       { tab: 'claude_md', scope: 'project', root: project, path: join(project, 'CLAUDE.md') },
       { tab: 'claude_md', scope: 'project', root: project, path: join(project, '.claude', 'CLAUDE.md') },
     );
-    spec.skillDirs.push({ scope: 'project', dir: join(project, '.claude', 'skills') });
+    spec.skillDirs.push({ scope: 'project', root: project, dir: join(project, '.claude', 'skills') });
   }
   return spec;
 }

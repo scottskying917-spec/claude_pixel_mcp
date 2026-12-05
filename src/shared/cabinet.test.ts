@@ -110,10 +110,10 @@ describe('cabinetSpec', () => {
         { tab: 'claude_md', scope: 'project', root: project, path: join(project, '.claude', 'CLAUDE.md') },
       ],
       skillDirs: [
-        { scope: 'global', dir: join(cabinet, 'skills') },
-        { scope: 'project', dir: join(project, '.claude', 'skills') },
+        { scope: 'global', root: cabinet, dir: join(cabinet, 'skills') },
+        { scope: 'project', root: project, dir: join(project, '.claude', 'skills') },
       ],
-      plugins: { root: join(cabinet, 'plugins'), index: join(cabinet, 'plugins', 'installed_plugins.json') },
+      plugins: { root: cabinet, dir: join(cabinet, 'plugins'), index: join(cabinet, 'plugins', 'installed_plugins.json') },
       projectName: 'project',
     });
   });
@@ -127,10 +127,10 @@ describe('cabinetSpec', () => {
         { tab: 'claude_md', scope: 'project', root: PROJECT, path: join(PROJECT, '.claude', 'CLAUDE.md') },
       ],
       skillDirs: [
-        { scope: 'global', dir: join(claude, 'skills') },
-        { scope: 'project', dir: join(PROJECT, '.claude', 'skills') },
+        { scope: 'global', root: claude, dir: join(claude, 'skills') },
+        { scope: 'project', root: PROJECT, dir: join(PROJECT, '.claude', 'skills') },
       ],
-      plugins: { root: join(claude, 'plugins'), index: join(claude, 'plugins', 'installed_plugins.json') },
+      plugins: { root: claude, dir: join(claude, 'plugins'), index: join(claude, 'plugins', 'installed_plugins.json') },
       projectName: 'demo-office',
     });
   });
@@ -174,9 +174,9 @@ describe('the demo cabinet fixture', () => {
   });
 
   it('installs one plugin by a relative path inside the plugins folder, whose skill names itself without its body', () => {
-    const installs = parseInstalledPlugins(readFileSync(spec.plugins.index, 'utf8'), spec.plugins.root);
+    const installs = parseInstalledPlugins(readFileSync(spec.plugins.index, 'utf8'), spec.plugins.dir);
     expect(installs.map((p) => p.plugin)).toEqual(['demo-toolkit']);
-    expect(isWithin(spec.plugins.root, installs[0].installPath)).toBe(true);
+    expect(isWithin(spec.plugins.dir, installs[0].installPath)).toBe(true);
     const text = readFileSync(join(installs[0].installPath, 'skills', 'demo-lint', 'SKILL.md'), 'utf8');
     expect(text).toContain('SECRET_PLUGIN_BODY_MUST_NOT_APPEAR');
     const front = readFrontmatter(text);

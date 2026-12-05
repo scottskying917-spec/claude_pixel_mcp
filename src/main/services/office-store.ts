@@ -17,7 +17,7 @@ import {
   setQuotas,
   tickTimeouts,
 } from '../../shared/state-machine.ts';
-import type { ControllerId, OfficeSnapshot } from '../../shared/types.ts';
+import type { ControllerId, FindMeCall, OfficeSnapshot } from '../../shared/types.ts';
 import { AGY_POLL_MS, pollAgy, runAgyUsage, type AgyRunner } from '../watchers/agy-poller.ts';
 import { createEventsTailer, type TailerOptions } from '../watchers/events-tailer.ts';
 import { readTextOrNull, watchFile, withRetry, type WatchOptions } from '../watchers/file-watcher.ts';
@@ -27,6 +27,8 @@ export interface OfficeStoreOptions {
   /** Expands the `~` in background output paths. */
   homeDir: string;
   onSnapshot(snapshot: OfficeSnapshot): void;
+  /** Creatures coming to find the player (the notifier), raised after the first load only: a replay never calls. */
+  onCalls?(calls: FindMeCall[]): void;
   onError?(error: unknown): void;
   /** Who has taken over the work at startup (`controller.json`); Claude Code by default. */
   controller?: ControllerId;
@@ -89,6 +91,7 @@ export function startOfficeStore({
   paths,
   homeDir,
   onSnapshot,
+  onCalls = () => {},
   onError = () => {},
   controller = 'claude',
   runAgy = runAgyUsage,
@@ -118,7 +121,6 @@ export function startOfficeStore({
     pushTimer = undefined;
     if (closed) return;
     lastPushMs = Date.now();
-    drainCalls(m); // No notifier yet, so no call reaches the player; dropping them keeps memory flat.
     const s = snapshot();
     pushedSeq = s.seq;
     onSnapshot(s);
@@ -128,7 +130,13 @@ export function startOfficeStore({
     if (closed) return;
     pushTimer ??= setTimeout(push, Math.max(0, lastPushMs + minPushMs - Date.now()));
   }
+  /** Hands the calls raised since the last time to `onCalls`; until the first load ends, they are dropped. */
+  function handCalls(): void {
+    const calls = drainCalls(m);
+    if (loaded && !closed && calls.length > 0) onCalls(calls);
+  }
   function changed(): void {
+    handCalls();
     if (closed || !loaded || m.seq === pushedSeq) return;
     schedulePush();
   }
@@ -211,6 +219,7 @@ export function startOfficeStore({
     // Replayed work whose deadline passed while the office was closed ends now, not on the first tick.
     tickTimeouts(m, Date.now());
     setAllQuotas();
+    drainCalls(m); // the replay's calls: reopening the office never notifies
     loaded = true;
     return snapshot();
   })();
@@ -226,6 +235,7 @@ export function startOfficeStore({
       const nowMs = Date.now();
       const quotas = normalizeAllQuotas(inputs, nowMs, m.controller);
       if (JSON.stringify(quotas) !== JSON.stringify(m.quotas)) setQuotas(m, quotas, nowMs);
+      handCalls();
       if (m.seq !== pushedSeq) changed();
       // A visible countdown moves every second even when nothing else does.
       else if (snapshot().creatures.some((c) => c.countdownSec !== null)) schedulePush();

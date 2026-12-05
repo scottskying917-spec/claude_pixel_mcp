@@ -1,0 +1,190 @@
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { FAKE_KEY } from '../../../fixtures/hook-payloads.ts';
+import type { FindMeCall, FindMeEntry, FindMeEvent } from '../../shared/types.ts';
+import { createNotifier, findMeToast, type NotifierDeps } from './notifier.ts';
+
+const HOME = 'C:\\Users\\demo';
+
+let dir: string;
+let logPath: string;
+let toasts: FindMeEntry[];
+let sent: FindMeEvent[];
+let errors: unknown[];
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'pixel-office-notifier-'));
+  logPath = join(dir, 'user-data', 'find-me.jsonl');
+  toasts = [];
+  sent = [];
+  errors = [];
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+const notifier = (deps: Partial<NotifierDeps> = {}) =>
+  createNotifier({
+    logPath,
+    homeDir: HOME,
+    isolated: false,
+    showToast: (entry) => void toasts.push(entry),
+    send: (event) => void sent.push(event),
+    onError: (error) => void errors.push(error),
+    ...deps,
+  });
+
+let seq = 0;
+const call = (fields: Partial<FindMeCall> = {}): FindMeCall => ({
+  id: `opus_stop:model:opus:s1:${seq++}`,
+  ts: '2026-12-06T01:00:00.000Z',
+  model: 'opus',
+  instanceId: 'model:opus',
+  tier: 1,
+  reason: 'opus_stop',
+  project: `${HOME}\\projects\\demo-office`,
+  summary: '這輪做完了',
+  ...fields,
+});
+const grokDone = (fields: Partial<FindMeCall> = {}) =>
+  call({ model: 'grok', instanceId: 'model:grok', tier: 2, reason: 'delegate_done', summary: 'Grok：查 Phaser 4 的社群反應', ...fields });
+
+const logLines = () => readFileSync(logPath, 'utf8').split('\n').filter(Boolean);
+
+describe('notify', () => {
+  it('logs, toasts and sends a Tier 1 call; the entry keeps only the allowed fields, project as its folder name', () => {
+    const stop = call();
+    notifier().notify([stop]);
+    const entry: FindMeEntry = { v: 1, id: stop.id, ts: stop.ts, model: 'opus', instanceId: 'model:opus', tier: 1, reason: 'opus_stop', project: 'demo-office', summary: '這輪做完了' };
+    expect(logLines().map((line) => JSON.parse(line))).toEqual([entry]);
+    expect(toasts).toEqual([entry]);
+    expect(sent).toEqual([{ ...entry, toast: true }]);
+  });
+
+  it('a Tier 2 call is logged and sent with toast false, and never toasts', () => {
+    notifier().notify([grokDone()]);
+    expect(toasts).toEqual([]);
+    expect(sent).toEqual([expect.objectContaining({ model: 'grok', tier: 2, toast: false })]);
+    expect(logLines()).toHaveLength(1);
+  });
+
+  it('isolated mode never toasts, but still marks a Tier 1 call toast-worthy', () => {
+    notifier({ isolated: true }).notify([call(), grokDone()]);
+    expect(toasts).toEqual([]);
+    expect(sent.map((e) => [e.tier, e.toast])).toEqual([
+      [1, true],
+      [2, false],
+    ]);
+  });
+
+  it('drops a call whose id it has seen, within one batch and across batches', () => {
+    const n = notifier();
+    const stop = call();
+    n.notify([stop, stop]);
+    n.notify([{ ...stop }]);
+    expect([logLines().length, toasts.length, sent.length]).toEqual([1, 1, 1]);
+  });
+
+  it('remembers a bounded number of ids: the oldest is forgotten first', () => {
+    const n = notifier({ rememberIds: 2 });
+    const [a, b, c] = [call(), call(), call()];
+    n.notify([a, b, c]);
+    n.notify([c]); // still remembered
+    n.notify([a]); // forgotten, so it counts again
+    expect(sent.map((e) => e.id)).toEqual([a.id, b.id, c.id, a.id]);
+  });
+
+  it('masks a key in the summary before it reaches the log, the toast or the renderer', () => {
+    notifier().notify([call({ summary: `用 ${FAKE_KEY} 查` })]);
+    expect(readFileSync(logPath, 'utf8')).not.toContain(FAKE_KEY);
+    expect(JSON.stringify([toasts, sent])).not.toContain(FAKE_KEY);
+    expect(sent[0].summary).toContain('[REDACTED]');
+  });
+});
+
+describe('the log file', () => {
+  const lineOf = (i: number) => JSON.stringify({ v: 1, id: `old-${i}`, ts: '2026-12-05T01:00:00.000Z', model: 'neon', instanceId: 'model:neon', tier: 2, reason: 'delegate_done', project: null, summary: `job ${i}` });
+  const seed = (count: number) => {
+    mkdirSync(join(dir, 'user-data'));
+    writeFileSync(logPath, Array.from({ length: count }, (_, i) => `${lineOf(i)}\n`).join(''));
+  };
+
+  it('past 400 lines it keeps the newest 200, the new call last, and leaves no temp file', () => {
+    seed(400);
+    const stop = call();
+    notifier().notify([stop]);
+    const lines = logLines();
+    expect(lines).toHaveLength(200);
+    expect(lines[0]).toBe(lineOf(201));
+    expect(JSON.parse(lines.at(-1)!).id).toBe(stop.id);
+    expect(readdirSync(join(dir, 'user-data'))).toEqual(['find-me.jsonl']);
+  });
+
+  it('at 400 lines it is left as it is', () => {
+    seed(399);
+    notifier().notify([call()]);
+    expect(logLines()).toHaveLength(400);
+  });
+
+  it('list: newest first, at most 100; a missing file is an empty list; a corrupt line is skipped', () => {
+    const n = notifier();
+    expect(n.list()).toEqual([]);
+    seed(150);
+    writeFileSync(logPath, `${readFileSync(logPath, 'utf8')}{"v":1,"id":"broken"\nnot json\n`);
+    const stop = call();
+    n.notify([stop]);
+    const listed = n.list();
+    expect(listed).toHaveLength(100);
+    expect(listed[0].id).toBe(stop.id);
+    expect(listed[1].id).toBe('old-149');
+    expect(listed.at(-1)!.id).toBe('old-51');
+    expect(errors).toEqual([]);
+  });
+
+  it('a write failure is reported, never thrown: the call still toasts and reaches the renderer', () => {
+    mkdirSync(logPath, { recursive: true }); // a folder where the file should be
+    const n = notifier();
+    expect(() => n.notify([call()])).not.toThrow();
+    expect(errors).toHaveLength(1);
+    expect([toasts.length, sent.length]).toEqual([1, 1]);
+    expect(n.list()).toEqual([]);
+  });
+
+  it('a push that throws is reported, never thrown, and the rest of the batch still goes', () => {
+    let pushes = 0;
+    const n = notifier({
+      send: (event) => {
+        if (pushes++ === 0) throw new Error('window gone');
+        sent.push(event);
+      },
+    });
+    expect(() => n.notify([call(), call()])).not.toThrow();
+    expect(errors).toHaveLength(1);
+    expect(sent).toHaveLength(1);
+    expect(n.list()).toHaveLength(2);
+  });
+
+  it('a toast that throws is reported, and the call still reaches the renderer', () => {
+    const n = notifier({
+      showToast: () => {
+        throw new Error('no notification service');
+      },
+    });
+    expect(() => n.notify([call()])).not.toThrow();
+    expect(errors).toHaveLength(1);
+    expect(sent).toHaveLength(1);
+  });
+});
+
+describe('findMeToast', () => {
+  const names = new Map([['creature_opus', 'Koru']]);
+  const entry = (model: FindMeEntry['model']): FindMeEntry => ({ v: 1, ...call({ model }) });
+
+  it('titles the toast Pixel Office and names the creature as the inspect card does', () => {
+    expect(findMeToast(entry('opus'), names)).toEqual({ title: 'Pixel Office', body: 'Koru：這輪做完了' });
+  });
+
+  it('falls back to the model id when the name table has no entry', () => {
+    expect(findMeToast(entry('neon'), names).body).toBe('neon：這輪做完了');
+  });
+});

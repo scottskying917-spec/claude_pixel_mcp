@@ -7,7 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { resolveDataPaths, type DataPaths } from '../../shared/data-paths.ts';
 import type { PixelEvent } from '../../shared/formats.ts';
-import type { ModelId, OfficeSnapshot } from '../../shared/types.ts';
+import type { FindMeCall, ModelId, OfficeSnapshot } from '../../shared/types.ts';
 import { startOfficeStore, type OfficeStore, type OfficeStoreOptions } from './office-store.ts';
 
 const FIXTURES = resolve(import.meta.dirname, '..', '..', '..', 'fixtures', 'demo-data');
@@ -17,6 +17,7 @@ let dir: string;
 let data: string;
 let store: OfficeStore | undefined;
 let pushed: OfficeSnapshot[];
+let calls: FindMeCall[];
 let agyCalls: number;
 
 beforeEach(() => {
@@ -24,6 +25,7 @@ beforeEach(() => {
   data = join(dir, 'data');
   mkdirSync(data);
   pushed = [];
+  calls = [];
   agyCalls = 0;
 });
 afterEach(() => {
@@ -40,6 +42,7 @@ function start(paths = isolated(), options: Partial<OfficeStoreOptions> = {}): O
     paths,
     homeDir: join(dir, 'home'),
     onSnapshot: (s) => pushed.push(s),
+    onCalls: (raised) => calls.push(...raised),
     runAgy: async () => {
       agyCalls++;
       return readFileSync(join(FIXTURES, 'agy-usage.json'), 'utf8');
@@ -230,6 +233,64 @@ describe('background jobs', () => {
     await start().initialLoad();
     await sleep(400); // several ticks past outputQuietMs
     expect(creature(latest(), 'neon').state).toBe('working'); // Stop's background_tasks or the timeout ends it instead
+  });
+});
+
+describe('find-me calls', () => {
+  const opusStop = (session: string, backgroundTaskIds: string[] = []) =>
+    event({ event: 'Stop', session_id: session, subagent: null, background_task_ids: backgroundTaskIds });
+  const reasons = () => calls.map((c) => `${c.model}:${c.reason}`);
+
+  it('a replay on start raises nothing, then or later', async () => {
+    writeFileSync(join(data, 'statusline-state.json'), statusline(100)); // Opus already out of quota when the office opens
+    writeFileSync(join(data, 'events.jsonl'), opusStop('s-old') + activity('neon', 'waiting_user', Date.now()));
+    await start().initialLoad();
+    appendFileSync(join(data, 'events.jsonl'), activity('grok', 'working', Date.now()));
+    await expect.poll(() => creature(latest(), 'grok').state).toBe('working');
+    await sleep(200); // several ticks
+    expect(calls).toEqual([]);
+  });
+
+  it('a live Stop after load raises one Tier 1 opus_stop for its session', async () => {
+    await start().initialLoad();
+    appendFileSync(join(data, 'events.jsonl'), opusStop('s-live'));
+    await expect.poll(() => calls.length).toBe(1);
+    expect(calls[0]).toMatchObject({ model: 'opus', tier: 1, reason: 'opus_stop', summary: '這輪做完了' });
+    expect(calls[0].id).toContain('s-live');
+  });
+
+  it('a live Stop that lists running background work raises nothing', async () => {
+    await start().initialLoad();
+    appendFileSync(join(data, 'events.jsonl'), opusStop('s-bg', ['job-1']) + activity('grok', 'working', Date.now()));
+    await expect.poll(() => creature(latest(), 'grok').state).toBe('working');
+    await sleep(200);
+    expect(calls).toEqual([]);
+  });
+
+  it('a tick hands over what it raises: a background job whose output went quiet is a Tier 2 call', async () => {
+    const output = join(data, 'tasks', 'job-1.output');
+    mkdirSync(join(data, 'tasks'), { recursive: true });
+    const bash = { tool_name: 'Bash', run_in_background: true, detected_model: 'neon' as const, summary: 'Neon：審查' };
+    writeFileSync(join(data, 'events.jsonl'), event({ event: 'PreToolUse', ...bash }) + event({ event: 'PostToolUse', ...bash, background_task_id: 'job-1', background_output_path: output }));
+    await start().initialLoad();
+    writeFileSync(output, '{"response":"done"}');
+    await expect.poll(() => reasons()).toEqual(['neon:delegate_done']);
+    expect(calls[0].tier).toBe(2);
+  });
+
+  it("Opus's quota running out after load brings Opus over", async () => {
+    writeFileSync(join(data, 'statusline-state.json'), statusline(40));
+    await start().initialLoad();
+    writeFileSync(join(data, 'statusline-state.json'), statusline(100));
+    await expect.poll(() => reasons()).toEqual(['opus:opus_exhausted']);
+  });
+
+  it('nothing is handed over after close', async () => {
+    await start().initialLoad();
+    store!.close();
+    appendFileSync(join(data, 'events.jsonl'), opusStop('s-late'));
+    await sleep(300);
+    expect(calls).toEqual([]);
   });
 });
 

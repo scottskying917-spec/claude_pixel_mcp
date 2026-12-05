@@ -1,4 +1,4 @@
-import type { ControllerId, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot, OfficeStateDump } from '../shared/types.ts';
+import type { CabinetListData, CabinetReadResult, ControllerId, FindMeEntry, FindMeEvent, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot, OfficeStateDump } from '../shared/types.ts';
 
 declare global {
   interface Window {
@@ -15,6 +15,14 @@ declare global {
       listModelOptions(): Promise<ModelSwitchMenuData>;
       /** Opens a new terminal for `controller` in the bound project; on success Opus's quota source follows it. */
       switchController(controller: ControllerId): Promise<ModelSwitchResult>;
+      /** A creature coming to find the player (`toast`: it was Tier 1). Returns the unsubscribe function. */
+      onFindMe(listener: (event: FindMeEvent) => void): () => void;
+      /** The find-me log, newest first, at most 100. */
+      listFindMe(): Promise<FindMeEntry[]>;
+      /** The read-only file cabinet: CLAUDE.md files, skills, and plugin skills by name and description only. */
+      listCabinet(): Promise<CabinetListData>;
+      /** One item by its id from `listCabinet`; plugin skills and anything else are refused. */
+      readCabinetItem(id: string): Promise<CabinetReadResult>;
     };
   }
 }

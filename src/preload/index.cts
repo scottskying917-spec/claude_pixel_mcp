@@ -1,6 +1,6 @@
 // Sandboxed preloads cannot load ES modules, so this file compiles to CommonJS (index.cjs).
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
-import type { ControllerId, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot } from '../shared/types.ts';
+import type { CabinetListData, CabinetReadResult, ControllerId, FindMeEntry, FindMeEvent, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot } from '../shared/types.ts';
 
 // The native window's focus, owned by the main process. Playwright's focus emulation keeps
 // `document.hasFocus()` true even when another window has focus, so the page cannot ask the DOM.
@@ -21,4 +21,14 @@ contextBridge.exposeInMainWorld('pixelApi', {
   listModelOptions: (): Promise<ModelSwitchMenuData> => ipcRenderer.invoke('model-switch:list'),
   /** Opens a new terminal for `controller` in the bound project; main checks the id and ignores anything else. */
   switchController: (controller: ControllerId): Promise<ModelSwitchResult> => ipcRenderer.invoke('model-switch:select', controller),
+  /** A creature coming to find the player. Returns the unsubscribe function. */
+  onFindMe(listener: (event: FindMeEvent) => void): () => void {
+    const relay = (_event: IpcRendererEvent, event: FindMeEvent) => listener(event);
+    ipcRenderer.on('office:find-me', relay);
+    return () => ipcRenderer.removeListener('office:find-me', relay);
+  },
+  listFindMe: (): Promise<FindMeEntry[]> => ipcRenderer.invoke('find-me:list'),
+  listCabinet: (): Promise<CabinetListData> => ipcRenderer.invoke('cabinet:list'),
+  /** By an id from `listCabinet` only; main refuses anything else. */
+  readCabinetItem: (id: string): Promise<CabinetReadResult> => ipcRenderer.invoke('cabinet:read', id),
 });

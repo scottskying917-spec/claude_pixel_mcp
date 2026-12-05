@@ -113,3 +113,11 @@ describe('agyModels', () => {
     expect(DATA_SOURCE_IDS).toEqual(['statusline', 'agyUsage', 'events', 'state', 'cabinet']);
   });
 });
+
+describe('findMeLog', () => {
+  it('isolated: find-me.jsonl in the data dir; default: in userData; never a doctor source', () => {
+    expect(resolveDataPaths({ dataDir, homeDir: home, userDataDir: userData, projectDir: project }).findMeLog).toBe(join(dataDir, 'find-me.jsonl'));
+    expect(resolveDataPaths({ homeDir: home, userDataDir: userData, projectDir: project }).findMeLog).toBe(join(userData, 'find-me.jsonl'));
+    expect(DATA_SOURCE_IDS).not.toContain('findMeLog');
+  });
+});

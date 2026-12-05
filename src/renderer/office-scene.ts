@@ -5,7 +5,7 @@ import { FACINGS, type Facing, type Tile } from '../shared/types.ts';
 import { STEP_MS, stepTarget, walkFrame, type World } from '../shared/world.ts';
 import { CreatureOverlay } from './creature-overlay.ts';
 import type { InspectPopup } from './inspect-popup.ts';
-import { parseManifest } from './manifest.ts';
+import { parseManifest } from '../shared/manifest.ts';
 import { opensMenu, type ModelSwitchMenu } from './model-switch-menu.ts';
 import { creatureBadge } from './visuals.ts';
 

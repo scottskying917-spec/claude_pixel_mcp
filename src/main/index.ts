@@ -1,16 +1,20 @@
-import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Notification } from 'electron';
 import { spawn } from 'node:child_process';
 import { lstatSync, readdirSync, readFileSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
-import { displayPath, resolveDataPaths } from '../shared/data-paths.ts';
+import { cabinetSpec } from '../shared/cabinet.ts';
+import { APP_USER_MODEL_ID, displayPath, resolveDataPaths } from '../shared/data-paths.ts';
 import { redactHome } from '../shared/redact.ts';
 import { checkDataDir, formatDoctor, runDoctor, type FsReader } from '../shared/doctor.ts';
 import { loadLastProject, saveLastProject, switchLaunchPlan, type SpawnPlan } from '../shared/launcher.ts';
-import type { ControllerId, OfficeSnapshot, OfficeStateDump } from '../shared/types.ts';
+import type { ControllerId, FindMeEntry, OfficeStateDump } from '../shared/types.ts';
+import { parseManifest } from '../shared/manifest.ts';
 import { createAgyModelsService } from './services/agy-models-service.ts';
+import { listCabinet, readCabinetItem } from './services/cabinet-reader.ts';
 import { loadController, saveController } from './services/controller-store.ts';
 import { createModelSwitch, type ModelSwitch } from './services/model-switch-service.ts';
+import { createNotifier, findMeToast, type Notifier } from './services/notifier.ts';
 import { startOfficeStore, type OfficeStore } from './services/office-store.ts';
 
 const APP_ROOT = resolve(import.meta.dirname, '..', '..');
@@ -75,6 +79,42 @@ const dataPaths = (projectDir: string | undefined) => resolveDataPaths({ dataDir
 let mainWindow: BrowserWindow | null = null;
 let store: OfficeStore | undefined;
 let modelSwitch: ModelSwitch | undefined;
+let notifier: Notifier | undefined;
+/** The project the cabinet lists, from the same source as the model switch's `knownProject`. */
+let cabinetProject: () => string | undefined = () => projectArg;
+
+/** Toasts name the creature as the inspect card does, from the sprite manifest; the model id when it cannot be read. */
+const CREATURE_NAMES: ReadonlyMap<string, string> = (() => {
+  try {
+    return new Map(parseManifest(JSON.parse(readFileSync(join(APP_ROOT, 'dist', 'sprites', 'manifest.json'), 'utf8'))).map((s) => [s.id, s.name]));
+  } catch {
+    return new Map();
+  }
+})();
+/** Shown toasts, held so Windows keeps their click handler alive; the oldest are let go. */
+const liveToasts: Notification[] = [];
+
+/** A silent Tier 1 toast (D6); a click brings the office to the front. Never called in isolated mode. */
+function showToast(entry: FindMeEntry): void {
+  if (!Notification.isSupported()) return;
+  const toast = new Notification({ ...findMeToast(entry, CREATURE_NAMES), silent: true });
+  toast.on('click', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  });
+  liveToasts.push(toast);
+  if (liveToasts.length > 10) liveToasts.shift();
+  toast.show();
+}
+
+/** Sends to every live window. */
+function broadcast(channel: string, payload: unknown): void {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send(channel, payload);
+  }
+}
 
 /** userData files. Only after the isolated-mode `setPath` below, so a test never writes the user's real profile. */
 const userDataFile = (name: string) => join(app.getPath('userData'), name);
@@ -82,27 +122,42 @@ const userDataFile = (name: string) => join(app.getPath('userData'), name);
 /**
  * Starts the one office store for `projectDir`, pushing each snapshot to every window; stops it before quitting.
  * The saved controller is in place before the first snapshot. The model switch opens its terminals in `projectDir`.
+ * With `notify` false (`--dump-state`, which only reads), no creature comes to find the player: nothing is logged and
+ * no toast shows, even when a live event arrives while the dump waits for the page.
  */
-function startStore(projectDir: string | undefined): OfficeStore {
-  const push = (snapshot: OfficeSnapshot) => {
-    for (const window of BrowserWindow.getAllWindows()) {
-      if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('office:snapshot', snapshot);
-    }
-  };
+function startStore(projectDir: string | undefined, { notify }: { notify: boolean }): OfficeStore {
   const paths = dataPaths(projectDir);
   const controllerFile = userDataFile('controller.json');
-  const office = startOfficeStore({ paths, homeDir: HOME, controller: loadController(controllerFile), onSnapshot: push, onError: (error) => warn(`office data: ${(error as Error).message}`) });
+  const findMe = createNotifier({
+    logPath: paths.findMeLog,
+    homeDir: HOME,
+    isolated: paths.mode === 'isolated',
+    showToast,
+    send: (event) => broadcast('office:find-me', event),
+    onError: (error) => warn(`find-me log: ${(error as Error).message}`),
+  });
+  notifier = findMe;
+  const office = startOfficeStore({
+    paths,
+    homeDir: HOME,
+    controller: loadController(controllerFile),
+    onSnapshot: (snapshot) => broadcast('office:snapshot', snapshot),
+    onCalls: notify ? (calls) => findMe.notify(calls) : undefined,
+    onError: (error) => warn(`office data: ${(error as Error).message}`),
+  });
   store = office;
   app.once('before-quit', () => office.close());
   const agyModels = createAgyModelsService({ mode: paths.mode, cachePath: paths.agyModels });
   void agyModels.load(); // warm, so the first menu opens without waiting on agy
   const launcherFile = userDataFile('launcher.json');
+  const knownProject = () => {
+    const last = loadLastProject(launcherFile);
+    return projectDir ?? (last !== undefined && diskReader.stat(last)?.isDirectory ? last : undefined);
+  };
+  cabinetProject = knownProject;
   modelSwitch = createModelSwitch({
     agyModels,
-    knownProject() {
-      const last = loadLastProject(launcherFile);
-      return projectDir ?? (last !== undefined && diskReader.stat(last)?.isDirectory ? last : undefined);
-    },
+    knownProject,
     // Isolated runs never open a dialog: it would block a test.
     pickProject: dataDir ? undefined : () => pickProject(launcherFile),
     openTerminal: (controller: ControllerId, dir: string) =>
@@ -147,6 +202,17 @@ ipcMain.handle('office:get-snapshot', async () => {
 ipcMain.handle('model-switch:list', () => requireSwitch().list());
 ipcMain.handle('model-switch:select', (_event, controller: unknown) => requireSwitch().select(controller));
 
+// AI 找我 (M3): the log window asks for the newest calls; new ones are pushed as 'office:find-me'.
+ipcMain.handle('find-me:list', () => {
+  if (!notifier) throw new Error('the office store has not started');
+  return notifier.list();
+});
+
+// The file cabinet (M3 D8) is read-only: the renderer lists, then reads by an id from the list. It never names a path.
+const currentCabinet = () => cabinetSpec({ dataDir, homeDir: HOME, projectDir: cabinetProject() });
+ipcMain.handle('cabinet:list', () => listCabinet(currentCabinet(), HOME));
+ipcMain.handle('cabinet:read', (_event, id: unknown) => readCabinetItem(currentCabinet(), HOME, id));
+
 // The preload asks once at startup; later changes are pushed as 'window-focus'.
 ipcMain.on('window-focus-get', (event) => {
   event.returnValue = BrowserWindow.fromWebContents(event.sender)?.isFocused() ?? false;
@@ -186,7 +252,7 @@ function createWindow(show: boolean, projectDir?: string): BrowserWindow {
 
 /** Boots the office in a hidden window and prints its state once the test API is published. */
 async function dumpState(): Promise<void> {
-  const loading = startStore(projectArg).initialLoad();
+  const loading = startStore(projectArg, { notify: false }).initialLoad();
   const window = createWindow(false);
   // A missing or broken dist/ fails now, not after the full timeout.
   window.webContents.once('did-fail-load', (_event, _code, description) => die(`the office page failed to load: ${description}`, 1));
@@ -213,7 +279,7 @@ function openOffice(projectDir: string | undefined): void {
   });
   app.on('window-all-closed', () => app.quit());
   void app.whenReady().then(() => {
-    startStore(projectDir);
+    startStore(projectDir, { notify: true });
     mainWindow = createWindow(true, projectDir);
     mainWindow.on('closed', () => (mainWindow = null));
   });
@@ -265,6 +331,10 @@ async function launch(): Promise<void> {
   await spawnTerminal(switchLaunchPlan({ projectDir: dir, controller: 'claude', env: process.env, execPath: process.execPath, exists: linkExists }));
   openOffice(dir);
 }
+
+// Toasts carry the app's id (D6), and the find-me sound plays before the player has clicked the window (D7).
+app.setAppUserModelId(APP_USER_MODEL_ID);
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 const fatal = checkDataDir(dataDir, HOME, diskReader);
 if (fatal) {

@@ -120,6 +120,9 @@ export interface FindMeCall {
 /** One `find-me.jsonl` line. Parse it with `parseFindMeLine`. */
 export type FindMeEntry = { v: 1 } & FindMeCall;
 
+/** What `office:find-me` pushes: the logged entry, and whether it was toast-worthy (Tier 1, isolated mode or not). */
+export type FindMeEvent = FindMeEntry & { toast: boolean };
+
 /** Where a creature is in a visit to the player. */
 export const VISIT_STATES = ['seated', 'going', 'talking', 'returning', 'queued'] as const;
 export type VisitState = (typeof VISIT_STATES)[number];

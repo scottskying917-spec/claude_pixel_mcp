@@ -3,6 +3,9 @@ import { join } from 'node:path';
 /** `package.json`'s `name`, which Electron uses for the `userData` folder (there is no `productName`). */
 export const APP_NAME = 'claude-pixel-office';
 
+/** The Windows AppUserModelID toasts carry (M3 D6). package.json has no build appId; M6's packaging reuses this one. */
+export const APP_USER_MODEL_ID = 'com.claude-pixel-office.app';
+
 /**
  * Electron's default `app.getPath('userData')`, for code that runs outside Electron (the hook script):
  * the platform's app-data folder plus `APP_NAME`.
@@ -40,6 +43,8 @@ export interface DataPaths {
   sources: Readonly<Record<DataSourceId, string | null>>;
   /** `agy models` output: the fixture in isolated mode, else the app's cache of the last good run. Not a doctor source. */
   agyModels: string;
+  /** The AI 找我 log (M3 D4), next to the app's other files. Not a doctor source. */
+  findMeLog: string;
 }
 
 /** Where each source lives. Pure: no fs access. Isolated mode never points outside `dataDir`. */
@@ -56,6 +61,7 @@ export function resolveDataPaths({ dataDir, homeDir, userDataDir, projectDir }: 
         cabinet: join(dataDir, 'cabinet'),
       },
       agyModels: join(dataDir, 'agy-models.txt'),
+      findMeLog: join(dataDir, 'find-me.jsonl'),
     };
   }
   return {
@@ -69,6 +75,7 @@ export function resolveDataPaths({ dataDir, homeDir, userDataDir, projectDir }: 
       cabinet: join(homeDir, '.claude'),
     },
     agyModels: join(userDataDir, 'agy-models.txt'),
+    findMeLog: join(userDataDir, 'find-me.jsonl'),
   };
 }
 

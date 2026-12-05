@@ -1,0 +1,85 @@
+/**
+ * AI 找我 in the main process (M3 D3): each call the office raises is logged once, toasted when it is Tier 1, and
+ * pushed to the renderer. No Electron import: the toast and the push are injected, so tests run on a temp dir.
+ */
+import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { formatFindMeLine, listFindMeLog, trimFindMeLog } from '../../shared/find-me-log.ts';
+import { writeTextAtomic } from '../../shared/launcher.ts';
+import type { FindMeCall, FindMeEntry, FindMeEvent } from '../../shared/types.ts';
+
+export interface NotifierDeps {
+  /** `find-me.jsonl`. */
+  logPath: string;
+  /** Folded to `~` in summaries and project names. */
+  homeDir: string;
+  /** Isolated mode (tests, verify runs) never shows a real toast. */
+  isolated: boolean;
+  showToast(entry: FindMeEntry): void;
+  send(event: FindMeEvent): void;
+  onError(error: unknown): void;
+  /** How many call ids it remembers to drop a repeat. */
+  rememberIds?: number;
+}
+
+export interface Notifier {
+  /** Never throws: a failed write or toast goes to `onError`, and the call still reaches the renderer. */
+  notify(calls: readonly FindMeCall[]): void;
+  /** The log, newest first, at most 100. */
+  list(): FindMeEntry[];
+}
+
+export function createNotifier({ logPath, homeDir, isolated, showToast, send, onError, rememberIds = 500 }: NotifierDeps): Notifier {
+  const seen = new Set<string>();
+  const firstTime = (id: string) => {
+    if (seen.has(id)) return false;
+    seen.add(id);
+    if (seen.size > rememberIds) seen.delete(seen.values().next().value!);
+    return true;
+  };
+
+  function append(line: string): void {
+    mkdirSync(dirname(logPath), { recursive: true });
+    appendFileSync(logPath, `${line}\n`);
+    const trimmed = trimFindMeLog(readFileSync(logPath, 'utf8'));
+    if (trimmed !== null) writeTextAtomic(logPath, trimmed);
+  }
+
+  /** Runs one side effect; its failure is reported and the call goes on. */
+  const attempt = (effect: () => void) => {
+    try {
+      effect();
+    } catch (error) {
+      onError(error);
+    }
+  };
+
+  return {
+    notify(calls) {
+      for (const call of calls) {
+        if (!firstTime(call.id)) continue;
+        const line = formatFindMeLine(call, homeDir);
+        const entry = JSON.parse(line) as FindMeEntry;
+        attempt(() => append(line));
+        if (entry.tier === 1 && !isolated) attempt(() => showToast(entry));
+        attempt(() => send({ ...entry, toast: entry.tier === 1 }));
+      }
+    },
+    list() {
+      let text: string;
+      try {
+        text = readFileSync(logPath, 'utf8');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') onError(error);
+        return [];
+      }
+      return listFindMeLog(text, homeDir);
+    },
+  };
+}
+
+/** A Tier 1 toast's text (D6): the creature's name as the inspect card shows it (`creature_<model>`), then the summary. */
+export const findMeToast = (entry: FindMeEntry, names: ReadonlyMap<string, string>): { title: string; body: string } => ({
+  title: 'Pixel Office',
+  body: `${names.get(`creature_${entry.model}`) ?? entry.model}：${entry.summary}`,
+});
