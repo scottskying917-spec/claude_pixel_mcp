@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PopupDump } from '../shared/types.ts';
-import { STATE_CUE, STATE_LABEL, formatDuration, popupLines, quotaBar } from './visuals.ts';
+import { STATE_CUE, STATE_LABEL, creatureBadge, formatDuration, popupLines, quotaBar } from './visuals.ts';
 
 describe('STATE_CUE', () => {
   it('gives each busy state its own cue, idle none, and exhausted the countdown', () => {
@@ -105,5 +105,14 @@ describe('popupLines', () => {
     const lines = popupLines({ ...neon, commandPreview: '<script>alert(1)</script> & <b>x</b>' }, '<img src=x onerror=alert(1)>');
     expect(lines[0]).toBe('<img src=x onerror=alert(1)> · neon');
     expect(lines[2]).toBe('$ <script>alert(1)</script> & <b>x</b>');
+  });
+});
+
+describe('creatureBadge', () => {
+  it('marks only Opus, and only while an agy model is the controller', () => {
+    expect(creatureBadge('opus', 'agy:claude-opus-5-5-high')).toBe('agy');
+    expect(creatureBadge('opus', 'agy:claude-sonnet-5-5-low')).toBe('agy');
+    expect(creatureBadge('opus', 'claude')).toBeNull();
+    for (const id of ['neon', 'hydrogen', 'grok', 'sonnet'] as const) expect(creatureBadge(id, 'agy:claude-opus-5-5-high')).toBeNull();
   });
 });

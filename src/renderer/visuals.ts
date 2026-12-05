@@ -1,6 +1,6 @@
 /** What the office draws for each piece of state: pure tables and formatters, so tests can pin them down. */
 import { BASH_TOOLS } from '../shared/model-detector.ts';
-import type { AgentState, PopupDump, QuotaColor, TaskHistoryEntry } from '../shared/types.ts';
+import type { AgentState, ControllerId, ModelId, PopupDump, QuotaColor, TaskHistoryEntry } from '../shared/types.ts';
 
 /** The one visible cue per shown state. `exhausted` already wins over the activity in `state`. */
 export type Cue = 'none' | 'bounce' | 'handoff' | 'check' | 'bubble' | 'countdown';
@@ -51,6 +51,11 @@ export function quotaBar(color: QuotaColor, remainingPct: number | null): QuotaB
   if (remainingPct === null) return { kind: 'hidden' };
   return { kind: 'level', fill: Math.min(1, Math.max(0, remainingPct / 100)), color: BAR_COLOR[color] };
 }
+
+/** The mark beside a creature's quota bar: `agy` on Opus while an agy model has taken over, so its bar reads agy's quota. */
+export type CreatureBadge = 'agy' | null;
+
+export const creatureBadge = (id: ModelId, controller: ControllerId): CreatureBadge => (id === 'opus' && controller !== 'claude' ? 'agy' : null);
 
 const DAY_SEC = 86_400;
 const pad = (n: number) => String(n).padStart(2, '0');

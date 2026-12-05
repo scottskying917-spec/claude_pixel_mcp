@@ -1,11 +1,11 @@
 /**
- * The status drawn on and around one seated creature: the quota bar on its desk, the cue over its head,
- * and the sprite's tint and bounce. Every glyph is a tiny bitmap drawn pixel by pixel, so it stays crisp at any zoom.
+ * The status drawn on and around one seated creature: the quota bar on its desk, the `AGY` badge beside it,
+ * the cue over its head, and the sprite's tint and bounce. Every glyph is a tiny bitmap drawn pixel by pixel, so it stays crisp at any zoom.
  */
 import * as Phaser from 'phaser';
 import { QUOTA_COLOR } from '../shared/types.ts';
 import type { Creature } from '../shared/world.ts';
-import { QUOTA_TINT, STATE_CUE, formatDuration, quotaBar, type Cue } from './visuals.ts';
+import { QUOTA_TINT, STATE_CUE, formatDuration, quotaBar, type CreatureBadge, type Cue } from './visuals.ts';
 
 type Bitmap = readonly string[];
 
@@ -34,6 +34,9 @@ const FONT: Readonly<Record<string, Bitmap>> = {
   ':': ['.', '#', '.', '#', '.'],
   m: ['.....', '####.', '#.#.#', '#.#.#', '#.#.#'],
   '?': ['###', '..#', '.##', '...', '.#.'],
+  A: ['.#.', '#.#', '###', '#.#', '#.#'],
+  G: ['.##', '#..', '#.#', '#.#', '.##'],
+  Y: ['#.#', '#.#', '.#.', '.#.', '.#.'],
 };
 
 const ICON: Readonly<Record<'sparkle' | 'check' | 'handoff' | 'bubble', Bitmap>> = {
@@ -89,6 +92,7 @@ const BADGE: Partial<Record<Cue, 'sparkle' | 'check' | 'handoff'>> = { bounce: '
 const DEPTH = 10_000;
 const BAR_WIDTH = 14;
 const BAR_HEIGHT = 4;
+const AGY_TEAL = 0x4ecdc4;
 
 function drawBitmap(g: Phaser.GameObjects.Graphics, bitmap: Bitmap, x: number, y: number, color?: number): void {
   bitmap.forEach((row, dy) => {
@@ -134,11 +138,11 @@ export class CreatureOverlay {
   }
 
   /** Draws `creature` as the snapshot has it. Cheap when nothing changed, so the scene calls it every frame. */
-  sync(creature: Creature): void {
+  sync(creature: Creature, badge: CreatureBadge): void {
     const cue = STATE_CUE[creature.state];
     const color = QUOTA_COLOR[creature.quota.status];
     const countdown = creature.countdownSec === null ? null : formatDuration(creature.countdownSec);
-    const key = `${cue}|${color}|${creature.quota.remainingPct}|${countdown}`;
+    const key = `${cue}|${color}|${creature.quota.remainingPct}|${countdown}|${badge}`;
     if (key === this.shown) return;
     this.shown = key;
 
@@ -161,8 +165,10 @@ export class CreatureOverlay {
       // A sliver left still shows: only a true 0 draws an empty bar.
       g.fillStyle(bar.color).fillRect(left + 1, this.baseY + 3, Math.ceil(bar.fill * inner), BAR_HEIGHT - 2);
     }
-    const badge = BADGE[cue];
-    if (badge) drawBitmap(g, ICON[badge], x + 3, head - 9);
+    // Left of the bar, on the floor beside the desk: clear of the face, the bar and the cues over the head.
+    if (badge === 'agy') drawLabel(g, 'AGY', x - BAR_WIDTH / 2 - 2 - (textWidth('AGY') + 2), this.baseY + 1, AGY_TEAL);
+    const icon = BADGE[cue];
+    if (icon) drawBitmap(g, ICON[icon], x + 3, head - 9);
     if (cue === 'countdown' && countdown !== null) drawLabel(g, countdown, x - Math.ceil((textWidth(countdown) + 2) / 2), head - 9, 0xff6b6b);
   }
 

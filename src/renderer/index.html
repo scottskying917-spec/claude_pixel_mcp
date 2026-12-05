@@ -23,11 +23,38 @@
       }
       #inspect-popup[hidden] { display: none; }
       #inspect-popup > :first-child { color: #ffe066; }
+      /* The model switch menu: see-through over the empty floor, never focused, so the scene's keydown keeps every key. */
+      #model-switch-menu {
+        position: absolute;
+        top: 298px; /* between the desks (they end at 288px) and the player beside the terminal */
+        left: 50%;
+        transform: translateX(-50%);
+        min-width: 340px;
+        max-width: 600px;
+        padding: 6px 12px;
+        background: rgba(20, 18, 30, 0.86);
+        border: 3px solid #f4ecd8;
+        box-shadow: 3px 3px 0 #000;
+        color: #f4ecd8;
+        font: 13px/1.35 Consolas, "Microsoft JhengHei", ui-monospace, monospace;
+        /* pre-wrap keeps the rows' leading spaces; a long folder name wraps inside the border. */
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        pointer-events: none;
+        user-select: none;
+      }
+      #model-switch-menu[hidden] { display: none; }
+      #model-switch-menu .title { color: #ffe066; }
+      #model-switch-menu .info, #model-switch-menu .hint { color: #b8b8c4; }
+      #model-switch-menu .selected { background: #4ecdc4; color: #14121e; }
+      #model-switch-menu .warning { color: #ffa94d; }
+      #model-switch-menu .error { color: #ff6b6b; }
     </style>
   </head>
   <body>
     <div id="game"></div>
     <div id="inspect-popup" hidden></div>
+    <div id="model-switch-menu" hidden></div>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>
