@@ -8,7 +8,8 @@ This directory is the maintained source for verifying what a Pixel Office user c
 - Every run gets a fresh temp copy of `fixtures/demo-data` as `PIXEL_OFFICE_DATA_DIR`, plus a fake terminal. The driver sets both. Never drive default mode or the user's own window.
 - The demo data holds Opus at 40% of its 5h window and 55% of its 7d window used, Neon/Hydrogen at 8% left (weekly 60%), Grok exhausted in `STATE.md`, 5 events, and a cabinet with `CLAUDE.md` and two skills.
 - The running office reads that data as old. Opus and Sonnet start gray, because the statusline's `updated_at` is 2026-12-04. Neon and Hydrogen start gray too, because the office dates agy data by the file's mtime, which the copy keeps from the checkout (a checkout under 5 minutes old shows them yellow at 8%). Grok starts normal with no percentage, because its `STATE.md` reset has passed. Every creature starts idle, because the replayed work timed out. M2 journeys write fresh data with `emit:` first.
-- The office opens with the player on `{x:9,y:11}` facing down, and the creatures at opus `{5,4}`, neon `{8,4}`, hydrogen `{11,4}`, grok `{14,4}`, sonnet `{17,4}`, each with a desk one tile below.
+- The office opens with the player on `{x:9,y:11}` facing down, and the creatures at opus `{5,4}`, neon `{8,4}`, hydrogen `{11,4}`, grok `{14,4}`, sonnet `{17,4}`, each with a desk one tile below. The model switch terminal stands on `{12,12}`.
+- Claude Code is the controller, and there is no `controller.json` yet. The fixture's `agy-models.txt` lists Gemini models and six `claude-*` models, and the menu shows only the `claude-*` ones. The fixture's agy Claude group has only 1970 resets, so under an agy controller Opus starts gray.
 - The cast, by creature id: opus is Koru (an owl), neon is Prizu (a red snake), hydrogen is Piko (a droplet), grok is Zixi (a star), sonnet is Melo (a bunny, one per subagent), and the player is Shiro.
 
 ## Driving conventions
@@ -23,6 +24,7 @@ This directory is the maintained source for verifying what a Pixel Office user c
 - A window proof pairs each key with the player before and after (`steps.jsonl`), and adds screenshots and the state JSON.
 - A CLI proof is the args, exit code, stdout and stderr (`cli.json`), or the `--out` file.
 - A launcher proof includes the side effects `terminal.json` and `launcher.json`, not only the window.
+- A model switch proof includes `terminal-launches.jsonl` (every terminal the run started, in order) and `controller.json`, plus screenshots for the `AGY` badge.
 - A live-data proof pairs each `emit:` with its output and each `wait-state:` with the value it saw and how long it waited (`steps.jsonl`).
 - Report the evidence dir and the feature ID with every result.
 - Report an unreachable path with the attempted command and the unmet precondition. Do not report a skipped entry point as verified through another one.
@@ -36,6 +38,7 @@ This directory is the maintained source for verifying what a Pixel Office user c
 - [Quota colors](./quota-red.md): yellow under 10%, red with a running countdown at 0%, Neon and Hydrogen together, gray when stale, 1970 as no data, and Opus reading only its statusline. Journey `quota-red`.
 - [Live activity](./live-activity.md): the six states and their cues, the permission `!` bubble, `agy -p` and `grok -p` detection, subagents with their real model, and the work timeout. Journey `live-activity`.
 - [Inspect card](./inspect-card.md): walking up to a busy creature opens a card with the redacted command, an idle one opens none, and walking away closes it. Journey `inspect-card`.
+- [Model switch](./model-switch.md): the terminal or `M` opens the menu, a row switches to agy Opus 5.5 High through the fake terminal, Opus's quota source and `AGY` badge follow, and Claude Code switches back. Journey `model-switch`.
 
 ## Planned (not built)
 

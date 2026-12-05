@@ -117,6 +117,19 @@ export const HOOK_PAYLOADS = {
 } as const;
 export type HookName = keyof typeof HOOK_PAYLOADS;
 
+/**
+ * The records of a JSON-lines file another process appends to. Only lines that end in a newline count:
+ * the file may exist empty, or end in half a line, while that process is mid-write.
+ */
+export function completeJsonLines(text: string): unknown[] {
+  return text
+    .split('\n')
+    .slice(0, -1)
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
+    .map((line) => JSON.parse(line) as unknown);
+}
+
 // ---- Actions -----------------------------------------------------------------------------------
 
 export const WAIT_STATE_MS = 10_000;
@@ -126,7 +139,8 @@ export type Action =
   | { kind: 'hold'; key: string; ms: number }
   | { kind: 'wait'; ms: number }
   | { kind: 'state'; label: string }
-  | { kind: 'shot'; label: string }
+  /** `clip`, a page rectangle, is for journeys only: `--do` has no syntax for it. */
+  | { kind: 'shot'; label: string; clip?: { x: number; y: number; width: number; height: number } }
   | { kind: 'focus'; target: 'other' | 'office' }
   | { kind: 'emit'; args: string[] }
   | { kind: 'emit-hook'; name: HookName }

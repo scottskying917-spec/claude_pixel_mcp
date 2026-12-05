@@ -4,7 +4,7 @@ import { hookPayloadToPixelEvent } from '../../../../src/shared/model-detector.t
 import { OFFICE_ROWS, parseOffice } from '../../../../src/shared/office.ts';
 import type { OfficeStateDump } from '../../../../src/shared/types.ts';
 import { createWorld, dumpState } from '../../../../src/shared/world.ts';
-import { HOOK_PAYLOADS, UsageError, WAIT_STATE_MS, holds, parseAction, parseActions, parseCondition, splitArgs, valueAt } from './actions.ts';
+import { HOOK_PAYLOADS, UsageError, WAIT_STATE_MS, completeJsonLines, holds, parseAction, parseActions, parseCondition, splitArgs, valueAt } from './actions.ts';
 
 group('splitArgs', () => {
   it.each([
@@ -117,5 +117,18 @@ group('emit-hook payloads', () => {
 
   it('no payload leaks the fake key once converted', () => {
     for (const name of Object.keys(HOOK_PAYLOADS) as (keyof typeof HOOK_PAYLOADS)[]) expect(JSON.stringify(event(name))).not.toContain(FAKE_KEY);
+  });
+});
+
+group('completeJsonLines', () => {
+  it('reads only lines that end in a newline: another process may be mid-append', () => {
+    expect(completeJsonLines('')).toEqual([]);
+    expect(completeJsonLines('{"n":1')).toEqual([]);
+    expect(completeJsonLines('{"n":1}\n')).toEqual([{ n: 1 }]);
+    expect(completeJsonLines('{"n":1}\n{"n":2}\n{"n":')).toEqual([{ n: 1 }, { n: 2 }]);
+  });
+
+  it('accepts CRLF endings and skips blank lines', () => {
+    expect(completeJsonLines('{"n":1}\r\n\n{"n":2}\r\n')).toEqual([{ n: 1 }, { n: 2 }]);
   });
 });

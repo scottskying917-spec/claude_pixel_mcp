@@ -14,15 +14,17 @@ import { _electron, type ElectronApplication, type Page } from 'playwright';
 import { FAKE_KEY } from '../../../../fixtures/hook-payloads.ts';
 import { STATE_CUE, popupLines, type Cue } from '../../../../src/renderer/visuals.ts';
 import { findAgyGroup, parseAgyUsage } from '../../../../src/shared/formats.ts';
+import { HANDOFF_PROMPT } from '../../../../src/shared/model-switch.ts';
 import { OFFICE_ROWS, parseOffice, tileAt } from '../../../../src/shared/office.ts';
 import { TIMEOUT_MS } from '../../../../src/shared/state-machine.ts';
-import type { AgentState, CreatureDump, ModelId, OfficeStateDump, Tile } from '../../../../src/shared/types.ts';
+import type { AgentState, ControllerId, CreatureDump, ModelId, OfficeStateDump, Tile } from '../../../../src/shared/types.ts';
 import {
   HOOK_PAYLOADS,
   SAFE_NAME,
   UsageError,
   VERIFY_AGENT_ID,
   WAIT_STATE_MS,
+  completeJsonLines,
   describe,
   holds,
   parseActions,
@@ -44,6 +46,7 @@ actions: press:<Key>  hold:<Key>:<ms>  wait:<ms>  state[:label]  shot[:label]  f
          emit:"<emit.ts args>"  emit-hook:<${Object.keys(HOOK_PAYLOADS).join('|')}>
          wait-state:<path>=<value>   (a dotted path from the state root, or creature:<id>.<field>)
 journeys: player-move  quota-red  live-activity  inspect-card
+          model-switch   (needs a project: --mkdir "switch project; demo" -- --project "{tmp}/switch project; demo")
 --do and --emit split their text like a shell: quotes group words, e.g. --do 'emit:"quota --model neon --remaining 5"'.
 App args may use {tmp} (this run's scratch dir) and {evidence} (its evidence dir).`;
 
@@ -76,7 +79,7 @@ interface RunRecord {
   cleanup?: { appRunning: boolean; scratchRemoved: boolean; at: string };
 }
 
-interface Scratch { tmp: string; dataDir: string; terminalRecord: string; env: Record<string, string> }
+interface Scratch { tmp: string; dataDir: string; terminalRecord: string; terminalLaunches: string; env: Record<string, string> }
 interface Session { app: ElectronApplication; page: Page; scratch: Scratch; evidence: string; step: number; checks: Check[] }
 
 // ---- Isolation ---------------------------------------------------------------------------------
@@ -92,15 +95,25 @@ function makeScratch(missingDataDir: boolean): Scratch {
   cpSync(join(ROOT, 'fixtures', 'demo-data'), data, { recursive: true });
   const fake = join(tmp, 'fake-terminal.cjs');
   const terminalRecord = join(tmp, 'terminal.json');
-  writeFileSync(fake, `require('fs').writeFileSync(${JSON.stringify(terminalRecord)}, JSON.stringify({ plan: JSON.parse(process.argv[2]), cwd: process.cwd() }, null, 2));\n`);
+  const terminalLaunches = join(tmp, 'terminal-launches.jsonl');
+  // terminal.json holds the last launch; terminal-launches.jsonl gets one line per launch, in order.
+  writeFileSync(
+    fake,
+    `const fs = require('fs');\nconst launch = { plan: JSON.parse(process.argv[2]), cwd: process.cwd() };\n` +
+      `fs.writeFileSync(${JSON.stringify(terminalRecord)}, JSON.stringify(launch, null, 2));\n` +
+      `fs.appendFileSync(${JSON.stringify(terminalLaunches)}, JSON.stringify(launch) + '\\n');\n`,
+  );
   const inherited = Object.entries(process.env).filter(
     (entry): entry is [string, string] => entry[1] !== undefined && !/^(PIXEL_OFFICE_|ELECTRON_RUN_AS_NODE$)/i.test(entry[0]),
   );
   const dataDir = missingDataDir ? join(tmp, 'missing') : data;
   // The fake terminal is always set, so even a stray --launch can never open a real terminal or run claude.
   const env = { ...Object.fromEntries(inherited), PIXEL_OFFICE_DATA_DIR: dataDir, PIXEL_OFFICE_TERMINAL: fake, PIXEL_OFFICE_CLAUDE_CMD: 'echo verify-run-no-claude' };
-  return { tmp, dataDir, terminalRecord, env };
+  return { tmp, dataDir, terminalRecord, terminalLaunches, env };
 }
+
+/** Where the app saves the current controller: its isolated userData. */
+const controllerFile = (s: Scratch) => join(s.dataDir, 'electron-user-data', 'controller.json');
 
 /** Runs scripts/emit.ts against this run's data dir, as a test or a user would; `input` is its stdin. */
 const runEmit = (s: Scratch, args: string[], input = '') =>
@@ -172,7 +185,9 @@ async function teardown(evidence: string, s: Scratch, app: ElectronApplication |
   if (run.cleanup) return;
   const keep = [
     [s.terminalRecord, 'terminal.json'],
+    [s.terminalLaunches, 'terminal-launches.jsonl'],
     [join(s.dataDir, 'electron-user-data', 'launcher.json'), 'launcher.json'],
+    [controllerFile(s), 'controller.json'],
   ];
   for (const [from, to] of keep) if (existsSync(from)) copyFileSync(from, join(evidence, to));
   if (app) await Promise.race([app.close().catch(() => undefined), new Promise((done) => setTimeout(done, 10_000))]);
@@ -296,7 +311,7 @@ async function perform(s: Session, action: Action): Promise<{ after: OfficeState
   if (action.kind === 'focus') await focus(s, action.target);
   if (action.kind === 'shot') {
     file = numbered(`${action.label}.png`);
-    await s.page.screenshot({ path: join(s.evidence, file) });
+    await s.page.screenshot({ path: join(s.evidence, file), clip: action.clip });
   }
   if (action.kind === 'emit' || action.kind === 'emit-hook') {
     const r = action.kind === 'emit' ? runEmit(s.scratch, action.args) : runEmit(s.scratch, ['hook'], JSON.stringify(HOOK_PAYLOADS[action.name]));
@@ -343,7 +358,7 @@ function stepsFor(s: Session) {
   return {
     press,
     tile,
-    shot: (label: string) => perform(s, { kind: 'shot', label }),
+    shot: (label: string, clip?: Extract<Action, { kind: 'shot' }>['clip']) => perform(s, { kind: 'shot', label, clip }),
     snapshot: (label: string) => perform(s, { kind: 'state', label }),
     wait: (ms: number) => perform(s, { kind: 'wait', ms }),
     emit: (...args: string[]) => perform(s, { kind: 'emit', args }),
@@ -613,7 +628,119 @@ async function inspectCard(s: Session): Promise<void> {
   await shot('card-closed');
 }
 
-const JOURNEYS: Record<string, (s: Session) => Promise<void>> = { 'player-move': playerMove, 'quota-red': quotaRed, 'live-activity': liveActivity, 'inspect-card': inspectCard };
+const AGY_OPUS: ControllerId = 'agy:claude-opus-5-5-high';
+/** The rows the fixture's agy-models.txt gives: Claude Code first, then agy's six claude-* models in agy's order. */
+const FIXTURE_OPTIONS = ['claude', ...['opus-5-5-low', 'opus-5-5-medium', 'opus-5-5-high', 'sonnet-5-5-low', 'sonnet-5-5-medium', 'sonnet-5-5-high'].map((m) => `agy:claude-${m}`)];
+/** Opus, its quota bar and countdown, and the AGY badge left of the bar. */
+const OPUS_CLOSEUP = { x: 150, y: 90, width: 240, height: 210 };
+
+/** One line of terminal-launches.jsonl: the plan the switch handed the fake terminal, and the cwd it ran in. */
+interface Launch { plan: { file: string; args: string[]; cwd: string }; cwd: string }
+
+/** The model switch with real keys: the terminal opens the menu, agy Opus 5.5 High through the fake terminal, M, and back to Claude Code. */
+async function modelSwitch(s: Session): Promise<void> {
+  const { press, emit, waitState, shot, tile, walkTo } = stepsFor(s);
+  const office = parseOffice(OFFICE_ROWS);
+  // Enter on a row starts a terminal: go on only if this very app would start the fake one, in a bound project.
+  const app = await s.app.evaluate(() => ({ dataDir: process.env.PIXEL_OFFICE_DATA_DIR, terminal: process.env.PIXEL_OFFICE_TERMINAL, argv: process.argv }));
+  if (app.dataDir === undefined || app.terminal === undefined || !inside(s.scratch.tmp, app.terminal)) throw new Error(`the app has no fake terminal: ${show(app)}`);
+  const at = app.argv.indexOf('--project');
+  if (at < 0) throw new Error(`model-switch needs a bound project: ${SKILL} app --journey model-switch --mkdir "switch project; demo" -- --project "{tmp}/switch project; demo"`);
+  const project = resolve(app.argv[at + 1]);
+  const agyCommand = `agy --model claude-opus-5-5-high -i '${HANDOFF_PROMPT}'`;
+
+  const launches = (): Launch[] => (existsSync(s.scratch.terminalLaunches) ? (completeJsonLines(readFileSync(s.scratch.terminalLaunches, 'utf8')) as Launch[]) : []);
+  /** The fake terminal runs on its own schedule: waits up to 5 s for launch number `n`. */
+  const launched = async (n: number) => {
+    for (let i = 0; launches().length < n && i < 50; i++) await s.page.waitForTimeout(100);
+    return launches();
+  };
+  const saved = () => (existsSync(controllerFile(s.scratch)) ? (JSON.parse(readFileSync(controllerFile(s.scratch), 'utf8')) as unknown) : null);
+  const menuText = () => s.page.evaluate(() => document.getElementById('model-switch-menu')!.textContent ?? '');
+  const gemini = (state: OfficeStateDump) => GEMINI.map((id) => creatureOf(state, id));
+
+  // Fresh readings: Opus from its statusline, Neon and Hydrogen from agy, so any stray change shows.
+  await emit('quota', '--model', 'opus', '--used', '10');
+  await emit('quota', '--model', 'neon', '--remaining', '40');
+  await waitState('creature:opus.remainingPct=45');
+  await waitState('creature:hydrogen.remainingPct=40');
+  const start = await readState(s);
+  const geminiBefore = gemini(start);
+  check(s, 'Claude Code is the controller and Opus reads its statusline: normal at 45%', start.controller === 'claude' && creatureOf(start, 'opus').quotaColor === 'normal' && launches().length === 0 && saved() === null, { controller: start.controller, opus: creatureOf(start, 'opus') });
+
+  const beside = { x: office.terminal.x, y: office.terminal.y - 1 };
+  await walkTo('ArrowRight', 'x', beside.x);
+  check(s, 'three steps right from the spawn stand the player beside the terminal', sameTile(await tile(), beside), await tile());
+  await press('Enter');
+  await waitState('modelMenu.open=true');
+  // Opening asks main for the list again: the rows are there once a row is selected.
+  await waitState('modelMenu.selectedController=claude');
+  const opened = await readState(s);
+  const text = await menuText();
+  check(s, 'Enter beside the terminal opens the menu: Claude Code, then the six claude-* models, the cursor on the current one', show(opened.modelMenu) === show({ open: true, selectedIndex: 0, selectedController: 'claude', options: FIXTURE_OPTIONS, busy: false, error: null }), opened.modelMenu);
+  check(s, 'the menu names the project folder, not its path, marks Claude Code as current, and lists no Gemini model', text.includes(`專案 ${basename(project)}`) && text.includes('▶ Claude Code (claude)（目前）') && !text.includes(s.scratch.tmp) && !text.includes('gemini'), text);
+  await shot('menu-open');
+
+  await perform(s, { kind: 'focus', target: 'other' });
+  await press('ArrowDown');
+  await press('Enter');
+  const guarded = await readState(s);
+  check(s, 'with another window focused, ArrowDown and Enter leave the open menu alone and start no terminal', show(guarded.modelMenu) === show(opened.modelMenu) && launches().length === 0, guarded.modelMenu);
+  await perform(s, { kind: 'focus', target: 'office' });
+
+  for (let i = 0; i < 3; i++) await press('ArrowDown');
+  await waitState(`modelMenu.selectedController=${AGY_OPUS}`);
+  const picked = await readState(s);
+  check(s, 'in the menu ArrowDown moves only the cursor: three rows down is agy Opus 5.5 High, and the player stays put', picked.modelMenu?.selectedIndex === 3 && sameTile(picked.player.tile, beside) && !picked.player.moving, { menu: picked.modelMenu, player: picked.player });
+  await shot('menu-agy-opus');
+
+  await press('Enter');
+  await waitState('modelMenu.open=false');
+  await waitState(`controller=${AGY_OPUS}`);
+  const first = await launched(1);
+  check(s, 'Enter starts one terminal in the project, running agy Opus 5.5 High with the hand-off prompt', first.length === 1 && first[0].cwd === project && first[0].plan.cwd === project && first[0].plan.args.at(-1) === agyCommand, first);
+  check(s, 'the switch saves agy Opus 5.5 High in controller.json', show(saved()) === show({ controller: AGY_OPUS }), saved());
+
+  await waitState('creature:opus.quotaColor=gray');
+  const gray = creatureOf(await readState(s), 'opus');
+  check(s, "under agy Opus reads agy's Claude group, which the fixture leaves at 1970 resets: gray, with no percentage", gray.remainingPct === null && gray.countdownSec === null, gray);
+  await shot('agy-gray');
+
+  await emit('quota', '--model', 'agy-claude', '--remaining', '5');
+  await waitState('creature:opus.quotaColor=yellow');
+  const yellow = await readState(s);
+  check(s, "agy's Claude group at 5% turns Opus yellow, and Neon and Hydrogen keep their reading", creatureOf(yellow, 'opus').remainingPct === 5 && show(gemini(yellow)) === show(geminiBefore), { opus: creatureOf(yellow, 'opus'), before: geminiBefore, after: gemini(yellow) });
+  await shot('agy-yellow');
+  await shot('agy-badge-closeup', OPUS_CLOSEUP);
+
+  await walkTo('ArrowLeft', 'x', office.spawn.x);
+  await press('m');
+  await waitState('modelMenu.open=true');
+  await waitState(`modelMenu.selectedController=${AGY_OPUS}`);
+  const reopened = await readState(s);
+  check(s, 'M opens the menu away from the terminal, with the cursor on agy Opus 5.5 High, now current', reopened.modelMenu?.selectedIndex === 3 && !sameTile(reopened.player.tile, beside) && (await menuText()).includes('▶ agy · Claude Opus 5.5 (High)（目前）'), { menu: reopened.modelMenu, player: reopened.player });
+  for (let i = 0; i < 3; i++) await press('ArrowUp');
+  await waitState('modelMenu.selectedController=claude');
+  await press('Enter');
+  await waitState('modelMenu.open=false');
+  await waitState('controller=claude');
+  await waitState('creature:opus.quotaColor=normal');
+  const back = creatureOf(await readState(s), 'opus');
+  check(s, 'back on Claude Code Opus reads its statusline again: normal at 45%', back.remainingPct === 45 && back.countdownSec === null, back);
+  await shot('claude-again');
+  await shot('badge-gone-closeup', OPUS_CLOSEUP);
+
+  const both = await launched(2);
+  check(
+    s,
+    'terminal-launches.jsonl holds exactly two launches, agy Opus then Claude Code, both in the project',
+    both.length === 2 && both.every((l) => l.cwd === project && l.plan.cwd === project) && both[0].plan.args.at(-1) === agyCommand && both[1].plan.args.at(-1) === s.scratch.env.PIXEL_OFFICE_CLAUDE_CMD,
+    both,
+  );
+  check(s, 'controller.json says claude', show(saved()) === show({ controller: 'claude' }), saved());
+}
+
+const JOURNEYS: Record<string, (s: Session) => Promise<void>> = { 'player-move': playerMove, 'quota-red': quotaRed, 'live-activity': liveActivity, 'inspect-card': inspectCard, 'model-switch': modelSwitch };
 
 // ---- Main --------------------------------------------------------------------------------------
 
@@ -710,8 +837,12 @@ async function main(): Promise<number> {
         const { record } = await perform(session, action);
         console.log(`${record.step}. ${record.action} -> ${show(record.after)}${record.file ? `  [${record.file}]` : ''}`);
       }
-      // The fake terminal writes its record on its own schedule; give it up to 5 s before teardown copies it.
-      for (let i = 0; rawArgs.includes('--launch') && !existsSync(scratch.terminalRecord) && i < 50; i++) await page.waitForTimeout(100);
+      // The fake terminal writes its records on its own schedule; give it up to 5 s before teardown copies them.
+      // `--launch` always starts it, and a saved controller.json means a menu switch (a journey or `--do`) did too.
+      const pending = () =>
+        (rawArgs.includes('--launch') && !existsSync(scratch.terminalRecord)) ||
+        (existsSync(controllerFile(scratch)) && !existsSync(scratch.terminalLaunches));
+      for (let i = 0; pending() && i < 50; i++) await page.waitForTimeout(100);
     } catch (e) {
       error = (e as Error).message;
       await page.screenshot({ path: join(evidence, 'failure.png') }).catch(() => undefined);

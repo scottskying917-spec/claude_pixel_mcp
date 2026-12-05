@@ -1,11 +1,11 @@
 ---
 name: verify-pixel-office
-description: Drive the real Pixel Office Electron app (the Phaser pixel window with its live quota colors, creature activity and inspect card, the --launch launcher, and the --doctor and --dump-state CLI modes) in an isolated data dir and capture proof under test-results/verify/. Use to prove a change to the office works the way a user sees it, before calling it done, or when something about a running instance looks off.
+description: Drive the real Pixel Office Electron app (the Phaser pixel window with its live quota colors, creature activity, inspect card and model switch menu, the --launch launcher, and the --doctor and --dump-state CLI modes) in an isolated data dir and capture proof under test-results/verify/. Use to prove a change to the office works the way a user sees it, before calling it done, or when something about a running instance looks off.
 ---
 
 # Verify Pixel Office
 
-Pixel Office is an Electron 45 desktop app. Its main surface is one 960x672 window where a Phaser 4 scene draws an office. The human player walks with the arrow keys, and five creatures (opus, neon, hydrogen, grok, sonnet) sit at their desks. Each creature shows its model's quota and what Claude Code is doing, read live from the data dir, and walking up to a busy one opens an inspect card. Secondary surfaces are the launcher (`electron . --launch --project <dir>`, which opens Claude Code in a terminal and then the office) and two one-shot CLI modes, `--doctor` and `--dump-state [--out <file>]`.
+Pixel Office is an Electron 45 desktop app. Its main surface is one 960x672 window where a Phaser 4 scene draws an office. The human player walks with the arrow keys, and five creatures (opus, neon, hydrogen, grok, sonnet) sit at their desks. Each creature shows its model's quota and what Claude Code is doing, read live from the data dir, and walking up to a busy one opens an inspect card. A terminal on the floor, or the `M` key, opens the model switch menu, which starts Claude Code or an agy model in a new terminal and moves Opus's quota source with it. Secondary surfaces are the launcher (`electron . --launch --project <dir>`, which opens Claude Code in a terminal and then the office) and two one-shot CLI modes, `--doctor` and `--dump-state [--out <file>]`.
 
 Every command below runs from the repo root. The one helper, `scripts/drive.ts`, does launch, doctor, drive, evidence and cleanup in a single run. Read `features/README.md` for what to drive, then the matching feature file for the recipe.
 
@@ -13,7 +13,7 @@ Every command below runs from the repo root. The one helper, `scripts/drive.ts`,
 
 - Drive only isolated instances. Every run sets `PIXEL_OFFICE_DATA_DIR` to a fresh temp copy of `fixtures/demo-data`. In isolated mode the app skips the single-instance lock and keeps Electron's userData inside the data dir, so it never touches the user's own window or profile.
 - Never drive default mode (no `PIXEL_OFFICE_DATA_DIR`). It reads the real `~/.claude`. The one exception is a check that must see default mode, and then HOME, USERPROFILE and APPDATA all point at an empty temp folder, and APPDATA exists. `e2e/m1-u3.spec.ts` shows how.
-- Never run the real `claude` and never open a real terminal. The driver always sets `PIXEL_OFFICE_TERMINAL` to a fake terminal script that records what `--launch` would start, and sets `PIXEL_OFFICE_CLAUDE_CMD` to a harmless echo. Those seams work only in isolated mode (`src/shared/launcher.ts`).
+- Never run the real `claude` and never open a real terminal. The driver always sets `PIXEL_OFFICE_TERMINAL` to a fake terminal script that records what `--launch` or the model switch would start, and sets `PIXEL_OFFICE_CLAUDE_CMD` to a harmless echo. Those seams work only in isolated mode (`src/shared/launcher.ts`).
 - Never kill by process name. The driver closes the app it launched and, if that hangs, ends that PID's tree.
 - Two isolated runs can go side by side. Each has its own data dir, profile and evidence dir.
 
@@ -72,7 +72,7 @@ For the instance itself, the app run writes `instance.json`, holding the PID, th
 
 Two harnesses, one per surface.
 
-- **The window (`app`).** Real keyboard input through Playwright (`page.keyboard`), data written to the data dir while the window is open, and the text state from `window.__pixelOffice.state()`. The state is `{ player: { tile, facing, moving, frame }, creatures: [...], popup, snapshotSeq }`, with tiles in map coordinates (20x14, the map is `OFFICE_ROWS` in `src/shared/office.ts`). Each creature is `{ instanceId, id, tile, facing, state, quotaColor, remainingPct, countdownSec, bubble, commandPreview, task, project, subagent }`, and `popup` is the open inspect card or null (`OfficeStateDump` in `src/shared/types.ts`). Actions for `--do`, separated by spaces. The text splits like a shell, so quotes group words, and an action can hold spaces:
+- **The window (`app`).** Real keyboard input through Playwright (`page.keyboard`), data written to the data dir while the window is open, and the text state from `window.__pixelOffice.state()`. The state is `{ player: { tile, facing, moving, frame }, creatures: [...], popup, controller, modelMenu, snapshotSeq }`, with tiles in map coordinates (20x14, the map is `OFFICE_ROWS` in `src/shared/office.ts`). Each creature is `{ instanceId, id, tile, facing, state, quotaColor, remainingPct, countdownSec, bubble, commandPreview, task, project, subagent }`, and `popup` is the open inspect card or null. `controller` is `claude` or `agy:<model>`, and `modelMenu` is null until the menu first opens, then `{ open, selectedIndex, selectedController, options, busy, error }` (`OfficeStateDump` in `src/shared/types.ts`). Actions for `--do`, separated by spaces. The text splits like a shell, so quotes group words, and an action can hold spaces:
 
   | Action | What it does |
   |---|---|
@@ -88,7 +88,7 @@ Two harnesses, one per surface.
 
   In PowerShell 7 and Git Bash, put single quotes around a `--do` value that holds double quotes, as in the Launch example.
 
-  Journeys are named, scripted checks (`--journey <name>`): `player-move`, `quota-red`, `live-activity` and `inspect-card`. Each has a feature file under `features/`.
+  Journeys are named, scripted checks (`--journey <name>`): `player-move`, `quota-red`, `live-activity`, `inspect-card` and `model-switch`. Each has a feature file under `features/`. `model-switch` needs a bound project: `--mkdir "switch project; demo" -- --project "{tmp}/switch project; demo"`.
 
 - **The one-shot CLI (`cli`).** It runs `electron . <args>` once, the way a terminal would, waits for it to exit (60 s cap), and records the exit code, stdout and stderr. `--expect-code N` makes the driver exit 1 on a mismatch. Prefer `--out {evidence}/<file>` for `--dump-state` and `--doctor`, because Electron's stdout in a real PowerShell console has not been measured.
 
@@ -109,16 +109,18 @@ Each run writes `test-results/verify/<UTC yyyymmddThhmmss.sssZ>-<driver pid>-<na
 | `NN-wait-state-failed.state.json` | The full state when a `wait-state:` timed out. The console also prints the value it saw and the last state of the creature, or of the whole office. |
 | `failure.png` | The window at the moment a journey threw. |
 | `cli.json` | Args, exit code, stdout and stderr (cli runs). |
-| `terminal.json` | What `--launch` would have started (file, args, cwd) and the cwd it ran in, from the fake terminal. |
+| `terminal.json` | The last terminal the run would have started (file, args, cwd) and the cwd it ran in, from the fake terminal. |
+| `terminal-launches.jsonl` | Every terminal the run would have started, one line each in order, in the same shape as `terminal.json`. |
 | `launcher.json` | The launcher's saved last project, copied from the isolated userData. |
+| `controller.json` | The model switch's saved controller, copied from the isolated userData. |
 
 Proof standards:
 
 - Exercise the real user path. Use keys through the keyboard, flags on the command line, and files in the data dir. Never write to the world state or call internal setters. `window.__pixelOffice` is read-only.
 - Inject live data through `emit.ts`, the way the hook and the quota sources write it. A hook payload goes through `emit-hook:`, which runs the same conversion and redaction as the real hook. Wait for its effect with `wait-state:`, not a fixed `wait:`.
 - Capture the action and the resulting state. `steps.jsonl` pairs every key with the player before and after. A final screenshot alone proves nothing.
-- Verify side effects alongside what is visible: `launcher.json`, `terminal.json`, and the doctor's view of data that emit wrote.
-- The fake terminal is the only mock. It stands at the process boundary the real terminal would cross. `terminal.json` shows the exact plan the real run would execute, which is what to assert.
+- Verify side effects alongside what is visible: `launcher.json`, `terminal.json`, `terminal-launches.jsonl`, `controller.json`, and the doctor's view of data that emit wrote.
+- The fake terminal is the only mock. It stands at the process boundary the real terminal would cross. `terminal.json` and `terminal-launches.jsonl` show the exact plan the real run would execute, which is what to assert.
 - A launcher proof does not cover what the real terminal does with that plan (Windows Terminal, the PowerShell window, IME). Say so rather than claim it.
 - A live-activity proof starts at the hook payload. It does not cover Claude Code running the hook from real settings, which is a manual check outside verify runs. Say so rather than claim it.
 
@@ -144,6 +146,6 @@ node .claude/skills/verify-pixel-office/scripts/drive.ts cleanup
 
 Run it with no arguments for the usage text. `scripts/actions.ts` holds the parts with no Playwright: the shell-like splitter, the action parser, the `wait-state:` condition, and the named hook payloads. `scripts/actions.test.ts` tests them, and `npm test` runs it.
 
-To add a journey, write an async function next to `playerMove` that takes its steps from `stepsFor(s)` (`press`, `shot`, `snapshot`, `wait`, `emit`, `emitHook`, `waitState`, `walkTo`) and records results with `check`, then register it in `JOURNEYS`. Then point its feature file at it. A new hook payload goes in `HOOK_PAYLOADS`, built from the measured shapes in `fixtures/hook-payloads.ts`.
+To add a journey, write an async function next to `playerMove` that takes its steps from `stepsFor(s)` (`press`, `shot`, `snapshot`, `wait`, `emit`, `emitHook`, `waitState`, `walkTo`; `shot` takes an optional page clip for close-ups) and records results with `check`, then register it in `JOURNEYS`. Then point its feature file at it. A new hook payload goes in `HOOK_PAYLOADS`, built from the measured shapes in `fixtures/hook-payloads.ts`.
 
 Keep the map honest as the app changes with `/pstack:maintain-verification-skill`.
