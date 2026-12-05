@@ -10,8 +10,13 @@ export const VISIT_TALK_MS = 5_000;
 /** A visit that has not reached the player this long after its call goes back to its seat. */
 export const VISIT_GIVE_UP_MS = 15_000;
 
-/** The four tiles around a tile; ties between equally near tiles go in this order. */
+/** The four tiles around a tile, in the order the path search tries them. */
 const AROUND: readonly Facing[] = ['up', 'left', 'right', 'down'];
+/**
+ * Where a visitor stands, between equally near tiles: beside the player first. The tile above is where the player's
+ * head is drawn, so a visitor standing there looks like it stands on the player.
+ */
+const SPOT_ORDER: readonly Facing[] = ['left', 'right', 'down', 'up'];
 
 export interface Visit {
   /** The creature on screen; the caller picks the key. */
@@ -126,25 +131,40 @@ export function tickVisits(visits: Visits, { office, player, seated }: VisitScen
   const all = [...visits.values()];
   /** The player, the seated, and every other visitor waiting at its seat. */
   const avoidFor = (v: Visit) => [player, ...seated, ...all.filter((o) => o !== v && o.state === 'queued').map((o) => o.seat)];
-  const spots = AROUND.map((f) => stepTile(player, f)).filter((s) => tileAt(office, s)?.solid === false && !seated.some((o) => same(o, s)));
+  const spots = SPOT_ORDER.map((f) => stepTile(player, f)).filter((s) => tileAt(office, s)?.solid === false && !seated.some((o) => same(o, s)));
+  // The tile above is a last resort: a visitor stops there only when it can reach no tile beside or below the player,
+  // so one walking past it on the way to the side keeps going.
+  const above = stepTile(player, 'up');
+  const beside = spots.filter((s) => !same(s, above));
+  const overhead = spots.filter((s) => same(s, above));
   const claimed = new Set(all.filter((v) => v.state === 'talking').map((v) => key(v.tile)));
   const seekers = all.filter((v) => v.state === 'going' || v.state === 'queued');
 
   for (const v of seekers) {
-    if (!claimed.has(key(v.tile)) && spots.some((s) => same(s, v.tile))) {
+    if (!claimed.has(key(v.tile)) && beside.some((s) => same(s, v.tile))) {
       claimed.add(key(v.tile));
       talk(v, player, nowMs);
     }
   }
   for (const v of seekers.filter((s) => s.state !== 'talking')) {
     const reached = explore(office, v.tile, avoidFor(v));
-    let best: Tile[] | null = null;
-    for (const spot of spots) {
-      const path = claimed.has(key(spot)) ? null : pathIn(reached, spot);
-      if (path && (!best || path.length < best.length)) best = path;
-    }
+    const nearest = (candidates: readonly Tile[]) => {
+      let best: Tile[] | null = null;
+      for (const spot of candidates) {
+        const path = claimed.has(key(spot)) ? null : pathIn(reached, spot);
+        if (path && (!best || path.length < best.length)) best = path;
+      }
+      return best;
+    };
+    const best = nearest(beside) ?? nearest(overhead);
     if (!best) {
       if (same(v.tile, v.seat)) v.state = 'queued';
+      continue;
+    }
+    if (best.length === 0) {
+      // Already on the tile above, and nothing beside or below can be reached.
+      claimed.add(key(v.tile));
+      talk(v, player, nowMs);
       continue;
     }
     const spot = best.at(-1)!;

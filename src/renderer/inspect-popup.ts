@@ -18,10 +18,13 @@ export class InspectPopup {
     this.zoom = zoom;
   }
 
-  /** Shows `popup` for the creature at `seat`, below the tile in front of its desk. */
-  show(popup: PopupDump, name: string, seat: Tile): void {
+  /**
+   * Shows `popup` for the creature standing on `at`: two rows below it, under the tile in front of a seat's desk.
+   * A visitor near the bottom wall gets it above its head instead, clear of its speech bubble and the player.
+   */
+  show(popup: PopupDump, name: string, at: Tile): void {
     const lines = popupLines(popup, name);
-    const key = [`${seat.x},${seat.y}`, ...lines].join('\n');
+    const key = [`${at.x},${at.y}`, ...lines].join('\n');
     if (key === this.shown) return;
     this.shown = key;
     this.el.replaceChildren(
@@ -34,12 +37,15 @@ export class InspectPopup {
     this.el.hidden = false;
     // Measured at the left edge, where nothing squeezes its width.
     this.el.style.left = '0px';
-    // Under the tile in front of the desk, so it never covers a creature or the player standing there.
-    const pageWidth = this.el.parentElement!.clientWidth;
-    const centerX = (seat.x + 0.5) * TILE_SIZE * this.zoom;
-    const left = Math.min(Math.max(MARGIN, centerX - this.el.offsetWidth / 2), pageWidth - this.el.offsetWidth - MARGIN);
+    // Below, it never covers the creature or the player standing next to it.
+    const page = this.el.parentElement!;
+    const row = TILE_SIZE * this.zoom;
+    const centerX = (at.x + 0.5) * row;
+    const left = Math.min(Math.max(MARGIN, centerX - this.el.offsetWidth / 2), page.clientWidth - this.el.offsetWidth - MARGIN);
+    const below = (at.y + 3) * row + MARGIN;
+    const above = Math.max(MARGIN, (at.y - 2) * row - this.el.offsetHeight - MARGIN);
     this.el.style.left = `${Math.round(left)}px`;
-    this.el.style.top = `${(seat.y + 3) * TILE_SIZE * this.zoom + MARGIN}px`;
+    this.el.style.top = `${below + this.el.offsetHeight + MARGIN <= page.clientHeight ? below : above}px`;
   }
 
   hide(): void {

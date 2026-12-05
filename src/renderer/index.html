@@ -49,12 +49,81 @@
       #model-switch-menu .selected { background: #4ecdc4; color: #14121e; }
       #model-switch-menu .warning { color: #ffa94d; }
       #model-switch-menu .error { color: #ff6b6b; }
+      /* The AI 找我 log: where the menu opens (only one is ever open), see-through, never focused or clicked. */
+      #find-me-log {
+        position: absolute;
+        top: 298px;
+        left: 50%;
+        transform: translateX(-50%);
+        width: 600px;
+        padding: 6px 12px;
+        background: rgba(20, 18, 30, 0.86);
+        border: 3px solid #f4ecd8;
+        box-shadow: 3px 3px 0 #000;
+        color: #f4ecd8;
+        font: 13px/1.35 Consolas, "Microsoft JhengHei", ui-monospace, monospace;
+        white-space: pre;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        pointer-events: none;
+        user-select: none;
+      }
+      #find-me-log[hidden] { display: none; }
+      #find-me-log > div { overflow: hidden; text-overflow: ellipsis; }
+      #find-me-log .title { color: #ffe066; }
+      #find-me-log .info, #find-me-log .hint { color: #b8b8c4; }
+      #find-me-log .selected { background: #4ecdc4; color: #14121e; }
+      #find-me-log .error { color: #ff6b6b; }
+      /* The banner for a Tier 1 call (D6): bottom right for 5 s, see-through, never focused or clicked. */
+      #find-me-banner {
+        position: absolute;
+        right: 12px;
+        bottom: 12px;
+        max-width: 420px;
+        padding: 6px 12px;
+        background: rgba(20, 18, 30, 0.8);
+        border: 3px solid #ffe066;
+        box-shadow: 3px 3px 0 #000;
+        color: #f4ecd8;
+        font: 14px/1.4 Consolas, "Microsoft JhengHei", ui-monospace, monospace;
+        overflow-wrap: anywhere;
+        pointer-events: none;
+        user-select: none;
+      }
+      #find-me-banner[hidden] { display: none; }
+      /* A creature's speech bubble (D5): over its head, its tail on the head's center; plain text, never focused or clicked. */
+      #speech-layer .speech {
+        position: absolute;
+        transform: translate(-50%, calc(-100% - 10px));
+        padding: 2px 8px;
+        background: #fffaf0;
+        border: 3px solid #1d1b26;
+        box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.35);
+        color: #1d1b26;
+        font: bold 15px/1.3 "Microsoft JhengHei", ui-monospace, monospace;
+        white-space: nowrap;
+        pointer-events: none;
+        user-select: none;
+      }
+      #speech-layer .speech::after {
+        content: "";
+        position: absolute;
+        left: calc(50% - 4px);
+        bottom: -9px;
+        border: 6px solid transparent;
+        border-top-color: #1d1b26;
+        border-bottom: 0;
+      }
+      #speech-layer .speech[hidden] { display: none; }
     </style>
   </head>
   <body>
     <div id="game"></div>
+    <div id="speech-layer"></div>
     <div id="inspect-popup" hidden></div>
     <div id="model-switch-menu" hidden></div>
+    <div id="find-me-log" hidden></div>
+    <div id="find-me-banner" hidden></div>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

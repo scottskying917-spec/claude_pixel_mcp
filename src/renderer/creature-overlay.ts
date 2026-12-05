@@ -1,10 +1,13 @@
 /**
- * The status drawn on and around one seated creature: the quota bar on its desk, the `AGY` badge beside it,
- * the cue over its head, and the sprite's tint and bounce. Every glyph is a tiny bitmap drawn pixel by pixel, so it stays crisp at any zoom.
+ * One creature on screen: its sprite, which walks from tile to tile on a visit to the player, and the status drawn
+ * around it. The quota bar and the `AGY` badge stay on its desk; the tint, the cue over its head and the speech bubble
+ * go with it. Every glyph is a tiny bitmap drawn pixel by pixel, so it stays crisp at any zoom. The speech bubble is a
+ * DOM element over the canvas instead: Chinese needs more pixels than the canvas has.
  */
 import * as Phaser from 'phaser';
-import { QUOTA_COLOR } from '../shared/types.ts';
-import type { Creature } from '../shared/world.ts';
+import { QUOTA_COLOR, type Tile } from '../shared/types.ts';
+import { STEP_MS, walkFrame, type Creature } from '../shared/world.ts';
+import { showFrame, tileToPixel } from './actor.ts';
 import { QUOTA_TINT, STATE_CUE, formatDuration, quotaBar, type CreatureBadge, type Cue } from './visuals.ts';
 
 type Bitmap = readonly string[];
@@ -119,42 +122,71 @@ function drawLabel(g: Phaser.GameObjects.Graphics, text: string, x: number, y: n
 export class CreatureOverlay {
   private readonly sprite: Phaser.GameObjects.Sprite;
   private readonly scene: Phaser.Scene;
+  /** Where the sprite stands at its seat. Everything below is drawn there; the head layer is then moved with the sprite. */
+  private readonly seatX: number;
   private readonly baseY: number;
-  /** Bar, icons and countdown, redrawn when what they show changes. */
+  /** The quota bar and the AGY badge, which stay on the desk. */
+  private readonly desk: Phaser.GameObjects.Graphics;
+  /** What goes with the creature: icons, countdown and the `!` bubble. */
+  private readonly head: Phaser.GameObjects.Container;
+  /** Icons and countdown, redrawn when what they show changes. */
   private readonly marks: Phaser.GameObjects.Graphics;
   /** The `!` bubble, separate so it can bob without moving the rest. */
   private readonly bubble: Phaser.GameObjects.Graphics;
+  /** Plain text only, never focused or clicked. */
+  private readonly speech: HTMLElement;
   private bounce: Phaser.Tweens.Tween | null = null;
+  /** The step under way, one tile per STEP_MS. */
+  private step: Phaser.Tweens.Tween | null = null;
+  /** The tile the sprite stands on, or walks to. */
+  private tile: Tile;
+  private walkMs = 0;
   private shown = '';
 
-  constructor(scene: Phaser.Scene, sprite: Phaser.GameObjects.Sprite) {
+  /** `sprite` stands on `seat`; its speech bubble goes in `speechLayer`, over the canvas. */
+  constructor(scene: Phaser.Scene, sprite: Phaser.GameObjects.Sprite, seat: Tile, speechLayer: HTMLElement) {
     this.scene = scene;
     this.sprite = sprite;
+    this.tile = { ...seat };
+    this.seatX = Math.round(sprite.x);
     this.baseY = sprite.y;
-    this.marks = scene.add.graphics().setDepth(DEPTH);
-    this.bubble = scene.add.graphics().setDepth(DEPTH).setVisible(false);
-    drawBitmap(this.bubble, ICON.bubble, sprite.x + 1, this.baseY - sprite.height - ICON.bubble.length);
+    this.desk = scene.add.graphics().setDepth(DEPTH);
+    this.marks = scene.add.graphics();
+    this.bubble = scene.add.graphics().setVisible(false);
+    drawBitmap(this.bubble, ICON.bubble, this.seatX + 1, this.baseY - sprite.height - ICON.bubble.length);
     scene.tweens.add({ targets: this.bubble, y: -2, duration: 260, yoyo: true, repeat: -1, ease: 'Stepped' });
+    this.head = scene.add.container(0, 0, [this.marks, this.bubble]).setDepth(DEPTH);
+    this.speech = speechLayer.appendChild(document.createElement('div'));
+    this.speech.className = 'speech';
+    this.speech.hidden = true;
   }
 
-  /** Draws `creature` as the snapshot has it. Cheap when nothing changed, so the scene calls it every frame. */
-  sync(creature: Creature, badge: CreatureBadge): void {
+  /** Draws `creature` as the world has it. Cheap when nothing changed, so the scene calls it every frame. */
+  sync(creature: Creature, badge: CreatureBadge, deltaMs: number): void {
+    this.walk(creature, deltaMs);
+    // Seated and still: the bounce may run, and the head layer stays put while the sprite bobs.
+    const home = creature.visit === 'seated' && this.step === null;
+    this.head.setPosition(this.sprite.x - this.seatX, home ? 0 : this.sprite.y - this.baseY);
+    this.placeSpeech(creature.speech);
+
     const cue = STATE_CUE[creature.state];
     const color = QUOTA_COLOR[creature.quota.status];
     const countdown = creature.countdownSec === null ? null : formatDuration(creature.countdownSec);
-    const key = `${cue}|${color}|${creature.quota.remainingPct}|${countdown}|${badge}`;
+    const key = `${cue}|${color}|${creature.quota.remainingPct}|${countdown}|${badge}|${home}|${creature.speech}`;
     if (key === this.shown) return;
     this.shown = key;
 
     const tint = QUOTA_TINT[color];
     if (tint === null) this.sprite.clearTint();
     else this.sprite.setTint(tint);
-    this.setBounce(cue === 'bounce');
-    this.bubble.setVisible(cue === 'bubble');
+    this.setBounce(cue === 'bounce' && home);
+    // While it talks, the speech bubble says it all.
+    const talking = creature.speech !== null;
+    this.bubble.setVisible(cue === 'bubble' && !talking);
 
-    const g = this.marks.clear();
-    const x = Math.round(this.sprite.x);
+    const x = this.seatX;
     const head = this.baseY - this.sprite.height;
+    const g = this.desk.clear();
     const bar = quotaBar(color, creature.quota.remainingPct);
     if (bar.kind === 'unknown') drawLabel(g, '?', x - 3, this.baseY + 1, PALETTE.s);
     if (bar.kind === 'level') {
@@ -167,9 +199,41 @@ export class CreatureOverlay {
     }
     // Left of the bar, on the floor beside the desk: clear of the face, the bar and the cues over the head.
     if (badge === 'agy') drawLabel(g, 'AGY', x - BAR_WIDTH / 2 - 2 - (textWidth('AGY') + 2), this.baseY + 1, AGY_TEAL);
+
+    const m = this.marks.clear();
     const icon = BADGE[cue];
-    if (icon) drawBitmap(g, ICON[icon], x + 3, head - 9);
-    if (cue === 'countdown' && countdown !== null) drawLabel(g, countdown, x - Math.ceil((textWidth(countdown) + 2) / 2), head - 9, 0xff6b6b);
+    if (icon && !talking) drawBitmap(m, ICON[icon], x + 3, head - 9);
+    if (cue === 'countdown' && countdown !== null && !talking) drawLabel(m, countdown, x - Math.ceil((textWidth(countdown) + 2) / 2), head - 9, 0xff6b6b);
+  }
+
+  /** Starts a step whenever the world moves the creature to another tile, and shows the walk frames while it steps. */
+  private walk(creature: Creature, deltaMs: number): void {
+    if (creature.tile.x !== this.tile.x || creature.tile.y !== this.tile.y) {
+      this.tile = { ...creature.tile };
+      this.setBounce(false);
+      this.step?.remove();
+      this.step = this.scene.tweens.add({
+        targets: this.sprite,
+        ...tileToPixel(creature.tile),
+        duration: STEP_MS,
+        onUpdate: () => this.sprite.setDepth(this.sprite.y),
+        onComplete: () => (this.step = null),
+      });
+    }
+    // The walk cycle runs on between steps, so a long walk shows every frame of it.
+    const walking = creature.visit === 'going' || creature.visit === 'returning';
+    this.walkMs = this.step || walking ? this.walkMs + deltaMs : 0;
+    showFrame(this.sprite, creature.facing, this.step ? walkFrame(this.walkMs) : 0);
+  }
+
+  /** The speech bubble over the head, its tail on the sprite's top center; hidden with nothing to say. */
+  private placeSpeech(text: string | null): void {
+    this.speech.hidden = text === null;
+    if (text === null) return;
+    if (this.speech.textContent !== text) this.speech.textContent = text;
+    const zoom = this.scene.scale.zoom;
+    this.speech.style.left = `${Math.round(this.sprite.x * zoom)}px`;
+    this.speech.style.top = `${Math.round((this.sprite.y - this.sprite.height) * zoom)}px`;
   }
 
   private setBounce(on: boolean): void {

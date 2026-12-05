@@ -65,17 +65,33 @@ describe('findPath', () => {
 describe('a visit', () => {
   it('walks to the nearest free tile next to the player, talks facing them, then walks back and sits', () => {
     const visits: Visits = new Map();
-    const s = scene(t(9, 8), seatedBut('neon'));
+    const s = scene(t(10, 5), seatedBut('neon'));
     callVisitor(visits, { id: 'neon', tier: 2, seat: office.seats.neon }, 0);
-    run(visits, s, 0, 3 * STEP_MS);
-    expect(visits.get('neon')).toMatchObject({ state: 'talking', tile: t(9, 7), facing: 'down', tier: 2 });
-    run(visits, s, 4 * STEP_MS, 3 * STEP_MS + VISIT_TALK_MS - STEP_MS);
+    run(visits, s, 0, STEP_MS);
+    expect(visits.get('neon')).toMatchObject({ state: 'talking', tile: t(9, 5), facing: 'right', tier: 2 });
+    run(visits, s, 2 * STEP_MS, STEP_MS + VISIT_TALK_MS - STEP_MS);
     expect(visitStateOf(visits, 'neon')).toBe('talking');
-    run(visits, s, 3 * STEP_MS + VISIT_TALK_MS, 3 * STEP_MS + VISIT_TALK_MS);
+    run(visits, s, STEP_MS + VISIT_TALK_MS, STEP_MS + VISIT_TALK_MS);
     expect(visitStateOf(visits, 'neon')).toBe('returning');
-    run(visits, s, 4 * STEP_MS + VISIT_TALK_MS, 6 * STEP_MS + VISIT_TALK_MS);
+    run(visits, s, 2 * STEP_MS + VISIT_TALK_MS, 3 * STEP_MS + VISIT_TALK_MS);
     expect(visitStateOf(visits, 'neon')).toBe('seated');
     expect(visits.has('neon')).toBe(false);
+  });
+
+  it('stands beside or below the player, not on the tile above where its head is drawn, even when that is nearer', () => {
+    const visits: Visits = new Map();
+    callVisitor(visits, { id: 'neon', tier: 2, seat: office.seats.neon }, 0);
+    run(visits, scene(t(9, 8), seatedBut('neon')), 0, 12 * STEP_MS);
+    const neon = visits.get('neon')!;
+    expect(neon.state).toBe('talking');
+    expect(nextTo(neon.tile, t(9, 8)) && neon.tile.y >= 8).toBe(true);
+  });
+
+  it('stands above the player only when no other tile next to them is free', () => {
+    const visits: Visits = new Map();
+    callVisitor(visits, { id: 'neon', tier: 2, seat: office.seats.neon }, 0);
+    run(visits, scene(t(9, 8), [...seatedBut('neon'), t(8, 8), t(10, 8), t(9, 9)]), 0, 12 * STEP_MS);
+    expect(visits.get('neon')).toMatchObject({ state: 'talking', tile: t(9, 7) });
   });
 
   it('never sits down under the player: a visitor that talked at its seat waits until the player steps off', () => {
@@ -117,9 +133,10 @@ describe('a visit', () => {
     expect(visits.get('opus')).toMatchObject({ state: 'talking', tile: office.seats.opus, facing: 'left' });
   });
 
+  // Beside the player first: the tile above is where the player's head is drawn, so a visitor there stands on it.
   it.each([
-    ['up over left', t(7, 6), t(9, 7)],
-    ['up over right', t(11, 6), t(9, 7)],
+    ['left over up', t(7, 6), t(8, 8)],
+    ['right over up', t(11, 6), t(10, 8)],
     ['left over down', t(7, 10), t(8, 8)],
     ['right over down', t(11, 10), t(10, 8)],
   ])('breaks a tie between equally near tiles %s', (_, seat, expected) => {
@@ -136,7 +153,7 @@ describe('a visit', () => {
     run(visits, scene(t(9, 8), seatedBut('neon', 'hydrogen')), 0, 10 * STEP_MS);
     const [neon, hydrogen] = [visits.get('neon')!, visits.get('hydrogen')!];
     expect([neon.state, hydrogen.state]).toEqual(['talking', 'talking']);
-    expect(neon.tile).toEqual(t(9, 7));
+    expect(neon.tile).toEqual(t(8, 8));
     expect(hydrogen.tile).toEqual(t(10, 8));
   });
 
@@ -162,7 +179,9 @@ describe('a visit', () => {
     const seated = seatedBut('neon');
     callVisitor(visits, { id: 'neon', tier: 2, seat: office.seats.neon }, 0);
     run(visits, (ms) => scene(ms < 2 * STEP_MS ? t(9, 8) : t(12, 8), seated), 0, 12 * STEP_MS);
-    expect(visits.get('neon')).toMatchObject({ state: 'talking', tile: t(12, 7) });
+    const neon = visits.get('neon')!;
+    expect(neon.state).toBe('talking');
+    expect([nextTo(neon.tile, t(12, 8)), nextTo(neon.tile, t(9, 8))]).toEqual([true, false]);
   });
 
   it('gives up queueing after 15 s', () => {
@@ -181,7 +200,9 @@ describe('a visit', () => {
     callVisitor(visits, { id: 'neon', tier: 2, seat: office.seats.neon }, 0);
     const sceneAt = (ms: number) => (ms < 2 * STEP_MS ? scene(t(9, 8), seated) : scene(t(18, 1), [...seated, t(18, 2)]));
     run(visits, sceneAt, 0, VISIT_GIVE_UP_MS - STEP_MS);
-    expect(visits.get('neon')).toMatchObject({ state: 'going', tile: t(9, 5) });
+    const away = visits.get('neon')!;
+    expect(away.state).toBe('going');
+    expect(same(away.tile, office.seats.neon)).toBe(false);
     run(visits, sceneAt, VISIT_GIVE_UP_MS, VISIT_GIVE_UP_MS);
     expect(visitStateOf(visits, 'neon')).toBe('returning');
     run(visits, sceneAt, VISIT_GIVE_UP_MS + STEP_MS, VISIT_GIVE_UP_MS + 3 * STEP_MS);
@@ -214,7 +235,9 @@ describe('a visit', () => {
     sendHome(visits, 'neon');
     callVisitor(visits, { id: 'neon', tier: 1, seat: office.seats.neon }, 2 * STEP_MS);
     expect(visits.get('neon')).toMatchObject({ state: 'going', tier: 1 });
-    run(visits, s, 2 * STEP_MS, 6 * STEP_MS);
-    expect(visits.get('neon')).toMatchObject({ state: 'talking', tile: t(9, 7) });
+    run(visits, s, 2 * STEP_MS, 10 * STEP_MS);
+    const neon = visits.get('neon')!;
+    expect(neon.state).toBe('talking');
+    expect(nextTo(neon.tile, t(9, 8)) && neon.tile.y >= 8).toBe(true);
   });
 });

@@ -7,6 +7,8 @@ declare global {
     /** Exposed by the sandboxed preload. */
     readonly pixelApi: {
       versions: { electron: string; chrome: string };
+      /** Running on a test data dir: the find-me sound plays at volume 0. */
+      isolated: boolean;
       isWindowFocused(): boolean;
       getSnapshot(): Promise<OfficeSnapshot>;
       /** Returns the unsubscribe function. */

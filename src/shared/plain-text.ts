@@ -3,7 +3,7 @@
  * event's structured fields, so no command, tool input or raw event name can reach the card through it.
  */
 import type { PixelEvent } from './formats.ts';
-import type { AgentState } from './types.ts';
+import type { AgentState, FindMeTier } from './types.ts';
 
 /** Tools whose `tool_input.description` is the caller's own plain words for the call, shown before any phrase. */
 export const DESCRIPTION_TOOLS: ReadonlySet<string> = new Set(['Bash', 'PowerShell', 'Agent', 'Task']);
@@ -14,6 +14,8 @@ export const SUBAGENT_FINISHED = '子代理完成工作';
 /** What Opus says when it comes over at the end of a turn, and when its quota runs out (M3 D3). */
 export const TURN_DONE = '這輪做完了';
 export const QUOTA_OUT = '額度用完了';
+/** What a creature says in its speech bubble once it reaches the player (M3 D5). */
+export const FIND_ME_SPEECH: Readonly<Record<FindMeTier, string>> = { 1: '找你！', 2: '做完了！' };
 const REPLY = '等你回覆';
 
 /** Maps, never object literals: a tool named `constructor` must not find a prototype key. */

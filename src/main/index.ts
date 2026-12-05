@@ -234,6 +234,8 @@ function createWindow(show: boolean, projectDir?: string): BrowserWindow {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // The preload reads it from its argv, so the renderer plays the find-me sound muted in isolated runs (D7).
+      additionalArguments: dataDir ? ['--pixel-office-isolated'] : [],
     },
   });
   // The office is the only page this window shows: no popups, no drag-and-drop or link navigation.

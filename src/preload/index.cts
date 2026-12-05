@@ -10,6 +10,8 @@ ipcRenderer.on('window-focus', (_event, focused: boolean) => (windowFocused = fo
 
 contextBridge.exposeInMainWorld('pixelApi', {
   versions: { electron: process.versions.electron, chrome: process.versions.chrome },
+  /** Main adds this argument when it runs on a test data dir (PIXEL_OFFICE_DATA_DIR). */
+  isolated: process.argv.includes('--pixel-office-isolated'),
   isWindowFocused: () => windowFocused,
   getSnapshot: (): Promise<OfficeSnapshot> => ipcRenderer.invoke('office:get-snapshot'),
   /** Returns the unsubscribe function. */

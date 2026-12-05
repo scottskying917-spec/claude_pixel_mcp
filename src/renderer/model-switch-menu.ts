@@ -22,9 +22,9 @@ export type MenuState =
 
 // `code` catches the key with a Chinese IME on, where `key` reads `Process`.
 const isHotkey = (e: KeyInput) => e.key === 'm' || e.key === 'M' || e.code === 'KeyM';
-const isConfirm = (e: KeyInput) => e.key === 'Enter' || e.key === ' ' || e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter';
+export const isConfirm = (e: KeyInput) => e.key === 'Enter' || e.key === ' ' || e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter';
 // Ctrl/Alt/Win combinations belong to the OS.
-const hasModifier = (e: KeyInput) => e.ctrlKey || e.altKey || e.metaKey;
+export const hasModifier = (e: KeyInput) => e.ctrlKey || e.altKey || e.metaKey;
 
 /** With the menu closed: `M` opens it anywhere, Enter or Space only when `atTerminal` (next to it, standing still). */
 export function opensMenu(e: KeyInput, atTerminal: boolean): boolean {
@@ -174,10 +174,15 @@ export function menuLines(state: MenuState): MenuLine[] {
 
 /** Draws `state` into `el`: hidden when closed, one `div` per line otherwise, each line's role as its class. */
 export function renderMenu(el: HTMLElement, state: MenuState): void {
-  el.hidden = state.kind === 'closed';
   el.setAttribute('aria-busy', String(state.kind === 'busy' || state.kind === 'loading'));
+  renderLines(el, menuLines(state));
+}
+
+/** Hidden with no lines, else one `div` per line with its role as its class, set with `textContent` only. */
+export function renderLines(el: HTMLElement, lines: readonly { role: string; text: string }[]): void {
+  el.hidden = lines.length === 0;
   el.replaceChildren(
-    ...menuLines(state).map((line) => {
+    ...lines.map((line) => {
       const div = document.createElement('div');
       div.className = line.role;
       div.textContent = line.text;
