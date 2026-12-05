@@ -1,5 +1,5 @@
 import { tileAt, type Office } from './office.ts';
-import type { Tile } from './types.ts';
+import type { PopupDump, Tile } from './types.ts';
 import { stepTile, type Creature, type World } from './world.ts';
 
 const sameTile = (a: Tile, b: Tile) => a.x === b.x && a.y === b.y;
@@ -35,4 +35,22 @@ export function findNearbyWorkingCreature(office: Office, world: World): Creatur
     if (!best || rank < best.rank) best = { creature, rank };
   }
   return best?.creature ?? null;
+}
+
+/** The card for the creature the player stands by, or null when there is none. */
+export function inspectPopup(office: Office, world: World, nowMs: number): PopupDump | null {
+  const c = findNearbyWorkingCreature(office, world);
+  if (!c) return null;
+  return {
+    instanceId: c.instanceId,
+    id: c.id,
+    state: c.state,
+    commandPreview: c.commandPreview,
+    toolName: c.toolName,
+    task: c.task,
+    elapsedSec: c.startedAtEpochMs === null ? null : Math.max(0, Math.floor((nowMs - c.startedAtEpochMs) / 1000)),
+    remainingPct: c.quota.remainingPct,
+    subagent: c.subagent && { ...c.subagent },
+    lastResult: c.history.at(-1) ?? null,
+  };
 }

@@ -1,7 +1,10 @@
 import * as Phaser from 'phaser';
 import { TILES, TILE_SIZE, type Office } from '../shared/office.ts';
+import { inspectPopup } from '../shared/proximity.ts';
 import { FACINGS, type Facing, type Tile } from '../shared/types.ts';
 import { STEP_MS, stepTarget, walkFrame, type World } from '../shared/world.ts';
+import { CreatureOverlay } from './creature-overlay.ts';
+import type { InspectPopup } from './inspect-popup.ts';
 import { parseManifest } from './manifest.ts';
 
 const COLUMNS_PER_ROW = 3;
@@ -14,6 +17,11 @@ export class OfficeScene extends Phaser.Scene {
   private readonly office: Office;
   private readonly world: World;
   private readonly onReady: () => void;
+  private readonly popup: InspectPopup;
+  /** Sprite key to character name, from the manifest. */
+  private names = new Map<string, string>();
+  /** One per `world.creatures` entry, same order. */
+  private overlays: CreatureOverlay[] = [];
   /** Arrow keys currently down, most recent last. */
   private held: Facing[] = [];
   /** A tap that arrived between frames, so a quick press still steps once. */
@@ -21,17 +29,20 @@ export class OfficeScene extends Phaser.Scene {
   private player!: Phaser.GameObjects.Sprite;
 
   /** `onReady` runs once the office is drawn and listens for keys. */
-  constructor(office: Office, world: World, onReady: () => void) {
+  constructor(office: Office, world: World, popup: InspectPopup, onReady: () => void) {
     super('office');
     this.office = office;
     this.world = world;
+    this.popup = popup;
     this.onReady = onReady;
   }
 
   preload(): void {
     this.load.json('manifest', 'sprites/manifest.json');
     this.load.once('filecomplete-json-manifest', (_key: string, _type: string, data: unknown) => {
-      for (const sheet of parseManifest(data)) {
+      const sheets = parseManifest(data);
+      this.names = new Map(sheets.map((s) => [s.id, s.name]));
+      for (const sheet of sheets) {
         this.load.spritesheet(sheet.id, `sprites/${sheet.file}`, { frameWidth: sheet.frameWidth, frameHeight: sheet.frameHeight });
       }
     });
@@ -39,7 +50,7 @@ export class OfficeScene extends Phaser.Scene {
 
   create(): void {
     this.createFloor();
-    for (const creature of this.world.creatures) this.addActor(`creature_${creature.id}`, creature.tile, creature.facing);
+    this.overlays = this.world.creatures.map((c) => new CreatureOverlay(this, this.addActor(`creature_${c.id}`, c.tile, c.facing)));
     this.player = this.addActor('player', this.world.player.tile, this.world.player.facing);
 
     const keyboard = this.input.keyboard!;
@@ -65,6 +76,7 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   update(_time: number, delta: number): void {
+    this.showStatus();
     const player = this.world.player;
     if (player.moving) {
       player.walkMs += delta;
@@ -73,6 +85,16 @@ export class OfficeScene extends Phaser.Scene {
     }
     const facing = this.takeDirection();
     if (facing) this.startStep(facing);
+  }
+
+  /** Draws what the last snapshot says, and opens the inspect card next to a busy creature. */
+  private showStatus(): void {
+    this.world.creatures.forEach((c, i) => this.overlays[i].sync(c));
+    const popup = inspectPopup(this.office, this.world, Date.now());
+    // The dump and the card change in the same frame, so a test never sees one without the other.
+    this.world.popup = popup;
+    if (popup) this.popup.show(popup, this.names.get(`creature_${popup.id}`) ?? popup.id, this.office.seats[popup.id]);
+    else this.popup.hide();
   }
 
   private takeDirection(): Facing | undefined {

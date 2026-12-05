@@ -379,14 +379,16 @@ export function setQuotas(m: OfficeMachine, quotas: Readonly<Record<ModelId, Nor
 
 function snapshotOf(c: CreatureRuntime, quota: NormalizedQuota, nowMs: number): CreatureSnapshot {
   const activityState: ActivityState = c.activity?.state ?? 'idle';
+  const state = quota.status === 'exhausted' ? 'exhausted' : activityState;
   return {
     instanceId: c.instanceId,
     id: c.id,
-    state: quota.status === 'exhausted' ? 'exhausted' : activityState,
+    state,
     activityState,
     quota,
     countdownSec: countdownSec(quota, nowMs),
-    bubble: activityState === 'waiting_user' ? '!' : null,
+    // The bubble is the waiting cue, so an exhausted quota hides it like every other activity cue.
+    bubble: state === 'waiting_user' ? '!' : null,
     project: c.project,
     task: c.activity?.task ?? null,
     commandPreview: c.activity?.commandPreview ?? null,

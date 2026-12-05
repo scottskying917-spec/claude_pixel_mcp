@@ -1,5 +1,7 @@
 export interface SpriteSheet {
   id: string;
+  /** The character's name, shown on the inspect card. */
+  name: string;
   file: string;
   frameWidth: number;
   frameHeight: number;
@@ -15,6 +17,7 @@ export function parseManifest(data: unknown): SpriteSheet[] {
     const ok =
       typeof entry === 'object' &&
       typeof s.id === 'string' && s.id !== '' &&
+      typeof s.name === 'string' && s.name !== '' &&
       // A bare file name: the sheet must sit next to manifest.json in sprites/.
       typeof s.file === 'string' && /^[\w.-]+\.png$/.test(s.file) && !s.file.startsWith('.') &&
       positiveInt(s.frameWidth) && positiveInt(s.frameHeight);

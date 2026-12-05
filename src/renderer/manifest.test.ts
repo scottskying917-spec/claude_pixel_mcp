@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parseManifest } from './manifest.ts';
 
-const good = { id: 'creature_neon', file: 'creature_neon.png', frameWidth: 16, frameHeight: 16 };
+const good = { id: 'creature_neon', name: 'Prizu', file: 'creature_neon.png', frameWidth: 16, frameHeight: 16 };
 const withEntry = (entry: unknown) => ({ sprites: [good, entry] });
 
 describe('parseManifest', () => {
@@ -20,6 +20,7 @@ describe('parseManifest', () => {
     ['null entry', null],
     ['non-object entry', 7],
     ['empty id', { ...good, id: '' }],
+    ['no name', { ...good, name: undefined }],
     ['zero frame width', { ...good, frameWidth: 0 }],
     ['negative frame height', { ...good, frameHeight: -16 }],
     ['fractional frame size', { ...good, frameWidth: 15.5 }],

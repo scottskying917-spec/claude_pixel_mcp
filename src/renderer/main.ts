@@ -1,8 +1,10 @@
 import * as Phaser from 'phaser';
 import { OFFICE_ROWS, parseOffice } from '../shared/office.ts';
 import { applySnapshot, createWorld, dumpState } from '../shared/world.ts';
+import { InspectPopup } from './inspect-popup.ts';
 import { OfficeScene } from './office-scene.ts';
 
+const ZOOM = 3;
 const office = parseOffice(OFFICE_ROWS);
 const world = createWorld(office);
 
@@ -22,10 +24,10 @@ new Phaser.Game({
   parent: 'game',
   width: 320,
   height: 224,
-  zoom: 3,
+  zoom: ZOOM,
   pixelArt: true,
   roundPixels: true,
   backgroundColor: '#1d1b26',
-  scene: new OfficeScene(office, world, publishTestApi),
+  scene: new OfficeScene(office, world, new InspectPopup(document.getElementById('inspect-popup')!, ZOOM), publishTestApi),
 });
 

@@ -95,16 +95,20 @@ export interface OfficeSnapshot {
 
 // ---- `window.__pixelOffice.state()` and `--dump-state` ----
 
-/** The inspect popup next to a busy creature; the renderer fills it in from M2-U4. */
+/** The inspect popup the player opens by standing next to a busy creature: exactly what the card shows. */
 export interface PopupDump {
   instanceId: string;
   id: ModelId;
   state: AgentState;
   commandPreview: string | null;
+  /** The tool the preview came from: only a shell command reads as `$ command`. */
+  toolName: string | null;
   task: string | null;
   elapsedSec: number | null;
   remainingPct: number | null;
   subagent: SubagentInfo | null;
+  /** The newest history entry. */
+  lastResult: TaskHistoryEntry | null;
 }
 
 export interface CreatureDump {

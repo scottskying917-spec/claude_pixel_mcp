@@ -240,6 +240,24 @@ describe('exhausted', () => {
     setQuotas(o.m, quotas(0.5));
     expect([o.state(31 * SEC, 'neon'), o.state(31 * SEC, 'hydrogen')]).toEqual(['working', 'idle']);
   });
+
+  it('hides the ! bubble while the quota is out, and shows it again once the quota returns', () => {
+    const o = office();
+    o.feed(0, permissionRequest('Bash', { command: 'ls' }));
+    const claude = (used: number) =>
+      normalizeAllQuotas(
+        {
+          statusline: { updated_at: new Date(T0).toISOString(), rate_limits: { five_hour: { used_percentage: used, resets_at: (T0 + 90 * SEC) / 1000 } } },
+          agyUsage: null,
+          stateQuota: [],
+        },
+        T0,
+      );
+    setQuotas(o.m, claude(100));
+    expect(o.creature(SEC, 'opus')).toMatchObject({ state: 'exhausted', activityState: 'waiting_user', bubble: null });
+    setQuotas(o.m, claude(50));
+    expect(o.creature(2 * SEC, 'opus')).toMatchObject({ state: 'waiting_user', bubble: '!' });
+  });
 });
 
 describe('anti-zombie timeouts', () => {

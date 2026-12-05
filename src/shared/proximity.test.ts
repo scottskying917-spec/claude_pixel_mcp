@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { OFFICE_ROWS, parseOffice } from './office.ts';
-import { findNearbyWorkingCreature } from './proximity.ts';
+import { findNearbyWorkingCreature, inspectPopup } from './proximity.ts';
 import type { ActivityState, Facing, ModelId, Tile } from './types.ts';
 import { createWorld, type World } from './world.ts';
 
@@ -58,5 +58,44 @@ describe('findNearbyWorkingCreature', () => {
     const world = standAt({ x: seat.grok.x, y: seat.grok.y + 2 }, 'up', { grok: 'working' });
     world.creatures.find((c) => c.id === 'grok')!.state = 'exhausted';
     expect(nearby(world)).toBe('grok');
+  });
+});
+
+describe('inspectPopup', () => {
+  const T0 = Date.parse('2026-12-04T01:00:00Z');
+  const front = { x: seat.sonnet.x, y: seat.sonnet.y + 2 };
+
+  it('describes the busy creature in front of the player, with its elapsed time, quota and newest result', () => {
+    const world = standAt(front, 'up', { sonnet: 'verifying' });
+    Object.assign(world.creatures.find((c) => c.id === 'sonnet')!, {
+      instanceId: 'subagent:agent-1',
+      commandPreview: 'npm test',
+      toolName: 'Bash',
+      task: 'Review the parser',
+      startedAtEpochMs: T0,
+      quota: { status: 'low', remainingPct: 7.5, bottleneckWindow: '5h', resetsAtEpochMs: null },
+      history: [
+        { ts: '2026-12-04T00:50:00Z', summary: 'older', outcome: 'done' },
+        { ts: '2026-12-04T00:55:00Z', summary: 'newest', outcome: 'timed_out' },
+      ],
+      subagent: { agentId: 'agent-1', agentType: 'code-reviewer', actualModel: 'claude-sonnet-5' },
+    });
+    expect(inspectPopup(office, world, T0 + 65_400)).toEqual({
+      instanceId: 'subagent:agent-1',
+      id: 'sonnet',
+      state: 'verifying',
+      commandPreview: 'npm test',
+      toolName: 'Bash',
+      task: 'Review the parser',
+      elapsedSec: 65,
+      remainingPct: 7.5,
+      subagent: { agentId: 'agent-1', agentType: 'code-reviewer', actualModel: 'claude-sonnet-5' },
+      lastResult: { ts: '2026-12-04T00:55:00Z', summary: 'newest', outcome: 'timed_out' },
+    });
+  });
+
+  it('is null away from busy creatures, and has no elapsed time or result before any', () => {
+    expect(inspectPopup(office, standAt(front, 'up', {}), T0)).toBeNull();
+    expect(inspectPopup(office, standAt(front, 'up', { sonnet: 'working' }), T0)).toMatchObject({ elapsedSec: null, lastResult: null });
   });
 });

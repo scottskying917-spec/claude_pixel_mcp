@@ -7,10 +7,27 @@
     <style>
       html, body { margin: 0; height: 100%; background: #1d1b26; overflow: hidden; }
       #game canvas { display: block; }
+      /* The inspect card: see-through, never focused or clicked, so arrow keys keep walking the player. */
+      #inspect-popup {
+        position: absolute;
+        max-width: 300px;
+        padding: 6px 10px;
+        background: rgba(20, 18, 30, 0.78);
+        border: 2px solid #f4ecd8;
+        color: #f4ecd8;
+        font: 13px/1.45 Consolas, "Microsoft JhengHei", ui-monospace, monospace;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        pointer-events: none;
+        user-select: none;
+      }
+      #inspect-popup[hidden] { display: none; }
+      #inspect-popup > :first-child { color: #ffe066; }
     </style>
   </head>
   <body>
     <div id="game"></div>
+    <div id="inspect-popup" hidden></div>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>
