@@ -6,13 +6,16 @@ This directory is the maintained source for verifying what a Pixel Office user c
 
 - `npm run build` has run since the last change under `src/`. The driver refuses a stale build.
 - Every run gets a fresh temp copy of `fixtures/demo-data` as `PIXEL_OFFICE_DATA_DIR`, plus a fake terminal. The driver sets both. Never drive default mode or the user's own window.
-- The demo data holds Opus at 40% of its 5h window, Neon/Hydrogen at 8% left, Grok exhausted in `STATE.md`, 5 events, and a cabinet with `CLAUDE.md` and two skills.
+- The demo data holds Opus at 40% of its 5h window and 55% of its 7d window used, Neon/Hydrogen at 8% left (weekly 60%), Grok exhausted in `STATE.md`, 5 events, and a cabinet with `CLAUDE.md` and two skills.
+- The running office reads that data as old. Opus and Sonnet start gray, because the statusline's `updated_at` is 2026-12-04. Neon and Hydrogen start gray too, because the office dates agy data by the file's mtime, which the copy keeps from the checkout (a checkout under 5 minutes old shows them yellow at 8%). Grok starts normal with no percentage, because its `STATE.md` reset has passed. Every creature starts idle, because the replayed work timed out. M2 journeys write fresh data with `emit:` first.
 - The office opens with the player on `{x:9,y:11}` facing down, and the creatures at opus `{5,4}`, neon `{8,4}`, hydrogen `{11,4}`, grok `{14,4}`, sonnet `{17,4}`, each with a desk one tile below.
+- The cast, by creature id: opus is Koru (an owl), neon is Prizu (a red snake), hydrogen is Piko (a droplet), grok is Zixi (a star), sonnet is Melo (a bunny, one per subagent), and the player is Shiro.
 
 ## Driving conventions
 
 - Window features go through `D app`, and one-shot CLI modes through `D cli`.
 - Keys go through the real keyboard. Never write to the world state.
+- Data goes into the data dir while the window is open: `emit:` and `emit-hook:` run `scripts/emit.ts`, and `wait-state:` polls the state until the change lands. Prefer `wait-state:` to a fixed `wait:`.
 - Treat every command as literal, including the quotes around folder names.
 
 ## Proof and skip reporting
@@ -20,6 +23,7 @@ This directory is the maintained source for verifying what a Pixel Office user c
 - A window proof pairs each key with the player before and after (`steps.jsonl`), and adds screenshots and the state JSON.
 - A CLI proof is the args, exit code, stdout and stderr (`cli.json`), or the `--out` file.
 - A launcher proof includes the side effects `terminal.json` and `launcher.json`, not only the window.
+- A live-data proof pairs each `emit:` with its output and each `wait-state:` with the value it saw and how long it waited (`steps.jsonl`).
 - Report the evidence dir and the feature ID with every result.
 - Report an unreachable path with the attempted command and the unmet precondition. Do not report a skipped entry point as verified through another one.
 
@@ -29,11 +33,13 @@ This directory is the maintained source for verifying what a Pixel Office user c
 - [Launcher](./launcher.md): `--launch --project` opens the terminal in the project, then the office, and refuses a missing folder.
 - [Doctor and data sources](./doctor-data-sources.md): `--doctor` in isolated mode, a missing data dir, a corrupt file, and data injected with `emit.ts`.
 - [Dump state](./dump-state.md): `--dump-state` prints the office from a hidden window and exits.
+- [Quota colors](./quota-red.md): yellow under 10%, red with a running countdown at 0%, Neon and Hydrogen together, gray when stale, 1970 as no data, and Opus reading only its statusline. Journey `quota-red`.
+- [Live activity](./live-activity.md): the six states and their cues, the permission `!` bubble, `agy -p` and `grok -p` detection, subagents with their real model, and the work timeout. Journey `live-activity`.
+- [Inspect card](./inspect-card.md): walking up to a busy creature opens a card with the redacted command, an idle one opens none, and walking away closes it. Journey `inspect-card`.
 
 ## Planned (not built)
 
-These come from `docs/verification-plan.md` and land in M2. They get no journey files until the app has them.
+These come from `docs/request.md` and land in M3. They get no journey files until the app has them.
 
-- `inspect-card`: walk up to a creature to see its task, run time, last result, quota and recent log.
-- `quota-red`: a creature turns yellow under 10% quota and red with a reset countdown at 0%.
-- `live-activity`: creatures react to real Claude Code activity (working, subagents walking in, a waiting `!`).
+- `ai-find-me`: when an AI needs the user, a notification pops up with a sound, and a log next to the cabinet records who asked and what they finished, without commands.
+- `file-cabinet`: walking up to the cabinet opens a read-only view of the skills and `CLAUDE.md`.

@@ -1,0 +1,168 @@
+/**
+ * The driver's action language, kept free of Playwright so it can be unit tested: the `--do` splitter, the action
+ * parser, the `wait-state:` condition, and the named hook payloads that `emit-hook:` pipes to `emit.ts hook`.
+ */
+import {
+  FAKE_KEY,
+  agentInput,
+  agentLaunched,
+  permissionRequest,
+  postToolUse,
+  preToolUse,
+  subagentStart,
+  subagentStop,
+} from '../../../../fixtures/hook-payloads.ts';
+import { MODEL_IDS, type ModelId, type OfficeStateDump } from '../../../../src/shared/types.ts';
+
+export class UsageError extends Error {}
+export const usage = (message: string): never => {
+  throw new UsageError(message);
+};
+
+/** Names that become file or folder names in the evidence dir. */
+export const SAFE_NAME = /^[\w.-]+$/;
+
+/**
+ * Splits text into words the way a shell would, without running one: whitespace separates words, quotes group them,
+ * and quoted and bare pieces next to each other join into one word. Single quotes keep everything. Inside double
+ * quotes `\` escapes only `"` and `\`, so a Windows path keeps its separators. An unclosed quote is an error.
+ */
+export function splitArgs(text: string): string[] {
+  const words: string[] = [];
+  let word: string | null = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (/\s/.test(ch)) {
+      if (word !== null) words.push(word);
+      word = null;
+      continue;
+    }
+    word ??= '';
+    if (ch !== '"' && ch !== "'") {
+      word += ch;
+      continue;
+    }
+    let j = i + 1;
+    for (; j < text.length && text[j] !== ch; j++) {
+      const escapes = ch === '"' && text[j] === '\\' && (text[j + 1] === '"' || text[j + 1] === '\\');
+      word += escapes ? text[++j] : text[j];
+    }
+    if (j >= text.length) usage(`unclosed ${ch} in: ${text}`);
+    i = j;
+  }
+  if (word !== null) words.push(word);
+  return words;
+}
+
+// ---- wait-state conditions ---------------------------------------------------------------------
+
+/** `<path>=<value>`, where the path starts at the state root or at one creature (`creature:<id>.`). */
+export interface Condition {
+  text: string;
+  creature: ModelId | null;
+  path: string[];
+  value: string;
+}
+
+const SEGMENT = /^([A-Za-z_]\w*|\d+)$/;
+
+export function parseCondition(text: string): Condition {
+  const at = text.indexOf('=');
+  if (at < 1) return usage(`wait-state needs <path>=<value>: ${text}`);
+  let path = text.slice(0, at);
+  let creature: ModelId | null = null;
+  if (path.startsWith('creature:')) {
+    const [id, ...rest] = path.slice('creature:'.length).split('.');
+    if (!MODEL_IDS.includes(id as ModelId)) usage(`wait-state: no creature ${id} (have: ${MODEL_IDS.join(', ')})`);
+    if (rest.length === 0) usage(`wait-state: name a field of creature ${id}, e.g. creature:${id}.state=idle`);
+    creature = id as ModelId;
+    path = rest.join('.');
+  }
+  const segments = path.split('.');
+  if (!segments.every((s) => SEGMENT.test(s))) usage(`wait-state: a path is dot-separated names or indexes: ${text}`);
+  return { text, creature, path: segments, value: text.slice(at + 1) };
+}
+
+/** What the condition's path holds in `state`, or undefined when the path does not exist. Own properties only. */
+export function valueAt(state: OfficeStateDump, c: Condition): unknown {
+  let node: unknown = c.creature === null ? state : state.creatures.find((x) => x.id === c.creature);
+  for (const key of c.path) {
+    if (typeof node !== 'object' || node === null || !Object.hasOwn(node, key)) return undefined;
+    node = (node as Record<string, unknown>)[key];
+  }
+  return node;
+}
+
+/** A string matches its text as written; anything else matches its JSON (`5`, `null`, `true`, `{"x":8,"y":6}`). */
+export const holds = (state: OfficeStateDump, c: Condition): boolean => {
+  const actual = valueAt(state, c);
+  return typeof actual === 'string' ? actual === c.value : JSON.stringify(actual) === c.value;
+};
+
+// ---- Hook payloads for emit-hook ---------------------------------------------------------------
+
+/** The agy call the inspect card shows. The key sits outside the prompt, so secret redaction is what must hide it. */
+export const KEYED_AGY_COMMAND = `GEMINI_API_KEY=${FAKE_KEY} agy -p "review the diff" --model gemini-4-neon-high`;
+export const VERIFY_AGENT_ID = 'agent-verify-1';
+
+/** Raw Claude Code hook payloads by name, built from the measured shapes in fixtures/hook-payloads.ts. */
+export const HOOK_PAYLOADS = {
+  'permission-bash': permissionRequest('Bash', { command: 'rm -rf build' }),
+  'agy-neon': preToolUse('Bash', { command: 'agy -p "review the diff" --model gemini-4-neon-high' }, 'toolu_verify_agy'),
+  'agy-neon-key': preToolUse('Bash', { command: KEYED_AGY_COMMAND }, 'toolu_verify_agy_key'),
+  'grok-search': preToolUse('Bash', { command: 'grok -p "what do people say about Phaser 4"' }, 'toolu_verify_grok'),
+  'subagent-start': subagentStart(VERIFY_AGENT_ID, 'Explore'),
+  'subagent-launched': postToolUse('Agent', agentInput('Explore'), 'toolu_verify_agent', agentLaunched(VERIFY_AGENT_ID, 'claude-sonnet-5')),
+  'subagent-stop': subagentStop(VERIFY_AGENT_ID, 'Explore'),
+} as const;
+export type HookName = keyof typeof HOOK_PAYLOADS;
+
+// ---- Actions -----------------------------------------------------------------------------------
+
+export const WAIT_STATE_MS = 10_000;
+
+export type Action =
+  | { kind: 'press'; key: string }
+  | { kind: 'hold'; key: string; ms: number }
+  | { kind: 'wait'; ms: number }
+  | { kind: 'state'; label: string }
+  | { kind: 'shot'; label: string }
+  | { kind: 'focus'; target: 'other' | 'office' }
+  | { kind: 'emit'; args: string[] }
+  | { kind: 'emit-hook'; name: HookName }
+  | { kind: 'wait-state'; condition: Condition; timeoutMs: number };
+
+export function parseAction(token: string): Action {
+  const colon = token.indexOf(':');
+  const kind = colon < 0 ? token : token.slice(0, colon);
+  const rest = colon < 0 ? '' : token.slice(colon + 1);
+  const [a, b] = rest.split(':');
+  const ms = (v: string | undefined) => (v && /^\d+$/.test(v) ? Number(v) : usage(`${token}: needs a time in ms`));
+  if (kind === 'press' && a) return { kind, key: a };
+  if (kind === 'hold' && a) return { kind, key: a, ms: ms(b) };
+  if (kind === 'wait') return { kind, ms: ms(a) };
+  if (kind === 'state' || kind === 'shot') {
+    const label = a || kind;
+    return SAFE_NAME.test(label) ? { kind, label } : usage(`${token}: a label may hold only letters, digits, '.', '_' and '-'`);
+  }
+  if (kind === 'focus' && (a === 'other' || a === 'office')) return { kind, target: a };
+  if (kind === 'emit') {
+    const args = splitArgs(rest);
+    return args.length ? { kind, args } : usage(`${token}: needs emit.ts arguments, e.g. emit:"quota --model neon --remaining 5"`);
+  }
+  if (kind === 'emit-hook') {
+    return Object.hasOwn(HOOK_PAYLOADS, rest) ? { kind, name: rest as HookName } : usage(`${token}: no hook payload ${rest} (have: ${Object.keys(HOOK_PAYLOADS).join(', ')})`);
+  }
+  if (kind === 'wait-state') return { kind, condition: parseCondition(rest), timeoutMs: WAIT_STATE_MS };
+  return usage(`unknown action: ${token}`);
+}
+
+/** `--do` text: words split like a shell would, so an action can hold quoted spaces. */
+export const parseActions = (text: string): Action[] => splitArgs(text).map(parseAction);
+
+export function describe(a: Action): string {
+  if (a.kind === 'emit') return `emit:${a.args.map((w) => (/[\s"']/.test(w) || w === '' ? JSON.stringify(w) : w)).join(' ')}`;
+  if (a.kind === 'emit-hook') return `emit-hook:${a.name}`;
+  if (a.kind === 'wait-state') return `wait-state:${a.condition.text}`;
+  return [a.kind, 'key' in a ? a.key : '', 'ms' in a ? a.ms : '', 'label' in a ? a.label : '', 'target' in a ? a.target : ''].filter((x) => x !== '').join(':');
+}

@@ -5,22 +5,46 @@
  * it never reads ~/.claude, never runs `claude`, and never opens a terminal. Usage: see USAGE or SKILL.md.
  */
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { _electron, type ElectronApplication, type Page } from 'playwright';
+import { FAKE_KEY } from '../../../../fixtures/hook-payloads.ts';
+import { STATE_CUE, popupLines, type Cue } from '../../../../src/renderer/visuals.ts';
+import { findAgyGroup, parseAgyUsage } from '../../../../src/shared/formats.ts';
 import { OFFICE_ROWS, parseOffice, tileAt } from '../../../../src/shared/office.ts';
-import type { OfficeStateDump, Tile } from '../../../../src/shared/types.ts';
+import { TIMEOUT_MS } from '../../../../src/shared/state-machine.ts';
+import type { AgentState, CreatureDump, ModelId, OfficeStateDump, Tile } from '../../../../src/shared/types.ts';
+import {
+  HOOK_PAYLOADS,
+  SAFE_NAME,
+  UsageError,
+  VERIFY_AGENT_ID,
+  WAIT_STATE_MS,
+  describe,
+  holds,
+  parseActions,
+  parseCondition,
+  splitArgs,
+  usage,
+  valueAt,
+  type Action,
+  type HookName,
+} from './actions.ts';
 
 const SKILL = 'node .claude/skills/verify-pixel-office/scripts/drive.ts';
 const USAGE = `usage:
-  ${SKILL} app (--journey player-move | --do "<action> ...") [setup] [-- <app args>]
+  ${SKILL} app (--journey <name> | --do "<action> ...") [setup] [-- <app args>]
   ${SKILL} cli [setup] [--expect-code N] -- <app args>
   ${SKILL} cleanup
 setup:   --name <label>  --mkdir <name>  --set <file>=<text>  --emit "<emit.ts args>"  --missing-data-dir
 actions: press:<Key>  hold:<Key>:<ms>  wait:<ms>  state[:label]  shot[:label]  focus:other  focus:office
+         emit:"<emit.ts args>"  emit-hook:<${Object.keys(HOOK_PAYLOADS).join('|')}>
+         wait-state:<path>=<value>   (a dotted path from the state root, or creature:<id>.<field>)
+journeys: player-move  quota-red  live-activity  inspect-card
+--do and --emit split their text like a shell: quotes group words, e.g. --do 'emit:"quota --model neon --remaining 5"'.
 App args may use {tmp} (this run's scratch dir) and {evidence} (its evidence dir).`;
 
 const ROOT = resolve(import.meta.dirname, '..', '..', '..', '..');
@@ -30,11 +54,6 @@ const SCRATCH_PREFIX = 'pixel-office-verify-';
 const OFFICE_TITLE = 'Pixel Office';
 const OTHER_TITLE = 'verify-other';
 
-class UsageError extends Error {}
-const usage = (message: string): never => {
-  throw new UsageError(message);
-};
-
 // ---- Data shapes -------------------------------------------------------------------------------
 
 type Player = OfficeStateDump['player'];
@@ -42,15 +61,8 @@ interface Sample { t: number; tile: Tile; moving: boolean; frame: number }
 interface Walking { samples: number; movingSamples: number; frames: number[] }
 interface Check { name: string; ok: boolean; detail: string }
 
-type Action =
-  | { kind: 'press'; key: string }
-  | { kind: 'hold'; key: string; ms: number }
-  | { kind: 'wait'; ms: number }
-  | { kind: 'state'; label: string }
-  | { kind: 'shot'; label: string }
-  | { kind: 'focus'; target: 'other' | 'office' };
-
-interface StepRecord { step: number; action: string; before: Player; after: Player; walking: Walking; file?: string }
+/** `result`: what an emit printed, or what a wait-state saw. */
+interface StepRecord { step: number; action: string; before: Player; after: Player; walking: Walking; file?: string; result?: unknown }
 
 /** What run.json records, so `cleanup` can finish a run whose driver died. */
 interface RunRecord {
@@ -65,15 +77,13 @@ interface RunRecord {
 }
 
 interface Scratch { tmp: string; dataDir: string; terminalRecord: string; env: Record<string, string> }
-interface Session { app: ElectronApplication; page: Page; evidence: string; step: number; checks: Check[] }
+interface Session { app: ElectronApplication; page: Page; scratch: Scratch; evidence: string; step: number; checks: Check[] }
 
 // ---- Isolation ---------------------------------------------------------------------------------
 
 /** Windows paths compare without regard to case (Git Bash and Electron may spell the drive or user dir differently). */
 const fold = (p: string) => (process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p));
 const inside = (parent: string, child: string) => fold(child).startsWith(fold(parent) + sep);
-/** Names that become file or folder names in the evidence dir. */
-const SAFE_NAME = /^[\w.-]+$/;
 
 /** A fresh data dir, a fake terminal that records what `--launch` would start, and an env with no inherited app seams. */
 function makeScratch(missingDataDir: boolean): Scratch {
@@ -92,6 +102,10 @@ function makeScratch(missingDataDir: boolean): Scratch {
   return { tmp, dataDir, terminalRecord, env };
 }
 
+/** Runs scripts/emit.ts against this run's data dir, as a test or a user would; `input` is its stdin. */
+const runEmit = (s: Scratch, args: string[], input = '') =>
+  spawnSync(process.execPath, [join(ROOT, 'scripts', 'emit.ts'), ...args], { env: s.env, encoding: 'utf8', input });
+
 function applySetup(s: Scratch, opts: { mkdir?: string[]; set?: string[]; emit?: string[] }): string[] {
   const done: string[] = [];
   for (const name of opts.mkdir ?? []) {
@@ -108,7 +122,7 @@ function applySetup(s: Scratch, opts: { mkdir?: string[]; set?: string[]; emit?:
     done.push(`set ${pair.slice(0, at)}`);
   }
   for (const line of opts.emit ?? []) {
-    const r = spawnSync(process.execPath, [join(ROOT, 'scripts', 'emit.ts'), ...line.trim().split(/\s+/)], { env: s.env, encoding: 'utf8' });
+    const r = runEmit(s, splitArgs(line));
     if (r.status !== 0) throw new Error(`emit ${line} exited ${r.status}: ${r.stderr.trim()}`);
     done.push(`emit ${line}`);
   }
@@ -247,28 +261,29 @@ async function focus(s: Session, target: 'other' | 'office'): Promise<void> {
   await s.page.waitForFunction((want) => window.pixelApi.isWindowFocused() === want, target === 'office', { timeout: 5_000 });
 }
 
-function parseAction(token: string): Action {
-  const [kind, a, b] = token.split(':');
-  const ms = (v: string | undefined) => (v && /^\d+$/.test(v) ? Number(v) : usage(`${token}: needs a time in ms`));
-  if (kind === 'press' && a) return { kind, key: a };
-  if (kind === 'hold' && a) return { kind, key: a, ms: ms(b) };
-  if (kind === 'wait') return { kind, ms: ms(a) };
-  if (kind === 'state' || kind === 'shot') {
-    const label = a || kind;
-    return SAFE_NAME.test(label) ? { kind, label } : usage(`${token}: a label may hold only letters, digits, '.', '_' and '-'`);
+/** Polls the state until `action`'s condition holds or its time runs out; returns the last state read. */
+async function waitForState(s: Session, action: Extract<Action, { kind: 'wait-state' }>): Promise<{ ok: boolean; last: OfficeStateDump; ms: number }> {
+  const start = Date.now();
+  let last = await readState(s);
+  while (!holds(last, action.condition) && Date.now() - start < action.timeoutMs) {
+    await s.page.waitForTimeout(100);
+    last = await readState(s);
   }
-  if (kind === 'focus' && (a === 'other' || a === 'office')) return { kind, target: a };
-  return usage(`unknown action: ${token}`);
+  return { ok: holds(last, action.condition), last, ms: Date.now() - start };
 }
 
-const describe = (a: Action) => [a.kind, 'key' in a ? a.key : '', 'ms' in a ? a.ms : '', 'label' in a ? a.label : '', 'target' in a ? a.target : ''].filter((x) => x !== '').join(':');
-
-/** Does one action the way a user would, then records the player before and after in steps.jsonl. */
+/**
+ * Does one action the way a user would, then records the player before and after in steps.jsonl. An emit that
+ * exits non-zero, or a wait-state that times out, records a failed check and then throws.
+ */
 async function perform(s: Session, action: Action): Promise<{ after: OfficeStateDump; record: StepRecord }> {
   const step = ++s.step;
+  const numbered = (name: string) => `${String(step).padStart(2, '0')}-${name}`;
   const before = (await readState(s)).player;
   let samples: Sample[] = [];
   let file: string | undefined;
+  let result: unknown;
+  let failure: string | undefined;
   if (action.kind === 'press') samples = await sampleWhile(s, () => s.page.keyboard.press(action.key), 300);
   if (action.kind === 'hold') {
     samples = await sampleWhile(s, async () => {
@@ -280,17 +295,37 @@ async function perform(s: Session, action: Action): Promise<{ after: OfficeState
   if (action.kind === 'wait') await s.page.waitForTimeout(action.ms);
   if (action.kind === 'focus') await focus(s, action.target);
   if (action.kind === 'shot') {
-    file = `${String(step).padStart(2, '0')}-${action.label}.png`;
+    file = numbered(`${action.label}.png`);
     await s.page.screenshot({ path: join(s.evidence, file) });
+  }
+  if (action.kind === 'emit' || action.kind === 'emit-hook') {
+    const r = action.kind === 'emit' ? runEmit(s.scratch, action.args) : runEmit(s.scratch, ['hook'], JSON.stringify(HOOK_PAYLOADS[action.name]));
+    result = { code: r.status, stdout: r.stdout.trim(), stderr: r.stderr.trim() };
+    check(s, describe(action), r.status === 0, result);
+    if (r.status !== 0) failure = `${describe(action)} exited ${r.status}: ${r.stderr.trim()}`;
+  }
+  if (action.kind === 'wait-state') {
+    const { ok, last, ms } = await waitForState(s, action);
+    const { condition } = action;
+    const value = valueAt(last, condition);
+    result = { ok, ms, value: value === undefined ? '(missing)' : value };
+    check(s, describe(action), ok, result);
+    if (!ok) {
+      file = numbered('wait-state-failed.state.json');
+      writeFileSync(join(s.evidence, file), `${JSON.stringify(last, null, 2)}\n`);
+      const scope = condition.creature === null ? last : last.creatures.find((c) => c.id === condition.creature);
+      failure = `${describe(action)} did not hold within ${action.timeoutMs} ms: ${condition.text.split('=')[0]} is ${value === undefined ? '(missing)' : show(value)}\nlast ${condition.creature === null ? 'state' : `creature ${condition.creature}`}: ${show(scope)}`;
+    }
   }
   await s.page.waitForFunction(() => !window.__pixelOffice.state().player.moving, undefined, { timeout: 3_000 });
   const after = await readState(s);
   if (action.kind === 'state') {
-    file = `${String(step).padStart(2, '0')}-${action.label}.state.json`;
+    file = numbered(`${action.label}.state.json`);
     writeFileSync(join(s.evidence, file), `${JSON.stringify(after, null, 2)}\n`);
   }
-  const record: StepRecord = { step, action: describe(action), before, after: after.player, walking: summarize(samples), ...(file && { file }) };
+  const record: StepRecord = { step, action: describe(action), before, after: after.player, walking: summarize(samples), ...(file && { file }), ...(result !== undefined && { result }) };
   appendFileSync(join(s.evidence, 'steps.jsonl'), `${JSON.stringify(record)}\n`);
+  if (failure) throw new Error(failure);
   return { after, record };
 }
 
@@ -299,26 +334,43 @@ function check(s: Session, name: string, ok: boolean, detail: unknown): void {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}`);
 }
 
+const creatureOf = (state: OfficeStateDump, id: ModelId): CreatureDump => state.creatures.find((c) => c.id === id)!;
+
+/** The steps every journey takes, bound to one session. */
+function stepsFor(s: Session) {
+  const press = (key: string) => perform(s, { kind: 'press', key });
+  const tile = async () => (await readState(s)).player.tile;
+  return {
+    press,
+    tile,
+    shot: (label: string) => perform(s, { kind: 'shot', label }),
+    snapshot: (label: string) => perform(s, { kind: 'state', label }),
+    wait: (ms: number) => perform(s, { kind: 'wait', ms }),
+    emit: (...args: string[]) => perform(s, { kind: 'emit', args }),
+    emitHook: (name: HookName) => perform(s, { kind: 'emit-hook', name }),
+    waitState: (text: string, timeoutMs = WAIT_STATE_MS) => perform(s, { kind: 'wait-state', condition: parseCondition(text), timeoutMs }),
+    /** Taps `key` until the player's `axis` reaches `goal`; a tap that makes no progress fails with the window focus. */
+    async walkTo(key: string, axis: 'x' | 'y', goal: number) {
+      for (let t = await tile(); t[axis] !== goal; ) {
+        const from = t[axis];
+        t = (await press(key)).after.player.tile;
+        if (t[axis] === from) {
+          // Tell a stolen OS focus (another window came to the front, so the focus guard rightly ate the key) from an app bug.
+          const focus = { app: await s.page.evaluate(() => window.pixelApi.isWindowFocused()), os: await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.isFocused())) };
+          throw new Error(`${key} made no progress at ${axis}=${from}; window focus ${show(focus)}${focus.os.includes(true) ? '' : ' (another window has the OS focus: rerun on a quiet desktop)'}`);
+        }
+      }
+    },
+  };
+}
+
 // ---- Journeys ----------------------------------------------------------------------------------
 
 /** Walls, desks, creatures, one tap, a held key, and the focus guard, all from the keyboard. */
 async function playerMove(s: Session): Promise<void> {
   const office = parseOffice(OFFICE_ROWS);
   const kindAt = (t: Tile) => tileAt(office, t)?.kind;
-  const press = (key: string) => perform(s, { kind: 'press', key });
-  const shot = (label: string) => perform(s, { kind: 'shot', label });
-  const tile = async () => (await readState(s)).player.tile;
-  const walkTo = async (key: string, axis: 'x' | 'y', goal: number) => {
-    for (let t = await tile(); t[axis] !== goal; ) {
-      const from = t[axis];
-      t = (await press(key)).after.player.tile;
-      if (t[axis] === from) {
-        // Tell a stolen OS focus (another window came to the front, so the focus guard rightly ate the key) from an app bug.
-        const focus = { app: await s.page.evaluate(() => window.pixelApi.isWindowFocused()), os: await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.isFocused())) };
-        throw new Error(`${key} made no progress at ${axis}=${from}; window focus ${show(focus)}${focus.os.includes(true) ? '' : ' (another window has the OS focus: rerun on a quiet desktop)'}`);
-      }
-    }
-  };
+  const { press, shot, tile, walkTo } = stepsFor(s);
 
   const start = (await perform(s, { kind: 'state', label: 'before' })).after;
   await shot('spawn');
@@ -376,7 +428,192 @@ async function playerMove(s: Session): Promise<void> {
   await shot('after');
 }
 
-const JOURNEYS: Record<string, (s: Session) => Promise<void>> = { 'player-move': playerMove };
+const GEMINI = ['neon', 'hydrogen'] as const;
+const HOUR_MS = 3_600_000;
+
+/** Rewrites a data file whole, through a temp file and a rename, the way agy's cache or a statusline script lands. */
+function rewriteData(s: Session, name: string, edit: (text: string) => string): void {
+  const path = join(s.scratch.dataDir, name);
+  writeFileSync(`${path}.verify.tmp`, edit(readFileSync(path, 'utf8')));
+  renameSync(`${path}.verify.tmp`, path);
+}
+
+/** Quota colors and countdowns from emit.ts and the data files, read from the state and seen in screenshots. */
+async function quotaRed(s: Session): Promise<void> {
+  const { emit, waitState, shot, snapshot, wait } = stepsFor(s);
+  /** Waits until Neon and Hydrogen both show `field=value`, then returns them as one state read them. */
+  const gemini = async (field: string, value: string) => {
+    for (const id of GEMINI) await waitState(`creature:${id}.${field}=${value}`);
+    const state = await readState(s);
+    return GEMINI.map((id) => creatureOf(state, id));
+  };
+
+  await emit('quota', '--model', 'neon', '--remaining', '5');
+  const yellow = await gemini('quotaColor', 'yellow');
+  check(s, 'Neon at 5% turns Neon and Hydrogen yellow', yellow.every((c) => c.remainingPct === 5 && c.state === 'idle' && c.countdownSec === null), yellow);
+  await shot('yellow');
+
+  await emit('quota', '--model', 'neon', '--remaining', '0');
+  const red = await gemini('quotaColor', 'red');
+  check(s, 'at 0% both turn red and exhausted, with one countdown near an hour', red.every((c) => c.state === 'exhausted' && c.remainingPct === 0 && c.bubble === null && c.countdownSec! > 3500) && red[0].countdownSec === red[1].countdownSec, red);
+  const first = creatureOf((await snapshot('countdown-1')).after, 'neon').countdownSec;
+  await wait(2000);
+  const second = creatureOf((await snapshot('countdown-2')).after, 'neon').countdownSec;
+  check(s, 'the countdown runs down between two reads 2 s apart', first !== null && second !== null && second < first, { first, second });
+  await shot('red');
+
+  await emit('quota', '--model', 'neon', '--remaining', '50');
+  const normal = await gemini('quotaColor', 'normal');
+  check(s, 'at 50% both are back to normal, with no countdown', normal.every((c) => c.remainingPct === 50 && c.state === 'idle' && c.countdownSec === null), normal);
+  await shot('normal');
+
+  // agy writes 1970 for a window it never used. Read as data, this 5h bucket at 0% would turn both red.
+  await emit('quota', '--model', 'neon', '--remaining', '0', '--resets-at', '1970-01-01T00:00:00Z');
+  const never = await gemini('remainingPct', '60');
+  check(s, 'a 1970 reset is no data: the 0% 5h bucket is skipped and the weekly 60% shows', never.every((c) => c.quotaColor === 'normal' && c.state === 'idle' && c.countdownSec === null), never);
+  await shot('1970-no-data');
+
+  await emit('quota', '--model', 'opus', '--used', '10');
+  await waitState('creature:opus.quotaColor=normal');
+  // Exhaust agy's Claude group, and move the Gemini 5h bucket to 25% so the office visibly read the new file.
+  const inAnHour = new Date(Date.now() + HOUR_MS).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  rewriteData(s, 'agy-usage.json', (text) => {
+    const usage = parseAgyUsage(text);
+    for (const b of findAgyGroup(usage, 'Claude Opus 5.5')!.buckets) Object.assign(b, { remaining_fraction: 0, reset_time: inAnHour });
+    Object.assign(findAgyGroup(usage, 'Gemini 4 Neon')!.buckets.find((b) => b.window === '5h')!, { remaining_fraction: 0.25, reset_time: inAnHour });
+    return `${JSON.stringify(usage, null, 2)}\n`;
+  });
+  await waitState('creature:neon.remainingPct=25');
+  const opus = creatureOf(await readState(s), 'opus');
+  // The statusline's 7d window (55% used in the fixture) is tighter than the 5h 10%, so Opus shows 45%.
+  check(s, "Opus reads only its statusline: agy's Claude group at 0% leaves it normal at 45%", opus.quotaColor === 'normal' && opus.remainingPct === 45 && opus.state === 'idle', opus);
+  await shot('opus-ignores-agy-claude');
+
+  await emit('quota', '--model', 'opus', '--used', '10', '--stale');
+  await waitState('creature:opus.quotaColor=gray');
+  const gray = creatureOf(await readState(s), 'opus');
+  check(s, 'a stale statusline turns Opus gray, with no percentage and no countdown', gray.remainingPct === null && gray.countdownSec === null, gray);
+  await shot('opus-gray');
+}
+
+/** The cue each shown state draws, as the M2 plan names them. */
+const EXPECTED_CUE: Readonly<Record<AgentState, Cue>> = { idle: 'none', working: 'bounce', delegating: 'handoff', verifying: 'check', waiting_user: 'bubble', exhausted: 'countdown' };
+
+/** Hook payloads and activity lines appended to events.jsonl while the window is open. */
+async function liveActivity(s: Session): Promise<void> {
+  const { emit, emitHook, waitState, shot } = stepsFor(s);
+  const opusIs = async (state: AgentState) => {
+    await waitState(`creature:opus.state=${state}`);
+    const opus = creatureOf(await readState(s), 'opus');
+    const cue = STATE_CUE[opus.state];
+    const drawn = (opus.bubble === '!') === (cue === 'bubble') && (opus.countdownSec !== null) === (cue === 'countdown');
+    check(s, `Opus ${state} shows the ${EXPECTED_CUE[state]} cue`, cue === EXPECTED_CUE[state] && drawn, { ...opus, cue });
+    await shot(`opus-${state}`);
+  };
+
+  await opusIs('idle');
+  for (const state of ['working', 'delegating', 'verifying', 'waiting_user'] as const) {
+    await emit('activity', '--model', 'opus', '--state', state, '--task', `verify ${state}`);
+    await opusIs(state);
+  }
+  // Exhausted wins over the activity and hides the bubble; the activity is back once the quota is.
+  await emit('quota', '--model', 'opus', '--used', '100');
+  await opusIs('exhausted');
+  await emit('quota', '--model', 'opus', '--used', '10');
+  await waitState('creature:opus.state=waiting_user');
+  await emit('activity', '--model', 'opus', '--state', 'idle', '--task', 'verify idle');
+  await waitState('creature:opus.state=idle');
+
+  await emitHook('permission-bash');
+  await waitState('creature:opus.bubble=!');
+  const asking = creatureOf(await readState(s), 'opus');
+  check(s, 'a PermissionRequest hook payload puts the ! bubble over Opus', asking.state === 'waiting_user', asking);
+  await shot('permission-bubble');
+
+  await emitHook('agy-neon');
+  await emitHook('grok-search');
+  await waitState('creature:neon.state=working');
+  await waitState('creature:grok.state=working');
+  const busy = await readState(s);
+  const [opus, neon, hydrogen, grok] = (['opus', 'neon', 'hydrogen', 'grok'] as const).map((id) => creatureOf(busy, id));
+  check(
+    s,
+    'an agy -p payload makes Neon work and a grok -p payload makes Grok work, with Opus delegating',
+    neon.commandPreview?.startsWith('agy -p') === true && grok.commandPreview?.startsWith('grok -p') === true && hydrogen.state === 'idle' && opus.state === 'delegating',
+    { opus, neon, hydrogen, grok },
+  );
+  await shot('neon-grok-working');
+
+  await emitHook('subagent-start');
+  await waitState(`creature:sonnet.subagent.agentId=${VERIFY_AGENT_ID}`);
+  await emitHook('subagent-launched');
+  await waitState('creature:sonnet.subagent.actualModel=claude-sonnet-5');
+  const melo = creatureOf(await readState(s), 'sonnet');
+  check(s, 'a subagent start shows Melo working, named with the model it really runs', melo.state === 'working' && show(melo.subagent) === show({ agentId: VERIFY_AGENT_ID, agentType: 'Explore', actualModel: 'claude-sonnet-5' }), melo);
+  await shot('melo-working');
+  await emitHook('subagent-stop');
+  await waitState('creature:sonnet.subagent=null');
+  const left = creatureOf(await readState(s), 'sonnet');
+  check(s, 'the subagent stop sends Melo back to idle', left.state === 'idle', left);
+
+  // Backdated so Grok's work timeout ends 15 s from now, with no newer event to end it.
+  const margin = 15_000;
+  await emit('activity', '--model', 'grok', '--state', 'working', '--task', 'zombie-check', '--ts', new Date(Date.now() - TIMEOUT_MS.work.grok + margin).toISOString());
+  await waitState('creature:grok.task=zombie-check');
+  const idle = await waitState('creature:grok.state=idle', margin + 15_000);
+  const waited = idle.record.result as { ms: number };
+  // Idle only after most of the margin: the deadline ended the work, not an early event.
+  check(s, `with no newer event, Grok's ${TIMEOUT_MS.work.grok / 1000} s work timeout returns it to idle`, creatureOf(idle.after, 'grok').task === null && waited.ms > margin - 5000, { grok: creatureOf(idle.after, 'grok'), waited });
+  await shot('grok-timed-out');
+}
+
+/** The card the player opens by walking up to a busy creature, read from the DOM and from state().popup at once. */
+async function inspectCard(s: Session): Promise<void> {
+  const { emitHook, waitState, walkTo, shot } = stepsFor(s);
+  const office = parseOffice(OFFICE_ROWS);
+  /** Across the desk from a creature. */
+  const front = (id: ModelId): Tile => ({ x: office.seats[id].x, y: office.seats[id].y + 2 });
+  const card = () =>
+    s.page.evaluate(() => {
+      const el = document.getElementById('inspect-popup')!;
+      const { player, popup } = window.__pixelOffice.state();
+      return { tile: player.tile, popup, hidden: el.hidden === true, lines: [...el.children].map((c) => c.textContent ?? '') };
+    });
+
+  await emitHook('agy-neon-key');
+  await waitState('creature:neon.state=working');
+  const working = await readState(s);
+  check(s, 'Neon works on an agy command whose key the state shows redacted', creatureOf(working, 'neon').commandPreview?.startsWith('GEMINI_API_KEY=[REDACTED] agy -p') === true && !show(working).includes(FAKE_KEY), creatureOf(working, 'neon'));
+
+  const idle = front('hydrogen');
+  await walkTo('ArrowRight', 'x', idle.x);
+  await walkTo('ArrowUp', 'y', idle.y);
+  await waitState('popup=null');
+  const none = await card();
+  check(s, 'in front of idle Hydrogen no card opens', sameTile(none.tile, idle) && none.popup === null && none.hidden, none);
+  await shot('idle-no-card');
+
+  const neon = front('neon');
+  await walkTo('ArrowLeft', 'x', neon.x);
+  await waitState('popup.instanceId=model:neon');
+  // The card follows state().popup on the frame that sets it; give the DOM a moment, then compare the two.
+  let open = await card();
+  for (let i = 0; i < 20 && (open.popup === null || show(open.lines) !== show(popupLines(open.popup, 'Prizu'))); i++) {
+    await s.page.waitForTimeout(100);
+    open = await card();
+  }
+  check(s, "in front of Neon's desk the card opens, line for line what state().popup says", sameTile(open.tile, neon) && !open.hidden && open.popup !== null && show(open.lines) === show(popupLines(open.popup, 'Prizu')), open);
+  check(s, 'the card shows the redacted command and none of the key', open.lines.includes(`$ ${open.popup?.commandPreview}`) && open.lines.join('\n').includes('GEMINI_API_KEY=[REDACTED]') && !show(open).includes(FAKE_KEY), open.lines);
+  await shot('neon-card');
+
+  await walkTo('ArrowDown', 'y', neon.y + 2);
+  await waitState('popup=null');
+  const closed = await card();
+  check(s, 'walking away closes the card', closed.popup === null && closed.hidden, closed);
+  await shot('card-closed');
+}
+
+const JOURNEYS: Record<string, (s: Session) => Promise<void>> = { 'player-move': playerMove, 'quota-red': quotaRed, 'live-activity': liveActivity, 'inspect-card': inspectCard };
 
 // ---- Main --------------------------------------------------------------------------------------
 
@@ -408,7 +645,7 @@ async function main(): Promise<number> {
   if (mode !== 'app' && mode !== 'cli') return usage('the first argument is app, cli or cleanup');
   if (rawArgs.includes('--launch') && !rawArgs.includes('--project')) usage('--launch without --project opens a folder dialog that blocks the run: pass --project');
   const journey = opts.journey === undefined ? undefined : (JOURNEYS[opts.journey] ?? usage(`unknown journey: ${opts.journey} (have: ${Object.keys(JOURNEYS).join(', ')})`));
-  const actions = opts.do?.trim().split(/\s+/).map(parseAction);
+  const actions = opts.do === undefined ? undefined : parseActions(opts.do);
   if (mode === 'app' && !journey === !actions) usage('app needs exactly one of --journey or --do');
   if (mode === 'app' && rawArgs.some((a) => a === '--doctor' || a === '--dump-state')) usage('--doctor and --dump-state exit on their own: use cli');
   if (mode === 'cli' && rawArgs.length === 0) usage('cli needs app args after --');
@@ -454,7 +691,8 @@ async function main(): Promise<number> {
     app = await _electron.launch({ args: ['.', ...appArgs], cwd: ROOT, env: scratch.env, timeout: 60_000 });
     writeRun(evidence, { ...readRun(evidence), appPid: app.process().pid });
     const page = await app.firstWindow();
-    await page.waitForFunction(() => window.__pixelOffice !== undefined, undefined, { timeout: 30_000 }); // the ready signal
+    // The ready signal: the scene drew its first frame and applied the first data snapshot.
+    await page.waitForFunction(() => window.__pixelOffice !== undefined && window.__pixelOffice.state().snapshotSeq > 0, undefined, { timeout: 30_000 });
     const instance = await app.evaluate(({ app: electronApp, BrowserWindow }) => ({
       userData: electronApp.getPath('userData'),
       electron: process.versions.electron,
@@ -464,7 +702,7 @@ async function main(): Promise<number> {
     if (!inside(scratch.dataDir, instance.userData)) throw new Error(`not an isolated instance: userData is ${instance.userData}`);
     console.log(`ready: pid ${app.process().pid}, window ${show(instance.windows.map((w) => w.title))}`);
 
-    const session: Session = { app, page, evidence, step: 0, checks: [] };
+    const session: Session = { app, page, scratch, evidence, step: 0, checks: [] };
     let error: string | undefined;
     try {
       if (journey) await journey(session);

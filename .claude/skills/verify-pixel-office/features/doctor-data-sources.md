@@ -29,5 +29,5 @@ Preconditions:
 
 - The doctor never opens a window and takes no lock, so it is safe next to a running office.
 - Paths under the home dir print as `~`. Assert on the `~` form.
-- `--emit` splits its value on spaces, so a summary cannot contain one. For other setups, run `node scripts/emit.ts` yourself with `PIXEL_OFFICE_DATA_DIR` set.
+- `--emit` splits its value like a shell, so quote a value with spaces inside it: `--emit "notify --model opus --summary 'all done'"`. For other setups, run `node scripts/emit.ts` yourself with `PIXEL_OFFICE_DATA_DIR` set.
 - Default mode (no data dir) reads the real `~/.claude`. Never run the doctor that way, except with a fake HOME, USERPROFILE and APPDATA as `e2e/m1-u3.spec.ts` does.

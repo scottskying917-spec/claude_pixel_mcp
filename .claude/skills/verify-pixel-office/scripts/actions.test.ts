@@ -1,0 +1,121 @@
+import { describe as group, expect, it } from 'vitest';
+import { FAKE_KEY } from '../../../../fixtures/hook-payloads.ts';
+import { hookPayloadToPixelEvent } from '../../../../src/shared/model-detector.ts';
+import { OFFICE_ROWS, parseOffice } from '../../../../src/shared/office.ts';
+import type { OfficeStateDump } from '../../../../src/shared/types.ts';
+import { createWorld, dumpState } from '../../../../src/shared/world.ts';
+import { HOOK_PAYLOADS, UsageError, WAIT_STATE_MS, holds, parseAction, parseActions, parseCondition, splitArgs, valueAt } from './actions.ts';
+
+group('splitArgs', () => {
+  it.each([
+    ['', []],
+    ['  press:ArrowUp \t shot:moved  state ', ['press:ArrowUp', 'shot:moved', 'state']],
+    ['emit:"quota --model neon --remaining 5" state', ['emit:quota --model neon --remaining 5', 'state']],
+    ["--task 'npm test' --ts x", ['--task', 'npm test', '--ts', 'x']],
+    [`emit:"activity --task 'a b'"`, ["emit:activity --task 'a b'"]],
+    [`'say "hi"'`, ['say "hi"']],
+    ['"a\\"b" "c\\\\d"', ['a"b', 'c\\d']],
+    ['"C:\\Users\\demo" C:\\Users\\demo', ['C:\\Users\\demo', 'C:\\Users\\demo']],
+    ['"" a""b', ['', 'ab']],
+  ])('%j -> %j', (text, words) => expect(splitArgs(text)).toEqual(words));
+
+  it.each(['"open', "it's", 'emit:"quota --model neon'])('an unclosed quote is a usage error: %j', (text) => {
+    expect(() => splitArgs(text)).toThrow(UsageError);
+  });
+
+  it('nested quotes survive two splits, as emit: needs', () => {
+    const [token] = splitArgs(`emit:"activity --model opus --state working --task 'npm test'"`);
+    expect(splitArgs(token.slice('emit:'.length))).toEqual(['activity', '--model', 'opus', '--state', 'working', '--task', 'npm test']);
+  });
+});
+
+group('parseAction', () => {
+  it('keeps the M1 actions', () => {
+    expect(parseActions('press:Control+ArrowDown hold:ArrowUp:1000 wait:50 state shot:moved focus:other')).toEqual([
+      { kind: 'press', key: 'Control+ArrowDown' },
+      { kind: 'hold', key: 'ArrowUp', ms: 1000 },
+      { kind: 'wait', ms: 50 },
+      { kind: 'state', label: 'state' },
+      { kind: 'shot', label: 'moved' },
+      { kind: 'focus', target: 'other' },
+    ]);
+  });
+
+  it('reads emit, emit-hook and wait-state from one --do text', () => {
+    const [emit, hook, wait] = parseActions(`emit:"activity --model opus --state working --task 'npm test'" emit-hook:permission-bash wait-state:creature:opus.bubble=!`);
+    expect(emit).toEqual({ kind: 'emit', args: ['activity', '--model', 'opus', '--state', 'working', '--task', 'npm test'] });
+    expect(hook).toEqual({ kind: 'emit-hook', name: 'permission-bash' });
+    expect(wait).toMatchObject({ kind: 'wait-state', timeoutMs: WAIT_STATE_MS, condition: { creature: 'opus', path: ['bubble'], value: '!' } });
+  });
+
+  it('splits wait-state at its first colon only', () => {
+    expect(parseAction('wait-state:popup.instanceId=model:neon')).toMatchObject({ condition: { creature: null, path: ['popup', 'instanceId'], value: 'model:neon' } });
+  });
+
+  it.each(['emit:', 'emit-hook:', 'emit-hook:nope', 'emit-hook:toString', 'wait-state:', 'wait:soon', 'shot:a/b', 'focus:desk', 'jump'])('%j is a usage error', (token) => {
+    expect(() => parseAction(token)).toThrow(UsageError);
+  });
+});
+
+group('wait-state conditions', () => {
+  const office = parseOffice(OFFICE_ROWS);
+  const fresh = (): OfficeStateDump => dumpState(createWorld(office));
+  const test = (state: OfficeStateDump, text: string) => holds(state, parseCondition(text));
+
+  it('matches strings as written and everything else as JSON', () => {
+    const state = fresh();
+    const neon = state.creatures.find((c) => c.id === 'neon')!;
+    Object.assign(neon, { quotaColor: 'yellow', remainingPct: 5, task: 'a=b c' });
+    expect(test(state, 'creature:neon.quotaColor=yellow')).toBe(true);
+    expect(test(state, 'creature:neon.quotaColor=red')).toBe(false);
+    expect(test(state, 'creature:neon.remainingPct=5')).toBe(true);
+    expect(test(state, 'creature:neon.remainingPct="5"')).toBe(false);
+    expect(test(state, 'creature:neon.task=a=b c')).toBe(true);
+    expect(test(state, 'creature:hydrogen.remainingPct=null')).toBe(true);
+    expect(test(state, 'popup=null')).toBe(true);
+    expect(test(state, 'snapshotSeq=0')).toBe(true);
+    expect(test(state, 'player.tile={"x":9,"y":11}')).toBe(true);
+    expect(test(state, 'creatures.1.id=neon')).toBe(true);
+  });
+
+  it('a string field matches digits as text', () => {
+    const state = fresh();
+    state.creatures[0].task = '42';
+    expect(test(state, 'creature:opus.task=42')).toBe(true);
+  });
+
+  it('a path that is not there, or not an own field, never holds', () => {
+    const state = fresh();
+    for (const text of ['popup.instanceId=model:neon', 'creature:neon.nope=undefined', 'creature:neon.constructor=[object Object]', 'player.tile.__proto__={}', 'creatures.9.id=neon']) {
+      expect(valueAt(state, parseCondition(text)), text).toBeUndefined();
+      expect(test(state, text), text).toBe(false);
+    }
+  });
+
+  it.each(['state', '=idle', 'creature:bob.state=idle', 'creature:neon=idle', 'player..tile=1', 'player.tile x=1', 'popup.instance-id=x', 'player[0]=1'])('%j is a usage error', (text) => {
+    expect(() => parseCondition(text)).toThrow(UsageError);
+  });
+});
+
+group('emit-hook payloads', () => {
+  const event = (name: keyof typeof HOOK_PAYLOADS) => hookPayloadToPixelEvent(HOOK_PAYLOADS[name], new Date('2026-12-05T00:00:00Z'),'C:\\Users\\demo')!;
+
+  it.each([
+    ['permission-bash', 'PermissionRequest', 'opus'],
+    ['agy-neon', 'PreToolUse', 'neon'],
+    ['agy-neon-key', 'PreToolUse', 'neon'],
+    ['grok-search', 'PreToolUse', 'grok'],
+    ['subagent-start', 'SubagentStart', 'sonnet'],
+    ['subagent-stop', 'SubagentStop', 'sonnet'],
+  ] as const)('%s is a %s for %s', (name, hook, model) => {
+    expect(event(name)).toMatchObject({ event: hook, detected_model: model });
+  });
+
+  it('subagent-launched carries the model the subagent really runs', () => {
+    expect(event('subagent-launched')).toMatchObject({ event: 'PostToolUse', launched_agent_id: 'agent-verify-1', resolved_model: 'claude-sonnet-5' });
+  });
+
+  it('no payload leaks the fake key once converted', () => {
+    for (const name of Object.keys(HOOK_PAYLOADS) as (keyof typeof HOOK_PAYLOADS)[]) expect(JSON.stringify(event(name))).not.toContain(FAKE_KEY);
+  });
+});
