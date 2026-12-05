@@ -7,8 +7,16 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { expandHome, type DataPaths } from '../../shared/data-paths.ts';
 import { parseAgyUsage, parseStateQuota, parseStatusline } from '../../shared/formats.ts';
 import { normalizeAllQuotas, type QuotaInputs } from '../../shared/quota-normalizer.ts';
-import { applyPixelEvent, buildOfficeSnapshot, completeBackgroundJob, createOfficeMachine, setQuotas, tickTimeouts } from '../../shared/state-machine.ts';
-import type { OfficeSnapshot } from '../../shared/types.ts';
+import {
+  applyPixelEvent,
+  buildOfficeSnapshot,
+  completeBackgroundJob,
+  createOfficeMachine,
+  setController as applyController,
+  setQuotas,
+  tickTimeouts,
+} from '../../shared/state-machine.ts';
+import type { ControllerId, OfficeSnapshot } from '../../shared/types.ts';
 import { AGY_POLL_MS, pollAgy, runAgyUsage, type AgyRunner } from '../watchers/agy-poller.ts';
 import { createEventsTailer, type TailerOptions } from '../watchers/events-tailer.ts';
 import { readTextOrNull, watchFile, withRetry, type WatchOptions } from '../watchers/file-watcher.ts';
@@ -19,6 +27,8 @@ export interface OfficeStoreOptions {
   homeDir: string;
   onSnapshot(snapshot: OfficeSnapshot): void;
   onError?(error: unknown): void;
+  /** Who has taken over the work at startup (`controller.json`); Claude Code by default. */
+  controller?: ControllerId;
   /** Default mode only; isolated mode never runs agy. */
   runAgy?: AgyRunner;
   tickMs?: number;
@@ -35,6 +45,8 @@ export interface OfficeStore {
   /** The first snapshot, once events have been replayed and quotas read: its `seq` is above 0. */
   initialLoad(): Promise<OfficeSnapshot>;
   snapshot(): OfficeSnapshot;
+  /** Switches who has taken over the work: Opus's quota moves with it, and a snapshot is pushed. */
+  setController(controller: ControllerId): void;
   /** Lines in events.jsonl skipped because they did not parse. */
   readonly unparsableEvents: number;
   /** Stops every timer, watcher and poll. */
@@ -77,6 +89,7 @@ export function startOfficeStore({
   homeDir,
   onSnapshot,
   onError = () => {},
+  controller = 'claude',
   runAgy = runAgyUsage,
   tickMs = 1000,
   minPushMs = 100,
@@ -88,6 +101,7 @@ export function startOfficeStore({
   const { sources } = paths;
   const m = createOfficeMachine();
   const inputs: QuotaInputs = { statusline: null, agyUsage: null, stateQuota: null };
+  applyController(m, controller, inputs, Date.now());
   const eventsPath = sources.events!;
   const tailer = createEventsTailer({ path: eventsPath, prevPath: join(dirname(eventsPath), 'events.prev.jsonl'), ...tailerOptions });
   let closed = false;
@@ -118,7 +132,7 @@ export function startOfficeStore({
   }
 
   // ---- Sources ----
-  const setAllQuotas = () => setQuotas(m, normalizeAllQuotas(inputs, Date.now()));
+  const setAllQuotas = () => setQuotas(m, normalizeAllQuotas(inputs, Date.now(), m.controller));
   const loaders = {
     async statusline() {
       inputs.statusline = (await readSource(sources.statusline, parseStatusline))?.value ?? null;
@@ -204,7 +218,7 @@ export function startOfficeStore({
       await finishQuietOutputs();
       tickTimeouts(m, Date.now());
       // Staleness and Grok's reset depend on the clock, not only on file changes.
-      const quotas = normalizeAllQuotas(inputs, Date.now());
+      const quotas = normalizeAllQuotas(inputs, Date.now(), m.controller);
       if (JSON.stringify(quotas) !== JSON.stringify(m.quotas)) setQuotas(m, quotas);
       if (m.seq !== pushedSeq) changed();
       // A visible countdown moves every second even when nothing else does.
@@ -218,6 +232,10 @@ export function startOfficeStore({
   return {
     initialLoad: () => first,
     snapshot,
+    setController(next) {
+      applyController(m, next, inputs, Date.now());
+      changed();
+    },
     get unparsableEvents() {
       return tailer.unparsable;
     },

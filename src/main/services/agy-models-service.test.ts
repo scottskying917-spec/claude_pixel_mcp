@@ -1,0 +1,124 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createAgyModelsService, runAgyModels, type AgyModelsRunner } from './agy-models-service.ts';
+
+const execFile = vi.hoisted(() => vi.fn());
+vi.mock('node:child_process', () => ({ execFile }));
+
+const FIXTURE = readFileSync(resolve(import.meta.dirname, '..', '..', '..', 'fixtures', 'demo-data', 'agy-models.txt'), 'utf8');
+const FIXTURE_IDS = ['claude-opus-5-5-low', 'claude-opus-5-5-medium', 'claude-opus-5-5-high', 'claude-sonnet-5-5-low', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-high'];
+const MINUTE = 60_000;
+
+let dir: string;
+let cachePath: string;
+let calls: number;
+let clock: number;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'pixel-office-agy-models-'));
+  cachePath = join(dir, 'user-data', 'agy-models.txt');
+  calls = 0;
+  clock = 1_000_000;
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+/** A runner that counts its calls and answers with `answer()`. */
+const runner =
+  (answer: () => Promise<string>): AgyModelsRunner =>
+  () => {
+    calls++;
+    return answer();
+  };
+const service = (mode: 'isolated' | 'default', run: AgyModelsRunner) => createAgyModelsService({ mode, cachePath, run, now: () => clock });
+
+describe('isolated mode', () => {
+  it('reads only the data dir file and never runs agy, even with a runner passed', async () => {
+    writeFileSync(join(dir, 'agy-models.txt'), FIXTURE);
+    cachePath = join(dir, 'agy-models.txt');
+    const models = service('isolated', runner(async () => FIXTURE));
+    const list = await models.load();
+    expect(list.models.map((m) => m.id)).toEqual(FIXTURE_IDS);
+    expect(list).toMatchObject({ source: 'fixture', warning: null });
+    expect([...models.allowedIds()]).toEqual(FIXTURE_IDS);
+    expect(calls).toBe(0);
+  });
+
+  it('a missing file means no agy model and a short warning, still without running agy', async () => {
+    const models = service('isolated', runner(async () => FIXTURE));
+    const list = await models.load();
+    expect(list).toMatchObject({ models: [], source: 'unavailable' });
+    expect(list.warning).toEqual(expect.any(String));
+    expect(models.allowedIds().size).toBe(0);
+    expect(calls).toBe(0);
+  });
+});
+
+describe('default mode', () => {
+  it('runs agy, keeps the list for five minutes, then asks again', async () => {
+    const models = service('default', runner(async () => FIXTURE));
+    expect(await models.load()).toMatchObject({ source: 'live', warning: null });
+    clock += 5 * MINUTE - 1;
+    await models.load();
+    expect(calls).toBe(1);
+    clock += 1;
+    await models.load();
+    expect(calls).toBe(2);
+    expect([...models.allowedIds()]).toEqual(FIXTURE_IDS);
+  });
+
+  it('asks again 30 s after a failure, not five minutes later, so one bad start does not hide agy', async () => {
+    let answer: () => Promise<string> = () => Promise.reject(new Error('timed out'));
+    const models = service('default', runner(() => answer()));
+    expect((await models.load()).source).toBe('unavailable');
+    answer = async () => FIXTURE;
+    clock += 30_000 - 1;
+    expect((await models.load()).source).toBe('unavailable');
+    expect(calls).toBe(1);
+    clock += 1;
+    expect(await models.load()).toMatchObject({ source: 'live', warning: null });
+    expect(calls).toBe(2);
+  });
+
+  it('never runs two at once: loads during a run share it', async () => {
+    let finish!: (text: string) => void;
+    const models = service('default', runner(() => new Promise((done) => (finish = done))));
+    const both = Promise.all([models.load(), models.load()]);
+    finish(FIXTURE);
+    const [a, b] = await both;
+    expect(calls).toBe(1);
+    expect(a).toEqual(b);
+  });
+
+  it('caches a good answer on disk and falls back to it when agy fails', async () => {
+    await service('default', runner(async () => FIXTURE)).load();
+    const models = service('default', runner(() => Promise.reject(new Error('spawn agy ENOENT'))));
+    const list = await models.load();
+    expect(list.models.map((m) => m.id)).toEqual(FIXTURE_IDS);
+    expect(list.source).toBe('cache');
+    expect(list.warning).toEqual(expect.any(String));
+    expect([...models.allowedIds()]).toEqual(FIXTURE_IDS);
+  });
+
+  it('an answer with no claude model counts as a failure and never overwrites the disk cache', async () => {
+    await service('default', runner(async () => FIXTURE)).load();
+    const cached = readFileSync(cachePath, 'utf8');
+    const list = await service('default', runner(async () => 'Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\n')).load();
+    expect(list.source).toBe('cache');
+    expect(readFileSync(cachePath, 'utf8')).toBe(cached);
+  });
+
+  it('with agy failing and no disk cache, gives no agy model and a short warning', async () => {
+    const models = service('default', runner(() => Promise.reject(new Error('timed out'))));
+    const list = await models.load();
+    expect(list).toMatchObject({ models: [], source: 'unavailable' });
+    expect(list.warning).toEqual(expect.any(String));
+    expect(models.allowedIds().size).toBe(0);
+  });
+});
+
+it('runAgyModels runs `agy models` directly, with no shell, a 10 s timeout and no window', async () => {
+  execFile.mockImplementation((_file, _args, _options, callback: (error: Error | null, stdout: string) => void) => callback(null, FIXTURE));
+  expect(await runAgyModels()).toBe(FIXTURE);
+  expect(execFile).toHaveBeenCalledWith('agy', ['models'], { timeout: 10_000, windowsHide: true }, expect.any(Function));
+});

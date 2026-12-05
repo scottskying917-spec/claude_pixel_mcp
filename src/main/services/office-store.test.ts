@@ -156,6 +156,54 @@ describe('live changes', () => {
   });
 });
 
+describe('controller', () => {
+  const AGY_OPUS = 'agy:claude-opus-5-5-high';
+  /** Statusline: 60% left. agy's Claude group: 5% left. Opus shows whichever its controller reads. */
+  function writeQuotas(): void {
+    writeFileSync(join(data, 'statusline-state.json'), statusline(40));
+    const usage = JSON.parse(readFileSync(join(FIXTURES, 'agy-usage.json'), 'utf8'));
+    usage.command.data.groups[1].buckets[1] = { id: 'claude-gpt-5h', window: '5h', remaining_fraction: 0.05, reset_time: iso(Date.now() + 60 * MINUTE) };
+    writeFileSync(join(data, 'agy-usage.json'), JSON.stringify(usage));
+  }
+  const opusPct = (s: OfficeSnapshot) => creature(s, 'opus').quota.remainingPct;
+
+  it('starts with the controller it is given, Opus already reading agy', async () => {
+    writeQuotas();
+    const first = await start(isolated(), { controller: AGY_OPUS }).initialLoad();
+    expect(first.controller).toBe(AGY_OPUS);
+    expect(opusPct(first)).toBe(5);
+    expect(creature(first, 'sonnet').quota.remainingPct).toBe(60);
+  });
+
+  it('setController moves Opus to agy at once and pushes it; Claude Code moves it back', async () => {
+    writeQuotas();
+    const first = await start(isolated(), { tickMs: 60_000 }).initialLoad();
+    expect([first.controller, opusPct(first)]).toEqual(['claude', 60]);
+    store!.setController(AGY_OPUS);
+    expect([latest().controller, opusPct(latest())]).toEqual([AGY_OPUS, 5]);
+    await expect.poll(() => pushed.at(-1)?.controller).toBe(AGY_OPUS);
+    store!.setController('claude');
+    expect([latest().controller, opusPct(latest())]).toEqual(['claude', 60]);
+  });
+
+  it('a quota file change after the switch keeps Opus on agy', async () => {
+    writeQuotas();
+    await start(isolated(), { tickMs: 60_000 }).initialLoad();
+    store!.setController(AGY_OPUS);
+    writeFileSync(join(data, 'statusline-state.json'), statusline(30));
+    await expect.poll(() => creature(latest(), 'sonnet').quota.remainingPct).toBe(70);
+    expect(opusPct(latest())).toBe(5);
+  });
+
+  it('the clock tick after the switch keeps Opus on agy', async () => {
+    writeQuotas();
+    await start().initialLoad();
+    store!.setController(AGY_OPUS);
+    await sleep(300);
+    expect(opusPct(latest())).toBe(5);
+  });
+});
+
 describe('background jobs', () => {
   const bash = { tool_name: 'Bash', run_in_background: true, detected_model: 'neon' as const, command_preview: 'agy -p [prompt] --model gemini-4-neon-high' };
   const launch = (outputPath: string) =>

@@ -23,14 +23,15 @@ import { hookPayloadToPixelEvent } from '../src/shared/model-detector.ts';
 import { AGENT_STATES, MODEL_IDS, type ModelId } from '../src/shared/types.ts';
 
 const USAGE = `usage: PIXEL_OFFICE_DATA_DIR=<dir> node scripts/emit.ts <command> ...
-  quota    --model opus|neon|hydrogen|grok (--used N | --remaining N) [--resets-at ISO] [--stale]
-           --stale: written an hour ago (opus: updated_at, neon/hydrogen: the file's mtime), so it reads as unknown
+  quota    --model opus|neon|hydrogen|agy-claude|grok (--used N | --remaining N) [--resets-at ISO] [--stale]
+           agy-claude: agy's Claude group, which Opus reads while an agy model has taken over
+           --stale: written an hour ago (opus: updated_at, the agy models: the file's mtime), so it reads as unknown
   activity --model <${MODEL_IDS.join('|')}> --state <${AGENT_STATES.join('|')}> --task "..." [--ts ISO]
   subagent --start|--stop --agent-id X [--agent-type T] [--model M]
   notify   --model <${MODEL_IDS.join('|')}> --summary "..."
   hook     [--ts ISO] < payload.json   (a raw Claude Code hook payload, converted and redacted like the real hook)`;
 
-const QUOTA_MODELS = ['opus', 'neon', 'hydrogen', 'grok'] as const;
+const QUOTA_MODELS = ['opus', 'neon', 'hydrogen', 'agy-claude', 'grok'] as const;
 type QuotaModel = (typeof QUOTA_MODELS)[number];
 const HOUR_MS = 3_600_000;
 
@@ -80,7 +81,7 @@ function emitQuota(dataDir: string, values: Record<string, string | boolean | un
   if ((values.used === undefined) === (values.remaining === undefined)) fail('give exactly one of --used and --remaining');
   const remaining = values.remaining !== undefined ? percent('remaining', values.remaining as string) : 100 - percent('used', values.used as string);
   const resetsAt = isoTime('resets-at', values['resets-at'] as string | undefined, new Date(now.getTime() + HOUR_MS));
-  if (values.stale && model === 'grok') fail('--stale applies to opus, neon and hydrogen; Grok has no reading to go stale');
+  if (values.stale && model === 'grok') fail('--stale applies to opus and the agy models; Grok has no reading to go stale');
   const writtenAt = values.stale ? new Date(now.getTime() - HOUR_MS) : now;
   const path = WRITE_QUOTA[model](dataDir, remaining, resetsAt, writtenAt);
   // agy-usage.json has no timestamp of its own: the office takes its mtime as the time agy was asked.
@@ -99,8 +100,9 @@ const WRITE_QUOTA: Readonly<Record<QuotaModel, (dataDir: string, remaining: numb
     return path;
   },
   /** Neon and Hydrogen share one agy group, so either name moves both. */
-  neon: writeAgyGroup,
-  hydrogen: writeAgyGroup,
+  neon: (dataDir, remaining, resetsAt) => writeAgyGroup(dataDir, GEMINI_GROUP, remaining, resetsAt),
+  hydrogen: (dataDir, remaining, resetsAt) => writeAgyGroup(dataDir, GEMINI_GROUP, remaining, resetsAt),
+  'agy-claude': (dataDir, remaining, resetsAt) => writeAgyGroup(dataDir, CLAUDE_GROUP, remaining, resetsAt),
   /** Grok has no usage API: exhausted means a line in STATE.md's 額度 block, anything else means no line. */
   grok(dataDir, remaining, resetsAt, now) {
     const path = join(dataDir, 'STATE.md');
@@ -118,17 +120,28 @@ const WRITE_QUOTA: Readonly<Record<QuotaModel, (dataDir: string, remaining: numb
   },
 };
 
-function writeAgyGroup(dataDir: string, remaining: number, resetsAt: Date): string {
+/** One group of `agy usage`, found by a model it lists, as agy names and describes it. */
+interface AgyGroupSpec {
+  model: string;
+  name: string;
+  description: string;
+  bucketId: string;
+}
+const GEMINI_GROUP: AgyGroupSpec = { model: 'Gemini 4 Neon', name: 'Gemini Models', description: 'Models within this group: Gemini 4 Neon, Gemini 4 Hydrogen', bucketId: 'gemini-5h' };
+const CLAUDE_GROUP: AgyGroupSpec = { model: 'Claude Opus', name: 'Claude and GPT models', description: 'Models within this group: Claude Opus 5.5, Claude Sonnet 5, GPT-6', bucketId: 'claude-gpt-5h' };
+
+/** Sets the 5h bucket of one agy group, adding the group or the bucket if missing; other groups stay as they are. */
+function writeAgyGroup(dataDir: string, spec: AgyGroupSpec, remaining: number, resetsAt: Date): string {
   const path = join(dataDir, 'agy-usage.json');
   const usage: AgyUsage = existsSync(path)
     ? parseAgyUsage(readFileSync(path, 'utf8'))
     : { status: 'SUCCESS', command: { name: 'usage', data: { groups: [] } } };
-  let group = findAgyGroup(usage, 'Gemini 4 Neon');
+  let group = findAgyGroup(usage, spec.model);
   if (!group) {
-    group = { name: 'Gemini Models', description: 'Models within this group: Gemini 4 Neon, Gemini 4 Hydrogen', buckets: [] };
+    group = { name: spec.name, description: spec.description, buckets: [] };
     usage.command.data.groups.push(group);
   }
-  const bucket = { id: 'gemini-5h', window: '5h', remaining_fraction: remaining / 100, reset_time: agyIso(resetsAt) };
+  const bucket = { id: spec.bucketId, window: '5h', remaining_fraction: remaining / 100, reset_time: agyIso(resetsAt) };
   const at = group.buckets.findIndex((b) => b.window === '5h');
   if (at < 0) group.buckets.push(bucket);
   else group.buckets[at] = { ...group.buckets[at], remaining_fraction: bucket.remaining_fraction, reset_time: bucket.reset_time };

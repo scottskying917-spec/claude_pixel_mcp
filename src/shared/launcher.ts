@@ -39,10 +39,6 @@ export function switchTerminalCommand({ projectDir, wtPath, controller, claudeCo
   return { file: wtPath, args: ['-w', 'new', '-d', projectDir, '--title', title, ...shell].map(wtArg) };
 }
 
-/** Claude Code in `projectDir`, as `--launch` opens it. */
-export const terminalCommand = (opts: { projectDir: string; wtPath: string | null; claudeCommand?: string }) =>
-  switchTerminalCommand({ ...opts, controller: 'claude' });
-
 /** Windows env names are case-insensitive; a plain copy of the env may spell them `Path` or `LocalAppData`. */
 const envValue = (env: Record<string, string | undefined>, name: string) =>
   Object.entries(env).find(([key]) => key.toUpperCase() === name)?.[1];
@@ -64,7 +60,7 @@ interface LaunchInput {
 }
 
 /**
- * What the model switch starts for `controller` in `projectDir`: always a new window, never one already open.
+ * What the model switch, or `--launch` for Claude Code, starts for `controller` in `projectDir`: always a new window, never one already open.
  * Tests set three seams, honored only in isolated mode: `PIXEL_OFFICE_TERMINAL` (a Node script that receives
  * the real plan as JSON instead of running it), `PIXEL_OFFICE_CLAUDE_CMD` (runs in place of `claude`, never of agy)
  * and `PIXEL_OFFICE_NO_WT=1` (acts as if wt were missing).
@@ -81,9 +77,6 @@ export function switchLaunchPlan({ projectDir, controller, env, execPath, exists
   return { file: execPath, args: [fake, JSON.stringify(real)], cwd: projectDir, env: { ELECTRON_RUN_AS_NODE: '1' } };
 }
 
-/** What `--launch` starts for `projectDir`: Claude Code. */
-export const launchPlan = (input: LaunchInput): SpawnPlan => switchLaunchPlan({ ...input, controller: 'claude' });
-
 /** The folder the last launch used, if `launcher.json` holds a usable one. A missing, corrupt or odd file means none. */
 export function loadLastProject(file: string): string | undefined {
   try {
@@ -95,15 +88,18 @@ export function loadLastProject(file: string): string | undefined {
   }
 }
 
-/** Writes `launcher.json` whole or not at all, so a crash mid-write never leaves a torn file. */
-export function saveLastProject(file: string, projectDir: string): void {
+/** Writes `file` whole or not at all, so a crash mid-write never leaves a torn file; a failed write leaves no temp file. */
+export function writeTextAtomic(file: string, text: string): void {
   mkdirSync(dirname(file), { recursive: true });
   const temp = `${file}.${process.pid}.tmp`;
-  writeFileSync(temp, `${JSON.stringify({ lastProject: projectDir }, null, 2)}\n`);
   try {
+    writeFileSync(temp, text);
     renameSync(temp, file);
   } catch (error) {
     rmSync(temp, { force: true });
     throw error;
   }
 }
+
+export const saveLastProject = (file: string, projectDir: string): void => writeTextAtomic(file, `${JSON.stringify({ lastProject: projectDir }, null, 2)}
+`);

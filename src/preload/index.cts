@@ -1,6 +1,6 @@
 // Sandboxed preloads cannot load ES modules, so this file compiles to CommonJS (index.cjs).
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
-import type { OfficeSnapshot } from '../shared/types.ts';
+import type { ControllerId, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot } from '../shared/types.ts';
 
 // The native window's focus, owned by the main process. Playwright's focus emulation keeps
 // `document.hasFocus()` true even when another window has focus, so the page cannot ask the DOM.
@@ -18,4 +18,7 @@ contextBridge.exposeInMainWorld('pixelApi', {
     ipcRenderer.on('office:snapshot', relay);
     return () => ipcRenderer.removeListener('office:snapshot', relay);
   },
+  listModelOptions: (): Promise<ModelSwitchMenuData> => ipcRenderer.invoke('model-switch:list'),
+  /** Opens a new terminal for `controller` in the bound project; main checks the id and ignores anything else. */
+  switchController: (controller: ControllerId): Promise<ModelSwitchResult> => ipcRenderer.invoke('model-switch:select', controller),
 });

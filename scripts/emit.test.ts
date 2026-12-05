@@ -96,6 +96,25 @@ describe('emit quota', () => {
     expect(group.buckets.find((b) => b.window === 'weekly')?.remaining_fraction).toBe(0.6);
   });
 
+  it('agy-claude changes only the Claude group of agy, the one Opus reads while agy has taken over', () => {
+    const gemini = findAgyGroup(parseAgyUsage(read('agy-usage.json')), 'Gemini 4 Neon');
+    expect(emit(['quota', '--model', 'agy-claude', '--remaining', '25', '--resets-at', '2026-12-04T05:00:00Z']).code).toBe(0);
+    const usage = parseAgyUsage(read('agy-usage.json'));
+    const group = findAgyGroup(usage, 'Claude Opus')!;
+    expect(group.name).toBe('Claude and GPT models');
+    expect(group.buckets.find((b) => b.window === '5h')).toMatchObject({ remaining_fraction: 0.25, reset_time: '2026-12-04T05:00:00Z' });
+    expect(group.buckets.find((b) => b.window === 'weekly')?.reset_time).toBe('1970-01-01T00:00:00Z');
+    expect(findAgyGroup(usage, 'Gemini 4 Neon')).toEqual(gemini);
+  });
+
+  it('agy-claude with no agy file writes a Claude group alone', () => {
+    rmSync(join(dir, 'data', 'agy-usage.json'));
+    expect(emit(['quota', '--model', 'agy-claude', '--used', '95']).code).toBe(0);
+    const usage = parseAgyUsage(read('agy-usage.json'));
+    expect(findAgyGroup(usage, 'Claude Opus')!.buckets).toEqual([expect.objectContaining({ window: '5h', remaining_fraction: 0.05 })]);
+    expect(findAgyGroup(usage, 'Gemini 4 Neon')).toBeUndefined();
+  });
+
   it('grok replaces its STATE.md line when exhausted and removes it when not', () => {
     expect(emit(['quota', '--model', 'grok', '--remaining', '0', '--resets-at', '2026-12-05T00:00:00Z']).code).toBe(0);
     expect(parseStateQuota(read('STATE.md'))).toEqual([expect.objectContaining({ modelId: 'grok', resetsAt: '2026-12-05T00:00:00.000Z' })]);

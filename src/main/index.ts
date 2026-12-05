@@ -6,8 +6,11 @@ import { basename, join, resolve } from 'node:path';
 import { displayPath, resolveDataPaths } from '../shared/data-paths.ts';
 import { redactHome } from '../shared/redact.ts';
 import { checkDataDir, formatDoctor, runDoctor, type FsReader } from '../shared/doctor.ts';
-import { launchPlan, loadLastProject, saveLastProject, type SpawnPlan } from '../shared/launcher.ts';
-import type { OfficeSnapshot, OfficeStateDump } from '../shared/types.ts';
+import { loadLastProject, saveLastProject, switchLaunchPlan, type SpawnPlan } from '../shared/launcher.ts';
+import type { ControllerId, OfficeSnapshot, OfficeStateDump } from '../shared/types.ts';
+import { createAgyModelsService } from './services/agy-models-service.ts';
+import { loadController, saveController } from './services/controller-store.ts';
+import { createModelSwitch, type ModelSwitch } from './services/model-switch-service.ts';
 import { startOfficeStore, type OfficeStore } from './services/office-store.ts';
 
 const APP_ROOT = resolve(import.meta.dirname, '..', '..');
@@ -71,17 +74,65 @@ const dataPaths = (projectDir: string | undefined) => resolveDataPaths({ dataDir
 
 let mainWindow: BrowserWindow | null = null;
 let store: OfficeStore | undefined;
+let modelSwitch: ModelSwitch | undefined;
 
-/** Starts the one office store for `projectDir`, pushing each snapshot to every window; stops it before quitting. */
+/** userData files. Only after the isolated-mode `setPath` below, so a test never writes the user's real profile. */
+const userDataFile = (name: string) => join(app.getPath('userData'), name);
+
+/**
+ * Starts the one office store for `projectDir`, pushing each snapshot to every window; stops it before quitting.
+ * The saved controller is in place before the first snapshot. The model switch opens its terminals in `projectDir`.
+ */
 function startStore(projectDir: string | undefined): OfficeStore {
   const push = (snapshot: OfficeSnapshot) => {
     for (const window of BrowserWindow.getAllWindows()) {
       if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('office:snapshot', snapshot);
     }
   };
-  store = startOfficeStore({ paths: dataPaths(projectDir), homeDir: HOME, onSnapshot: push, onError: (error) => warn(`office data: ${(error as Error).message}`) });
-  app.once('before-quit', () => store?.close());
-  return store;
+  const paths = dataPaths(projectDir);
+  const controllerFile = userDataFile('controller.json');
+  const office = startOfficeStore({ paths, homeDir: HOME, controller: loadController(controllerFile), onSnapshot: push, onError: (error) => warn(`office data: ${(error as Error).message}`) });
+  store = office;
+  app.once('before-quit', () => office.close());
+  const agyModels = createAgyModelsService({ mode: paths.mode, cachePath: paths.agyModels });
+  void agyModels.load(); // warm, so the first menu opens without waiting on agy
+  const launcherFile = userDataFile('launcher.json');
+  modelSwitch = createModelSwitch({
+    agyModels,
+    knownProject() {
+      const last = loadLastProject(launcherFile);
+      return projectDir ?? (last !== undefined && diskReader.stat(last)?.isDirectory ? last : undefined);
+    },
+    // Isolated runs never open a dialog: it would block a test.
+    pickProject: dataDir ? undefined : () => pickProject(launcherFile),
+    openTerminal: (controller: ControllerId, dir: string) =>
+      spawnTerminal(switchLaunchPlan({ projectDir: dir, controller, env: process.env, execPath: process.execPath, exists: linkExists })),
+    persist: (controller) => saveController(controllerFile, controller),
+    store: { controller: () => office.snapshot().controller, setController: (controller) => office.setController(controller) },
+  });
+  return office;
+}
+
+/** Asks for the folder a new terminal opens in, and remembers it as the last project. */
+async function pickProject(launcherFile: string): Promise<string | undefined> {
+  const options = { title: 'Open the project in the new terminal', properties: ['openDirectory' as const], defaultPath: loadLastProject(launcherFile) };
+  const picked = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+  const dir = picked.canceled ? undefined : picked.filePaths[0];
+  if (dir !== undefined) rememberProject(launcherFile, dir);
+  return dir;
+}
+
+function rememberProject(launcherFile: string, dir: string): void {
+  try {
+    saveLastProject(launcherFile, dir);
+  } catch (error) {
+    warn(`could not remember the project: ${(error as Error).message}`);
+  }
+}
+
+function requireSwitch(): ModelSwitch {
+  if (!modelSwitch) throw new Error('the office store has not started');
+  return modelSwitch;
 }
 
 // The renderer asks once at startup, then follows 'office:snapshot' pushes.
@@ -90,6 +141,11 @@ ipcMain.handle('office:get-snapshot', async () => {
   await store.initialLoad();
   return store.snapshot();
 });
+
+// The menu (U3) asks for its rows, then for one controller id. Every other argument is ignored:
+// the renderer never names a folder, a command or a prompt.
+ipcMain.handle('model-switch:list', () => requireSwitch().list());
+ipcMain.handle('model-switch:select', (_event, controller: unknown) => requireSwitch().select(controller));
 
 // The preload asks once at startup; later changes are pushed as 'window-focus'.
 ipcMain.on('window-focus-get', (event) => {
@@ -173,23 +229,22 @@ const linkExists = (path: string) => {
   }
 };
 
-/** Starts the terminal detached and resolves once it started or failed; a failure only warns, the office is still useful. */
-function spawnTerminal({ file, args, cwd, env }: SpawnPlan): Promise<void> {
-  const failed = (error: unknown) => warn(`could not open the terminal: ${(error as Error).message}`);
+/** Starts the terminal detached; resolves true once it started, false (with a warning) if it failed. */
+function spawnTerminal({ file, args, cwd, env }: SpawnPlan): Promise<boolean> {
+  const failed = (error: unknown) => {
+    warn(`could not open the terminal: ${(error as Error).message}`);
+    return false;
+  };
   return new Promise((done) => {
     try {
       const child = spawn(file, args, { detached: true, stdio: 'ignore', cwd, windowsHide: false, env: { ...process.env, ...env } });
       child.once('spawn', () => {
         child.unref();
-        done();
+        done(true);
       });
-      child.once('error', (error) => {
-        failed(error);
-        done();
-      });
+      child.once('error', (error) => done(failed(error)));
     } catch (error) {
-      failed(error);
-      done();
+      done(failed(error));
     }
   });
 }
@@ -197,7 +252,7 @@ function spawnTerminal({ file, args, cwd, env }: SpawnPlan): Promise<void> {
 /** `--launch`: picks a project (`--project` or a folder dialog), opens Claude Code there in a terminal, then the office for it. */
 async function launch(): Promise<void> {
   await app.whenReady();
-  const configFile = join(app.getPath('userData'), 'launcher.json');
+  const configFile = userDataFile('launcher.json');
   let dir = projectArg;
   if (dir === undefined) {
     const picked = await dialog.showOpenDialog({ title: 'Open a project in Claude Code', properties: ['openDirectory'], defaultPath: loadLastProject(configFile) });
@@ -205,12 +260,9 @@ async function launch(): Promise<void> {
     dir = picked.filePaths[0];
   }
   if (!diskReader.stat(dir)?.isDirectory) die(`--launch: not a folder: ${displayPath(dir, HOME)}`, 2);
-  try {
-    saveLastProject(configFile, dir);
-  } catch (error) {
-    warn(`could not remember the project: ${(error as Error).message}`);
-  }
-  await spawnTerminal(launchPlan({ projectDir: dir, env: process.env, execPath: process.execPath, exists: linkExists }));
+  rememberProject(configFile, dir);
+  // A failed terminal only warns: the office is still useful.
+  await spawnTerminal(switchLaunchPlan({ projectDir: dir, controller: 'claude', env: process.env, execPath: process.execPath, exists: linkExists }));
   openOffice(dir);
 }
 
