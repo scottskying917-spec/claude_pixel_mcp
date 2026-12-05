@@ -51,7 +51,7 @@ npm run e2e      # 建置後跑 Playwright 端對端測試
 
 說明：
 - 片段掛 9 個事件：SessionStart、PreToolUse、PostToolUse、PermissionRequest、Notification、SubagentStart、SubagentStop、Stop、SessionEnd，全部 `"async": true, "timeout": 5`。
-- Windows 上 Claude Code 用 Git Bash 執行 hook 指令，所以路徑用正斜線並加上引號。
+- 片段用 exec 形式（`"command"` 是 node 的路徑，`"args"` 是 hook 腳本的路徑）。Claude Code 會直接執行 node，不經過任何 shell，所以 Windows 有沒有 Git Bash、會不會退回 PowerShell 都一樣能用，路徑裡有空格也不必加引號。
 - 事件檔的位置和 app 相同：有設 `PIXEL_OFFICE_DATA_DIR` 就寫到那裡（必須是已存在的資料夾），否則寫到 Electron 的 userData（Windows 是 `%APPDATA%\claude-pixel-office\events.jsonl`）。
 - 移動 repo 資料夾或換 node 之後，重新產生片段並替換。
 - 解除安裝：從設定檔刪掉這 9 個事件裡指向 `pixel-hook.js` 的項目。

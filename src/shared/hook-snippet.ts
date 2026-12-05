@@ -10,9 +10,14 @@ export type HookEvent = (typeof HOOK_EVENTS)[number];
 /** Seconds; the hook only appends one line, so this is a ceiling, never a wait (it runs async). */
 export const HOOK_TIMEOUT_SEC = 5;
 
+/**
+ * Exec form: with `args` present, Claude Code spawns `command` directly with `args` as its argv. No shell parses
+ * the paths, so the hook runs the same whether Windows has Git Bash or falls back to PowerShell.
+ */
 export interface CommandHook {
   type: 'command';
   command: string;
+  args: string[];
   /** Claude Code never waits for an async hook (.ai/hook-measurement.md finding 1). */
   async: true;
   timeout: number;
@@ -21,19 +26,7 @@ export interface CommandHook {
 /** No `matcher`: every tool and every event. */
 export type HookSnippet = { hooks: Record<HookEvent, { hooks: CommandHook[] }[]> };
 
-/**
- * One word for the shell Claude Code runs hooks in (Git Bash on Windows): a Windows path gets forward slashes,
- * then the word is double-quoted with bash's specials inside double quotes escaped.
- */
-export function shellWord(path: string): string {
-  const windows = /^[a-z]:[\\/]/i.test(path) || path.startsWith('\\\\');
-  const word = windows ? path.replaceAll('\\', '/') : path;
-  return `"${word.replace(/[$`"\\]/g, '\\$&')}"`;
-}
-
-export const hookCommand = (nodePath: string, scriptPath: string) => `${shellWord(nodePath)} ${shellWord(scriptPath)}`;
-
 export function hookSnippet(nodePath: string, scriptPath: string): HookSnippet {
-  const hook: CommandHook = { type: 'command', command: hookCommand(nodePath, scriptPath), async: true, timeout: HOOK_TIMEOUT_SEC };
-  return { hooks: Object.fromEntries(HOOK_EVENTS.map((e) => [e, [{ hooks: [{ ...hook }] }]])) as HookSnippet['hooks'] };
+  const hook = (): CommandHook => ({ type: 'command', command: nodePath, args: [scriptPath], async: true, timeout: HOOK_TIMEOUT_SEC });
+  return { hooks: Object.fromEntries(HOOK_EVENTS.map((e) => [e, [{ hooks: [hook()] }]])) as HookSnippet['hooks'] };
 }

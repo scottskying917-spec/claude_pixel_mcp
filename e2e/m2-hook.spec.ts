@@ -14,8 +14,6 @@ const ROOT = resolve(import.meta.dirname, '..');
 const ELECTRON = createRequire(import.meta.url)('electron') as string;
 const HOOK = join(ROOT, 'dist-electron', 'hook', 'pixel-hook.js');
 const PRINT_SNIPPET = join(ROOT, 'dist-electron', 'hook', 'print-snippet.js');
-/** Git Bash, the shell Claude Code runs hook commands in on Windows. */
-const BASH = process.platform === 'win32' ? (process.env.CLAUDE_CODE_GIT_BASH_PATH ?? 'C:\\Program Files\\Git\\bin\\bash.exe') : '/bin/bash';
 
 let dir: string;
 let dataDir: string;
@@ -88,19 +86,17 @@ test('M2-U3 the compiled hook feeds the running office, redacted', async () => {
   });
 });
 
-test('M2-U3 the printed snippet, run by Git Bash as Claude Code would, reaches the office', async () => {
-  test.skip(!existsSync(BASH), 'no Git Bash');
+test('M2-U3 the printed snippet, spawned as Claude Code spawns an exec-form hook (no shell), reaches the office', async () => {
   const r = spawnSync(process.execPath, [PRINT_SNIPPET], { encoding: 'utf8', timeout: 15_000 });
   expect(r.status, r.stderr).toBe(0);
   const { hooks } = JSON.parse(r.stdout) as HookSnippet;
   expect(Object.keys(hooks)).toEqual([...HOOK_EVENTS]);
-  const commands = new Set(Object.values(hooks).flatMap((entries) => entries.flatMap((e) => e.hooks.map((h) => h.command))));
-  expect(commands.size).toBe(1);
-  const [command] = commands;
-  for (const entries of Object.values(hooks)) expect(entries).toEqual([{ hooks: [{ type: 'command', command, async: true, timeout: 5 }] }]);
+  const [{ hooks: [{ command, args }] }] = hooks.SessionStart;
+  for (const entries of Object.values(hooks)) expect(entries).toEqual([{ hooks: [{ type: 'command', command, args, async: true, timeout: 5 }] }]);
+  expect(args).toEqual([HOOK]);
 
   const run = (payload: object) => {
-    const b = spawnSync(BASH, ['-c', command], { input: JSON.stringify(payload), env: hookEnv({ PIXEL_OFFICE_DATA_DIR: dataDir }), encoding: 'utf8', timeout: 15_000 });
+    const b = spawnSync(command, args, { input: JSON.stringify(payload), env: hookEnv({ PIXEL_OFFICE_DATA_DIR: dataDir }), encoding: 'utf8', timeout: 15_000 });
     expect(b, b.stderr).toMatchObject({ status: 0, stdout: '', stderr: '' });
   };
   run(subagentStart('agent-hook-1', 'Explore'));
