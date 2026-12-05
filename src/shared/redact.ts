@@ -11,15 +11,18 @@ const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
  * Replaces the home dir anywhere in free text (error messages, summaries) with `~`.
- * On Windows it ignores case and accepts either separator. It never cuts a longer name
+ * On Windows it ignores case, accepts either separator, and also catches the Git Bash, Cygwin and WSL spellings
+ * (`/c/Users/me`, `/cygdrive/c/...`, `/mnt/c/...`) that Bash commands use. It never cuts a longer name
  * (home `C:\Users\me` leaves `C:\Users\meg` alone).
  */
 export function redactHome(text: string, homeDir: string): string {
   const home = homeDir.replace(/[\\/]+$/, '');
   if (home === '') return text;
-  const pattern = home.split(/[\\/]+/).map(escapeRegExp).join('[\\\\/]+');
-  const flags = /^[a-z]:/i.test(home) ? 'gi' : 'g';
-  return text.replace(new RegExp(`${pattern}(?![\\w.-])`, flags), '~');
+  const [first, ...rest] = home.split(/[\\/]+/);
+  const drive = /^([a-z]):$/i.exec(first)?.[1];
+  const root = drive ? `(?:${drive}:|(?<![\\w.-])/(?:cygdrive/|mnt/)?${drive})` : escapeRegExp(first);
+  const pattern = [root, ...rest.map(escapeRegExp)].join('[\\\\/]+');
+  return text.replace(new RegExp(`${pattern}(?![\\w.-])`, drive ? 'gi' : 'g'), '~');
 }
 
 /** Token shapes that are secret wherever they appear. */

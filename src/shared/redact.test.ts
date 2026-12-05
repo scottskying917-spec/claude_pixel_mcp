@@ -11,6 +11,17 @@ describe('redactHome', () => {
     expect(redactHome(text, home)).toBe("ENOENT: open '~/.claude/x.json' (also ~\\y)");
   });
 
+  it('hides the Git Bash, Cygwin and WSL spellings of a Windows home (found in a real Bash command)', () => {
+    const text = 'cd /c/Users/Someone/proj && ls /cygdrive/C/users/someone/a "/mnt/c/Users/Someone"';
+    expect(redactHome(text, home)).toBe('cd ~/proj && ls ~/a "~"');
+  });
+
+  it('leaves a drive-like path inside a longer word alone', () => {
+    expect(redactHome('https://example.com/c/Users/Someone/x', home)).toBe('https://example.com/c/Users/Someone/x');
+    expect(redactHome('/d/Users/Someone/x', home)).toBe('/d/Users/Someone/x');
+    expect(redactHome('/c/Users/Someone2/x', home)).toBe('/c/Users/Someone2/x');
+  });
+
   it('never cuts a longer name', () => {
     expect(redactHome('C:\\Users\\Someone2\\x', home)).toBe('C:\\Users\\Someone2\\x');
     expect(redactHome('/home/someone-else/x', '/home/someone')).toBe('/home/someone-else/x');
