@@ -51,6 +51,17 @@ describe('parseOffice on the shipped map', () => {
   });
 });
 
+describe('parseOffice finds the file icon and the cabinet', () => {
+  it('has the file icon at (15,1) and the cabinet right of it at (16,1) and (17,1), both solid', () => {
+    expect(office.file).toEqual({ x: 15, y: 1 });
+    expect(office.cabinet).toEqual([
+      { x: 16, y: 1 },
+      { x: 17, y: 1 },
+    ]);
+    for (const tile of [office.file, ...office.cabinet]) expect(tileAt(office, tile)?.solid).toBe(true);
+  });
+});
+
 describe('parseOffice rejects bad maps', () => {
   it.each([
     ['too few rows', OFFICE_ROWS.slice(1)],
@@ -62,6 +73,9 @@ describe('parseOffice rejects bad maps', () => {
     ['two spawns', replaceAt(OFFICE_ROWS, 3, 8, '@')],
     ['no terminal', OFFICE_ROWS.map((row) => row.replace('T', '.'))],
     ['two terminals', replaceAt(OFFICE_ROWS, 3, 8, 'T')],
+    ['no file icon', OFFICE_ROWS.map((row) => row.replace('f', '.'))],
+    ['two file icons', replaceAt(OFFICE_ROWS, 3, 8, 'f')],
+    ['no cabinet', OFFICE_ROWS.map((row) => row.replaceAll('C', '.'))],
   ])('%s', (_, rows) => {
     expect(() => parseOffice(rows)).toThrow(OfficeMapError);
   });

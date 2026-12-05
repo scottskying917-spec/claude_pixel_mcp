@@ -11,6 +11,8 @@ export const AGENT_DESCRIPTION = '審查解析器';
 /** A description that carries a key and markup: the key must be masked and the markup shown as plain text. */
 export const KEYED_DESCRIPTION = `<b>M2.6</b> 用 ${FAKE_KEY} 跑單元測試`;
 export const KEYED_DESCRIPTION_SHOWN = '<b>M2.6</b> 用 [REDACTED] 跑單元測試';
+/** A raw grok command with a key in it: neither may reach the card or the AI 找我 log (M3). */
+export const GROK_COMMAND = `grok -p "what do people say about the demo office" --api-key ${FAKE_KEY}`;
 
 type Payload = Record<string, unknown>;
 

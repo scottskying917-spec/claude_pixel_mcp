@@ -7,7 +7,7 @@
  */
 import type { PixelEvent, PixelSubagent } from './formats.ts';
 import { AGENT_TOOLS, BASH_TOOLS } from './model-detector.ts';
-import { SUBAGENT_FINISHED, SUBAGENT_STARTED, plainPhrase } from './plain-text.ts';
+import { QUOTA_OUT, SUBAGENT_FINISHED, SUBAGENT_STARTED, TURN_DONE, plainPhrase } from './plain-text.ts';
 import { UNKNOWN_QUOTA, countdownSec, normalizeAllQuotas, type QuotaInputs } from './quota-normalizer.ts';
 import {
   DELEGATE_MODELS,
@@ -16,6 +16,9 @@ import {
   type ControllerId,
   type CreatureSnapshot,
   type DelegateModel,
+  type FindMeCall,
+  type FindMeReason,
+  type FindMeTier,
   type ModelId,
   type NormalizedQuota,
   type OfficeSnapshot,
@@ -75,6 +78,8 @@ export interface BackgroundJob {
 
 /** How many stopped subagents the office remembers, to ignore their late events. */
 export const STOPPED_SUBAGENTS_REMEMBERED = 64;
+/** How many sessions the office remembers as just stopped, to know their late idle_prompt. */
+export const STOPPED_SESSIONS_REMEMBERED = 64;
 
 export interface OfficeMachine {
   /** Keyed by instance id; the five fixed creatures come first. */
@@ -92,6 +97,13 @@ export interface OfficeMachine {
   controller: ControllerId;
   /** Grows with every change, so a listener can skip a snapshot it already has. */
   seq: number;
+  /** Calls raised and not yet drained (M3 D2). Pure data: the caller decides what reaches the player. */
+  calls: FindMeCall[];
+  /**
+   * Sessions whose main agent stopped and has done nothing since, oldest first. Claude Code sends idle_prompt about
+   * a minute after a Stop; in such a session it is the same stop, so nobody comes twice.
+   */
+  stoppedSessions: Set<string>;
 }
 
 export const fixedInstanceId = (id: ModelId) => `model:${id}`;
@@ -115,6 +127,8 @@ export function createOfficeMachine(): OfficeMachine {
     quotas: Object.fromEntries(MODEL_IDS.map((id) => [id, UNKNOWN_QUOTA])) as Record<ModelId, NormalizedQuota>,
     controller: 'claude',
     seq: 0,
+    calls: [],
+    stoppedSessions: new Set(),
   };
 }
 
@@ -206,14 +220,59 @@ function nameStoppedSubagent(m: OfficeMachine, agentId: string, description: str
   m.stoppedSubagents.set(agentId, history[i]);
 }
 
+// ---- AI 找我 (M3 D2) ----
+
+/** Tier 1 asks the player to act; Tier 2 reports finished work. `notify` (null) is Tier 1 for Opus only. */
+const REASON_TIER: Readonly<Record<FindMeReason, FindMeTier | null>> = {
+  waiting_user: 1,
+  opus_stop: 1,
+  opus_exhausted: 1,
+  delegate_done: 2,
+  subagent_done: 2,
+  notify: null,
+};
+
+/**
+ * `c` comes to find the player. `key` is what the event says to make the id unique and the same on every replay.
+ * `project` is the raising event's when it names one: Opus may have last worked for another session.
+ */
+function call(m: OfficeMachine, c: CreatureRuntime, reason: FindMeReason, key: string, atMs: number, summary: string, project = c.project): void {
+  const tier = REASON_TIER[reason] ?? (c.id === 'opus' ? 1 : 2);
+  m.calls.push({ id: `${reason}:${c.instanceId}:${key}`, ts: iso(atMs), model: c.id, instanceId: c.instanceId, tier, reason, project, summary });
+}
+
+/** Takes the calls raised so far. The office store hands them on once loaded, and drops the ones a replay raised. */
+export function drainCalls(m: OfficeMachine): FindMeCall[] {
+  const calls = m.calls;
+  m.calls = [];
+  return calls;
+}
+
+/** A main-agent Stop starts a session's quiet; any other main-agent event but a notification ends it. */
+function trackStoppedSession(m: OfficeMachine, e: PixelEvent): void {
+  if (e.subagent !== null || e.session_id === null) return;
+  if (e.event === 'Stop') {
+    m.stoppedSessions.delete(e.session_id);
+    m.stoppedSessions.add(e.session_id);
+    if (m.stoppedSessions.size > STOPPED_SESSIONS_REMEMBERED) m.stoppedSessions.delete(m.stoppedSessions.values().next().value!);
+  } else if (e.event !== 'Notification') m.stoppedSessions.delete(e.session_id);
+}
+
+const repeatsStop = (m: OfficeMachine, e: PixelEvent) =>
+  e.notification_type === 'idle_prompt' && e.subagent === null && e.session_id !== null && m.stoppedSessions.has(e.session_id);
+
 // ---- Delegation ----
 
 const delegateOf = (e: PixelEvent): DelegateModel | null =>
   e.tool_name !== null && BASH_TOOLS.has(e.tool_name) && DELEGATE_MODELS.includes(e.detected_model as DelegateModel) ? (e.detected_model as DelegateModel) : null;
 
-/** A delegated call ended; the delegate stays busy while any of its background jobs still runs. */
-function finishDelegate(m: OfficeMachine, model: DelegateModel, outcome: TaskHistoryEntry['outcome'], atMs: number): void {
+/**
+ * A delegated call ended; the delegate stays busy while any of its background jobs still runs. Done work brings the
+ * delegate over with its task; `key` names the call (its tool use or background task).
+ */
+function finishDelegate(m: OfficeMachine, model: DelegateModel, outcome: TaskHistoryEntry['outcome'], atMs: number, key: string): void {
   const creature = fixed(m, model);
+  if (outcome === 'done' && creature.activity) call(m, creature, 'delegate_done', key, atMs, creature.activity.task);
   if ([...m.backgroundJobs.values()].some((j) => j.model === model)) {
     if (creature.activity) record(creature, { ts: iso(atMs), summary: creature.activity.task, outcome });
     return;
@@ -226,7 +285,7 @@ export function completeBackgroundJob(m: OfficeMachine, taskId: string, outcome:
   const job = m.backgroundJobs.get(taskId);
   if (!job) return false;
   m.backgroundJobs.delete(taskId);
-  finishDelegate(m, job.model, outcome, atMs);
+  finishDelegate(m, job.model, outcome, atMs, `bg:${taskId}`);
   m.seq++;
   return true;
 }
@@ -282,7 +341,7 @@ function onPostToolUse(m: OfficeMachine, e: PixelEvent, atMs: number): void {
     target.activity!.deadlineMs = Math.max(target.activity!.deadlineMs, deadlineMs);
     return; // The caller keeps delegating until its next tool or its short timeout.
   }
-  if (delegate) finishDelegate(m, delegate, e.rate_limited ? 'rate_limited' : 'done', atMs);
+  if (delegate) finishDelegate(m, delegate, e.rate_limited ? 'rate_limited' : 'done', atMs, `fg:${e.tool_use_id ?? e.ts}`);
   const launched = e.launched_agent_id;
   if (launched && m.stoppedSubagents.has(launched)) nameStoppedSubagent(m, launched, descriptionOf(e));
   else if (launched) {
@@ -297,9 +356,12 @@ function onPostToolUse(m: OfficeMachine, e: PixelEvent, atMs: number): void {
   if (!heldByOtherSession(caller, e)) busy(caller, restingState(caller), e, atMs, TIMEOUT_MS.work[caller.id]);
 }
 
+/** Only starting to wait brings the caller over: a permission_prompt after its PermissionRequest is the same wait. */
 function waitForUser(m: OfficeMachine, e: PixelEvent, atMs: number): void {
   const caller = callerOf(m, e);
-  if (caller.activity?.state !== 'waiting_user') busy(caller, 'waiting_user', e, atMs, TIMEOUT_MS.waitingUser);
+  if (caller.activity?.state === 'waiting_user') return;
+  busy(caller, 'waiting_user', e, atMs, TIMEOUT_MS.waitingUser);
+  if (!repeatsStop(m, e)) call(m, caller, 'waiting_user', `${e.session_id}:${e.ts}`, atMs, caller.activity!.task);
 }
 
 /** A session's turn or session ended: its caller goes idle, unless the caller is busy for another session. */
@@ -310,8 +372,13 @@ function finishOwnWork(m: OfficeMachine, e: PixelEvent, atMs: number): void {
 
 /** Main-agent turn end. An async subagent may still run (Stop can precede SubagentStop), so subagents are left alone. */
 function onStop(m: OfficeMachine, e: PixelEvent, atMs: number): void {
-  reconcileJobs(m, callerOf(m, e).instanceId, e, atMs);
+  const caller = callerOf(m, e);
+  reconcileJobs(m, caller.instanceId, e, atMs);
   finishOwnWork(m, e, atMs);
+  // Every session's stop counts, busy elsewhere or not: that session now waits on the player. A Stop that lists
+  // background work still running only pauses the task until that work reports back, so it brings nobody over.
+  const wholeTaskDone = !e.background_task_ids?.length;
+  if (e.subagent === null && wholeTaskDone) call(m, caller, 'opus_stop', `${e.session_id}:${e.ts}`, atMs, TURN_DONE, e.project ?? caller.project);
 }
 
 /** A continued subagent starts again under the same agent id, so it is no longer stopped. */
@@ -326,7 +393,9 @@ function onSubagentStop(m: OfficeMachine, e: PixelEvent, atMs: number): void {
   if (!e.subagent) return;
   const sub = subagentCreature(m, e.subagent);
   reconcileJobs(m, sub.instanceId, e, atMs);
-  rememberStopped(m, e.subagent.agent_id, endSubagent(m, sub, 'done', atMs));
+  const entry = endSubagent(m, sub, 'done', atMs);
+  rememberStopped(m, e.subagent.agent_id, entry);
+  call(m, sub, 'subagent_done', e.ts, atMs, entry.summary, e.project ?? sub.project);
 }
 
 /** A late event from a subagent that already sent SubagentStop; only a new SubagentStart brings it back. */
@@ -337,8 +406,17 @@ const isLateForStoppedSubagent = (m: OfficeMachine, e: PixelEvent) =>
 function onActivity(m: OfficeMachine, e: PixelEvent, atMs: number): void {
   if (!e.detected_model || !e.state || e.state === 'exhausted') return;
   const c = fixed(m, e.detected_model);
+  const startsWaiting = e.state === 'waiting_user' && c.activity?.state !== 'waiting_user';
   if (e.state === 'idle') finish(c, 'done', atMs);
   else busy(c, e.state, e, atMs, e.state === 'waiting_user' ? TIMEOUT_MS.waitingUser : TIMEOUT_MS.work[c.id]);
+  if (startsWaiting) call(m, c, 'waiting_user', `${e.session_id}:${e.ts}`, atMs, c.activity!.task);
+}
+
+/** `emit notify`: the creature comes over with the given words and changes nothing else. */
+function onNotify(m: OfficeMachine, e: PixelEvent, atMs: number): void {
+  if (!e.detected_model) return;
+  const c = fixed(m, e.detected_model);
+  call(m, c, 'notify', e.ts, atMs, taskOf(e), e.project ?? c.project);
 }
 
 const HANDLERS: Readonly<Record<string, (m: OfficeMachine, e: PixelEvent, atMs: number) => void>> = {
@@ -347,6 +425,7 @@ const HANDLERS: Readonly<Record<string, (m: OfficeMachine, e: PixelEvent, atMs: 
   PermissionRequest: waitForUser,
   Notification: (m, e, atMs) => {
     if (WAITING_NOTIFICATIONS.has(e.notification_type)) waitForUser(m, e, atMs);
+    else if (e.notification_type === 'ai_calls_you') onNotify(m, e, atMs);
   },
   Stop: onStop,
   SubagentStart: onSubagentStart,
@@ -358,6 +437,7 @@ const HANDLERS: Readonly<Record<string, (m: OfficeMachine, e: PixelEvent, atMs: 
 /** Applies one events.jsonl line at its own time. Unknown event names change nothing but `seq`. */
 export function applyPixelEvent(m: OfficeMachine, e: PixelEvent): void {
   if (Object.hasOwn(HANDLERS, e.event) && !isLateForStoppedSubagent(m, e)) HANDLERS[e.event](m, e, Date.parse(e.ts));
+  trackStoppedSession(m, e);
   m.seq++;
 }
 
@@ -377,15 +457,18 @@ export function tickTimeouts(m: OfficeMachine, nowMs: number): boolean {
   return changed;
 }
 
-export function setQuotas(m: OfficeMachine, quotas: Readonly<Record<ModelId, NormalizedQuota>>): void {
+/** Opus's quota running out brings Opus over, once per running out. */
+export function setQuotas(m: OfficeMachine, quotas: Readonly<Record<ModelId, NormalizedQuota>>, nowMs: number): void {
+  const ranOut = m.quotas.opus.status !== 'exhausted' && quotas.opus.status === 'exhausted';
   m.quotas = quotas;
+  if (ranOut) call(m, fixed(m, 'opus'), 'opus_exhausted', String(quotas.opus.resetsAtEpochMs ?? nowMs), nowMs, QUOTA_OUT);
   m.seq++;
 }
 
 /** Switches the controller and recomputes every quota from `inputs` with it, so Opus's source moves in the same step. */
 export function setController(m: OfficeMachine, controller: ControllerId, inputs: QuotaInputs, nowMs: number): void {
   m.controller = controller;
-  setQuotas(m, normalizeAllQuotas(inputs, nowMs, controller));
+  setQuotas(m, normalizeAllQuotas(inputs, nowMs, controller), nowMs);
 }
 
 function snapshotOf(c: CreatureRuntime, quota: NormalizedQuota, nowMs: number): CreatureSnapshot {

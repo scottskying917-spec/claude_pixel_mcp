@@ -19,8 +19,8 @@ import {
 import { parsePixelEvent, type PixelEvent } from './formats.ts';
 import { hookPayloadToPixelEvent } from './model-detector.ts';
 import { normalizeAllQuotas } from './quota-normalizer.ts';
-import { STOPPED_SUBAGENTS_REMEMBERED, TIMEOUT_MS, applyPixelEvent, buildOfficeSnapshot, completeBackgroundJob, createOfficeMachine, setController, setQuotas, tickTimeouts } from './state-machine.ts';
-import type { CreatureSnapshot, ModelId } from './types.ts';
+import { STOPPED_SUBAGENTS_REMEMBERED, TIMEOUT_MS, applyPixelEvent, buildOfficeSnapshot, completeBackgroundJob, createOfficeMachine, drainCalls, setController, setQuotas, tickTimeouts } from './state-machine.ts';
+import type { CreatureSnapshot, FindMeCall, ModelId } from './types.ts';
 
 const T0 = Date.parse('2026-12-04T01:00:00Z');
 const SEC = 1000;
@@ -235,11 +235,11 @@ describe('exhausted', () => {
   it('overrides the shown state of both Gemini creatures, with a countdown, and lifts when quota returns', () => {
     const o = office();
     o.feed(0, preToolUse('Bash', neonBg, 't1'));
-    setQuotas(o.m, quotas(0));
+    setQuotas(o.m, quotas(0), T0);
     const neon = o.creature(30 * SEC, 'neon')!;
     expect(neon).toMatchObject({ state: 'exhausted', activityState: 'working', countdownSec: 60 });
     expect(o.creature(30 * SEC, 'hydrogen')).toMatchObject({ state: 'exhausted', activityState: 'idle' });
-    setQuotas(o.m, quotas(0.5));
+    setQuotas(o.m, quotas(0.5), T0);
     expect([o.state(31 * SEC, 'neon'), o.state(31 * SEC, 'hydrogen')]).toEqual(['working', 'idle']);
   });
 
@@ -255,9 +255,9 @@ describe('exhausted', () => {
         },
         T0,
       );
-    setQuotas(o.m, claude(100));
+    setQuotas(o.m, claude(100), T0);
     expect(o.creature(SEC, 'opus')).toMatchObject({ state: 'exhausted', activityState: 'waiting_user', bubble: null });
-    setQuotas(o.m, claude(50));
+    setQuotas(o.m, claude(50), T0);
     expect(o.creature(2 * SEC, 'opus')).toMatchObject({ state: 'waiting_user', bubble: '!' });
   });
 });
@@ -428,7 +428,7 @@ describe('seq', () => {
     const seqs = [o.m.seq];
     o.feed(0, preToolUse('Read', { file_path: 'a' }, 't1'));
     seqs.push(o.m.seq);
-    setQuotas(o.m, o.m.quotas);
+    setQuotas(o.m, o.m.quotas, T0);
     seqs.push(o.m.seq);
     expect(tickTimeouts(o.m, T0 + SEC)).toBe(false);
     expect(tickTimeouts(o.m, T0 + TIMEOUT_MS.work.opus)).toBe(true);
@@ -557,7 +557,7 @@ describe('setController', () => {
 
   it("records the controller in the snapshot, bumps seq, and moves Opus's quota with it", () => {
     const o = office();
-    setQuotas(o.m, normalizeAllQuotas(inputs, T0));
+    setQuotas(o.m, normalizeAllQuotas(inputs, T0), T0);
     const before = o.snapshot(SEC);
     setController(o.m, 'agy:claude-opus-5-5-high', inputs, T0);
     const agy = o.snapshot(2 * SEC);
@@ -678,5 +678,290 @@ describe('plain text on the card (M2.6)', () => {
     const o = office();
     o.feed(0, preToolUse('Bash', { ...neonBg, description: 'Neon：審查 M2.6' }, 't1'));
     expect([o.creature(SEC, 'opus')!.task, o.creature(SEC, 'neon')!.task]).toEqual(['Neon：審查 M2.6', 'Neon：審查 M2.6']);
+  });
+});
+
+describe('AI 找我: who comes to find the player (D2)', () => {
+  /** What each call says, without its id and time. */
+  const said = (calls: FindMeCall[]) => calls.map(({ model, instanceId, tier, reason, summary }) => ({ model, instanceId, tier, reason, summary }));
+  const emitLine = (offsetMs: number, fields: Partial<PixelEvent>): PixelEvent => ({
+    ...parsePixelEvent(JSON.stringify({ v: 2, ts: new Date(T0 + offsetMs).toISOString(), source: 'emit', event: 'Activity' })),
+    ...fields,
+  });
+  const v1Line = (offsetMs: number, fields: Record<string, unknown>) =>
+    parsePixelEvent(JSON.stringify({ v: 1, ts: new Date(T0 + offsetMs).toISOString(), source: 'hook', session_id: 'demo-session-0001', project: 'demo-office', ...fields }));
+  const opusQuota = (remainingPct: number, resetsAt = T0 + 3_600 * SEC) =>
+    normalizeAllQuotas(
+      {
+        statusline: { updated_at: new Date(T0).toISOString(), rate_limits: { five_hour: { used_percentage: 100 - remainingPct, resets_at: resetsAt / 1000 } } },
+        agyUsage: null,
+        stateQuota: [],
+      },
+      T0,
+    );
+
+  describe('Tier 1', () => {
+    it('Opus asking for approval comes once, even when the permission_prompt notification follows', () => {
+      const o = office();
+      o.feed(0, permissionRequest('Bash', { command: 'rm -rf build' }));
+      o.feed(SEC, notification('permission_prompt'));
+      expect(said(drainCalls(o.m))).toEqual([{ model: 'opus', instanceId: 'model:opus', tier: 1, reason: 'waiting_user', summary: '等你核准' }]);
+    });
+
+    it('waiting again after working comes again', () => {
+      const o = office();
+      o.feed(0, permissionRequest('Bash', { command: 'rm -rf build' }));
+      o.feed(SEC, preToolUse('Bash', { command: 'rm -rf build' }, 't1'));
+      o.feed(2 * SEC, notification('idle_prompt'));
+      expect(drainCalls(o.m).map((c) => [c.reason, c.summary])).toEqual([
+        ['waiting_user', '等你核准'],
+        ['waiting_user', '等你回覆'],
+      ]);
+    });
+
+    it("a subagent's permission request is Tier 1, and that subagent walks over", () => {
+      const o = office();
+      o.feed(0, subagentStart('agent-p1', 'Explore'));
+      o.feed(SEC, { ...permissionRequest('Bash', { command: 'npm test' }), agent_id: 'agent-p1', agent_type: 'Explore' });
+      expect(said(drainCalls(o.m))).toEqual([{ model: 'sonnet', instanceId: 'subagent:agent-p1', tier: 1, reason: 'waiting_user', summary: '等你核准' }]);
+    });
+
+    it('any creature set to waiting_user by hand comes, once', () => {
+      const o = office();
+      applyPixelEvent(o.m, emitLine(0, { detected_model: 'neon', state: 'waiting_user', summary: '要你選一個' }));
+      applyPixelEvent(o.m, emitLine(SEC, { detected_model: 'neon', state: 'waiting_user', summary: '要你選一個' }));
+      expect(said(drainCalls(o.m))).toEqual([{ model: 'neon', instanceId: 'model:neon', tier: 1, reason: 'waiting_user', summary: '要你選一個' }]);
+    });
+
+    it("Opus's main-session Stop comes with a fixed phrase, the project folder, and the Stop's time", () => {
+      const o = office();
+      o.feed(0, preToolUse('Edit', { file_path: `${DEMO_HOME}\\projects\\demo-office\\a.ts` }, 't1'));
+      o.feed(4 * SEC, stop());
+      const calls = drainCalls(o.m);
+      expect(said(calls)).toEqual([{ model: 'opus', instanceId: 'model:opus', tier: 1, reason: 'opus_stop', summary: '這輪做完了' }]);
+      expect(calls[0]).toMatchObject({ project: 'demo-office', ts: new Date(T0 + 4 * SEC).toISOString() });
+    });
+
+    it('each session that stops comes, even while Opus is busy for another session', () => {
+      const o = office();
+      o.feed(0, { ...preToolUse('Edit', {}, 't1'), session_id: 'session-a' });
+      o.feed(SEC, stop([], 'session-b'));
+      expect(drainCalls(o.m).map((c) => c.reason)).toEqual(['opus_stop']);
+    });
+
+    it("a call names the project of the event that raised it, not the creature's last one", () => {
+      const o = office();
+      o.feed(0, { ...preToolUse('Edit', {}, 't1'), session_id: 'session-a' });
+      o.feed(SEC, { ...stop([], 'session-b'), cwd: `${DEMO_HOME}\\projects\\other-app` });
+      expect(drainCalls(o.m).map((c) => c.project)).toEqual(['other-app']);
+    });
+
+    it('a Stop with background work still running is not the whole task: only the last, empty Stop comes', () => {
+      const o = office();
+      o.feed(0, preToolUse('Edit', {}, 't1'));
+      o.feed(SEC, stop([backgroundTask('bg-1')]));
+      expect(drainCalls(o.m).filter((c) => c.reason === 'opus_stop')).toEqual([]);
+      o.feed(60 * SEC, stop([]));
+      expect(drainCalls(o.m).map((c) => c.reason)).toContain('opus_stop');
+    });
+
+    it('SessionEnd and a timeout never come', () => {
+      const o = office();
+      o.feed(0, preToolUse('Edit', {}, 't1'));
+      o.feed(SEC, sessionEnd());
+      o.feed(2 * SEC, preToolUse('Edit', {}, 't2'));
+      tickTimeouts(o.m, T0 + 2 * SEC + TIMEOUT_MS.work.opus);
+      expect(drainCalls(o.m)).toEqual([]);
+    });
+
+    it("Opus's quota running out comes once, and again only after it came back", () => {
+      const o = office();
+      setQuotas(o.m, opusQuota(40), T0);
+      setQuotas(o.m, opusQuota(0), T0 + SEC);
+      setQuotas(o.m, opusQuota(0), T0 + 2 * SEC);
+      expect(said(drainCalls(o.m))).toEqual([{ model: 'opus', instanceId: 'model:opus', tier: 1, reason: 'opus_exhausted', summary: '額度用完了' }]);
+      setQuotas(o.m, opusQuota(30, T0 + 7_200 * SEC), T0 + 3 * SEC);
+      setQuotas(o.m, opusQuota(0, T0 + 7_200 * SEC), T0 + 4 * SEC);
+      expect(drainCalls(o.m).map((c) => c.reason)).toEqual(['opus_exhausted']);
+    });
+
+    it('another creature running out of quota never comes', () => {
+      const o = office();
+      const neonOut = normalizeAllQuotas(
+        {
+          statusline: null,
+          agyUsage: {
+            data: {
+              status: 'SUCCESS',
+              command: { name: 'usage', data: { groups: [{ name: 'Gemini Models', description: 'Gemini 4 Neon', buckets: [{ id: 'g', window: '5h', remaining_fraction: 0, reset_time: new Date(T0 + 90 * SEC).toISOString() }] }] } },
+            },
+            fetchedAtMs: T0,
+          },
+          stateQuota: [],
+        },
+        T0,
+      );
+      expect(neonOut.neon.status).toBe('exhausted');
+      setQuotas(o.m, neonOut, T0);
+      expect(drainCalls(o.m)).toEqual([]);
+    });
+
+    it('emit notify for Opus is Tier 1 and changes no state', () => {
+      const o = office();
+      applyPixelEvent(o.m, emitLine(0, { event: 'Notification', detected_model: 'opus', notification_type: 'ai_calls_you', summary: '看這裡' }));
+      expect(said(drainCalls(o.m))).toEqual([{ model: 'opus', instanceId: 'model:opus', tier: 1, reason: 'notify', summary: '看這裡' }]);
+      expect(o.state(SEC, 'opus')).toBe('idle');
+    });
+  });
+
+  describe('Tier 2', () => {
+    it("a foreground grok call that ends done comes with grok's task, never its command", () => {
+      const o = office();
+      o.feed(0, preToolUse('Bash', { ...grokFg, description: 'Grok：查社群反應' }, 't1'));
+      o.feed(SEC, postToolUse('Bash', { ...grokFg, description: 'Grok：查社群反應' }, 't1', bashOutput()));
+      const calls = drainCalls(o.m);
+      expect(said(calls)).toEqual([{ model: 'grok', instanceId: 'model:grok', tier: 2, reason: 'delegate_done', summary: 'Grok：查社群反應' }]);
+      expect(JSON.stringify(calls)).not.toContain('grok -p');
+    });
+
+    it('a rate-limited delegate call never comes', () => {
+      const o = office();
+      o.feed(0, preToolUse('Bash', grokFg, 't1'));
+      o.feed(SEC, postToolUse('Bash', grokFg, 't1', bashOutput('', 'Error: 429 Too Many Requests')));
+      expect(drainCalls(o.m).filter((c) => c.model === 'grok')).toEqual([]);
+    });
+
+    it('a timed-out foreground delegate never comes', () => {
+      const o = office();
+      o.feed(0, preToolUse('Bash', grokFg, 't1'));
+      tickTimeouts(o.m, T0 + TIMEOUT_MS.work.grok);
+      expect(drainCalls(o.m).filter((c) => c.model === 'grok')).toEqual([]);
+    });
+
+    it('each background job that ends done comes, whether a Stop or the office ends it', () => {
+      const o = office();
+      for (const [id, at] of [['bg-1', 0], ['bg-2', 5 * SEC]] as const) {
+        o.feed(at, preToolUse('Bash', neonBg, id));
+        o.feed(at + SEC, postToolUse('Bash', neonBg, id, bashBackgroundLaunched(id)));
+      }
+      drainCalls(o.m);
+      o.feed(30 * SEC, stop([backgroundTask('bg-2')]));
+      completeBackgroundJob(o.m, 'bg-2', 'done', T0 + 40 * SEC);
+      const calls = drainCalls(o.m).filter((c) => c.reason === 'delegate_done');
+      expect(said(calls)).toEqual([
+        { model: 'neon', instanceId: 'model:neon', tier: 2, reason: 'delegate_done', summary: '執行指令' },
+        { model: 'neon', instanceId: 'model:neon', tier: 2, reason: 'delegate_done', summary: '執行指令' },
+      ]);
+      expect(new Set(calls.map((c) => c.id)).size).toBe(2);
+    });
+
+    it('a background job that times out never comes', () => {
+      const o = office();
+      o.feed(0, preToolUse('Bash', hydrogenBg, 'bg-1'));
+      o.feed(SEC, postToolUse('Bash', hydrogenBg, 'bg-1', bashBackgroundLaunched('bg-1')));
+      tickTimeouts(o.m, T0 + SEC + TIMEOUT_MS.work.hydrogen);
+      expect(drainCalls(o.m).filter((c) => c.model === 'hydrogen')).toEqual([]);
+    });
+
+    it("a subagent's SubagentStop comes with its own task, once", () => {
+      const o = office();
+      o.feed(0, subagentStart('agent-s1', 'Explore'));
+      o.feed(SEC, postToolUse('Agent', agentInput('Explore'), 'toolu_a', agentLaunched('agent-s1', 'claude-sonnet-5')));
+      o.feed(9 * SEC, subagentStop('agent-s1', 'Explore'));
+      o.feed(10 * SEC, subagentStop('agent-s1', 'Explore'));
+      expect(said(drainCalls(o.m))).toEqual([{ model: 'sonnet', instanceId: 'subagent:agent-s1', tier: 2, reason: 'subagent_done', summary: AGENT_DESCRIPTION }]);
+    });
+
+    it('a subagent that times out never comes', () => {
+      const o = office();
+      o.feed(0, subagentStart('agent-s2', 'Explore'));
+      tickTimeouts(o.m, T0 + TIMEOUT_MS.work.sonnet);
+      expect(drainCalls(o.m)).toEqual([]);
+    });
+
+    it.each(['neon', 'hydrogen', 'grok', 'sonnet'] as const)('emit notify for %s is Tier 2', (model) => {
+      const o = office();
+      applyPixelEvent(o.m, emitLine(0, { event: 'Notification', detected_model: model, notification_type: 'ai_calls_you', summary: '看這裡' }));
+      expect(said(drainCalls(o.m))).toEqual([{ model, instanceId: `model:${model}`, tier: 2, reason: 'notify', summary: '看這裡' }]);
+    });
+  });
+
+  describe('idle_prompt after a Stop', () => {
+    it('is the same stop: Opus waits, but nobody comes twice', () => {
+      const o = office();
+      o.feed(0, preToolUse('Edit', {}, 't1'));
+      o.feed(SEC, stop());
+      o.feed(61 * SEC, notification('idle_prompt'));
+      expect(drainCalls(o.m).map((c) => c.reason)).toEqual(['opus_stop']);
+      expect(o.state(62 * SEC, 'opus')).toBe('waiting_user');
+    });
+
+    it("a subagent's event in between does not make it new", () => {
+      const o = office();
+      o.feed(0, stop());
+      o.feed(5 * SEC, subagentStop('agent-late', 'Explore'));
+      o.feed(61 * SEC, notification('idle_prompt'));
+      expect(drainCalls(o.m).map((c) => c.reason)).toEqual(['opus_stop', 'subagent_done']);
+    });
+
+    it('comes again once the main agent did something in that session', () => {
+      const o = office();
+      o.feed(0, stop());
+      o.feed(5 * SEC, preToolUse('Read', {}, 't2'));
+      o.feed(61 * SEC, notification('idle_prompt'));
+      expect(drainCalls(o.m).map((c) => c.reason)).toEqual(['opus_stop', 'waiting_user']);
+    });
+
+    it('in another session still comes', () => {
+      const o = office();
+      o.feed(0, stop([], 'session-a'));
+      o.feed(61 * SEC, { ...notification('idle_prompt'), session_id: 'session-b' });
+      expect(drainCalls(o.m).map((c) => c.reason)).toEqual(['opus_stop', 'waiting_user']);
+    });
+  });
+
+  describe('replayed v1 lines', () => {
+    it('raise the same calls with plain summaries: no raw summary, no command', () => {
+      const o = office();
+      const grok = { tool_name: 'Bash', detected_model: 'grok', command_preview: 'grok -p "what"', summary: 'Bash: grok -p "what"' };
+      applyPixelEvent(o.m, v1Line(0, { event: 'PreToolUse', tool_use_id: 't1', ...grok }));
+      applyPixelEvent(o.m, v1Line(SEC, { event: 'PostToolUse', tool_use_id: 't1', ...grok }));
+      applyPixelEvent(o.m, v1Line(2 * SEC, { event: 'Stop', summary: 'Turn finished' }));
+      applyPixelEvent(o.m, v1Line(62 * SEC, { event: 'Notification', notification_type: 'idle_prompt', summary: 'Notification: idle_prompt' }));
+      const calls = drainCalls(o.m);
+      expect(said(calls)).toEqual([
+        { model: 'grok', instanceId: 'model:grok', tier: 2, reason: 'delegate_done', summary: '執行指令' },
+        { model: 'opus', instanceId: 'model:opus', tier: 1, reason: 'opus_stop', summary: '這輪做完了' },
+      ]);
+      expect(JSON.stringify(calls)).not.toMatch(/grok -p|Turn finished|Bash:/);
+    });
+  });
+
+  describe('ids and draining', () => {
+    const feedAll = (o: ReturnType<typeof office>) => {
+      o.feed(0, permissionRequest('Bash', { command: 'npm test' }));
+      o.feed(SEC, preToolUse('Bash', grokFg, 't1'));
+      o.feed(2 * SEC, postToolUse('Bash', grokFg, 't1', bashOutput()));
+      o.feed(3 * SEC, stop());
+      o.feed(4 * SEC, subagentStart('agent-i1', 'Explore'));
+      o.feed(5 * SEC, subagentStop('agent-i1', 'Explore'));
+    };
+
+    it('the same events give the same ids, and different calls different ids', () => {
+      const [a, b] = [office(), office()];
+      feedAll(a);
+      feedAll(b);
+      const ids = drainCalls(a.m).map((c) => c.id);
+      expect(ids).toEqual(drainCalls(b.m).map((c) => c.id));
+      expect(ids).toHaveLength(4);
+      expect(new Set(ids).size).toBe(4);
+    });
+
+    it('drainCalls hands over each call once', () => {
+      const o = office();
+      o.feed(0, stop());
+      expect(drainCalls(o.m)).toHaveLength(1);
+      expect(drainCalls(o.m)).toEqual([]);
+    });
   });
 });

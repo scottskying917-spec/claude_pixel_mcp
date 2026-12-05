@@ -92,6 +92,57 @@ export interface ModelMenuDump {
   error: string | null;
 }
 
+// ---- AI 找我 (M3) ----
+
+/** 1: walks over, toast, sound and log. 2: walks over and log only. */
+export type FindMeTier = 1 | 2;
+
+export const FIND_ME_REASONS = ['waiting_user', 'opus_stop', 'opus_exhausted', 'delegate_done', 'subagent_done', 'notify'] as const;
+export type FindMeReason = (typeof FIND_ME_REASONS)[number];
+
+/** One time a creature comes to find the player, as the state machine raises it. Plain data, no command, no cwd. */
+export interface FindMeCall {
+  /** Decided by the event that raised it, so a notifier can drop a repeat. */
+  id: string;
+  /** ISO 8601, the event's own time. */
+  ts: string;
+  model: ModelId;
+  /** The creature that walks over. */
+  instanceId: string;
+  tier: FindMeTier;
+  reason: FindMeReason;
+  /** The project folder's name only. */
+  project: string | null;
+  /** Plain text. */
+  summary: string;
+}
+
+/** One `find-me.jsonl` line. Parse it with `parseFindMeLine`. */
+export type FindMeEntry = { v: 1 } & FindMeCall;
+
+/** Where a creature is in a visit to the player. */
+export const VISIT_STATES = ['seated', 'going', 'talking', 'returning', 'queued'] as const;
+export type VisitState = (typeof VISIT_STATES)[number];
+
+// ---- File cabinet (M3) ----
+
+export const CABINET_TABS = ['claude_md', 'skills', 'plugins'] as const;
+export type CabinetTab = (typeof CABINET_TABS)[number];
+
+/** What the cabinet lists. A plugin skill carries no path and can never be opened: only its name and description leave main. */
+export type CabinetItem =
+  | { id: string; tab: 'claude_md' | 'skills'; scope: 'global' | 'project'; name: string; description: string | null; displayPath: string }
+  | { id: string; tab: 'plugins'; plugin: string; name: string; description: string | null };
+
+export interface CabinetListData {
+  items: CabinetItem[];
+  /** The bound folder's name only; null when no project is bound. */
+  projectName: string | null;
+  warnings: string[];
+}
+
+export type CabinetReadResult = { ok: true; id: string; title: string; content: string; truncated: boolean } | { ok: false; error: string };
+
 // ---- Office snapshot: main process -> renderer ----
 
 export interface TaskHistoryEntry {
@@ -168,6 +219,39 @@ export interface CreatureDump {
   task: string | null;
   project: string | null;
   subagent: SubagentInfo | null;
+  visit: VisitState;
+  /** The speech bubble while it talks to the player. */
+  speech: string | null;
+}
+
+/** How many calls reached the player this run, and how many made a toast or a sound. */
+export interface NotifyCounters {
+  tier1: number;
+  tier2: number;
+  toast: number;
+  sound: number;
+}
+
+/** The in-window fallback for a Tier 1 toast, while it shows. */
+export interface BannerDump {
+  model: ModelId;
+  summary: string;
+}
+
+export interface LogViewDump {
+  count: number;
+  selectedIndex: number;
+  error: string | null;
+}
+
+export interface CabinetViewDump {
+  tab: CabinetTab;
+  selectedIndex: number;
+  selectedId: string | null;
+  /** The item open for reading; null on the list. */
+  viewingId: string | null;
+  itemCount: number;
+  error: string | null;
 }
 
 export interface OfficeStateDump {
@@ -179,4 +263,11 @@ export interface OfficeStateDump {
   controller: ControllerId;
   /** Null when there is no menu to report. */
   modelMenu: ModelMenuDump | null;
+  notifications: NotifyCounters;
+  /** Null while hidden. */
+  banner: BannerDump | null;
+  /** Null while closed. */
+  logView: LogViewDump | null;
+  /** Null while closed. */
+  cabinet: CabinetViewDump | null;
 }

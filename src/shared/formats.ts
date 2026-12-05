@@ -15,7 +15,7 @@ const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[
 export const isIsoDate = (v: unknown): v is string => typeof v === 'string' && ISO_DATE_TIME.test(v) && !Number.isNaN(Date.parse(v));
 const isNullableString = (v: unknown): v is string | null => v === null || typeof v === 'string';
 
-function parseJsonObject(text: string, what: string): Json {
+export function parseJsonObject(text: string, what: string): Json {
   let value: unknown;
   try {
     value = JSON.parse(text);

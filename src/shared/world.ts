@@ -2,14 +2,19 @@ import { tileAt, type Office } from './office.ts';
 import { buildOfficeSnapshot, createOfficeMachine, fixedInstanceId } from './state-machine.ts';
 import {
   QUOTA_COLOR,
+  type BannerDump,
+  type CabinetViewDump,
   type ControllerId,
   type CreatureSnapshot,
   type Facing,
+  type LogViewDump,
   type ModelMenuDump,
+  type NotifyCounters,
   type OfficeSnapshot,
   type OfficeStateDump,
   type PopupDump,
   type Tile,
+  type VisitState,
 } from './types.ts';
 
 export const STEP_MS = 200;
@@ -23,8 +28,8 @@ const DELTA: Readonly<Record<Facing, Tile>> = {
   up: { x: 0, y: -1 },
 };
 
-/** What the state machine says about a creature, plus where the renderer has it. */
-export type Creature = CreatureSnapshot & { tile: Tile; facing: Facing };
+/** What the state machine says about a creature, plus where the renderer has it and how its visit to the player goes. */
+export type Creature = CreatureSnapshot & { tile: Tile; facing: Facing; visit: VisitState; speech: string | null };
 
 export interface World {
   player: { tile: Tile; facing: Facing; moving: boolean; walkMs: number };
@@ -34,6 +39,10 @@ export interface World {
   snapshotSeq: number;
   controller: ControllerId;
   modelMenu: ModelMenuDump | null;
+  notifications: NotifyCounters;
+  banner: BannerDump | null;
+  logView: LogViewDump | null;
+  cabinet: CabinetViewDump | null;
 }
 
 /** Everyone at their seat, idle, quota unknown: what an empty office machine reports. */
@@ -41,11 +50,15 @@ export function createWorld(office: Office): World {
   const empty = buildOfficeSnapshot(createOfficeMachine(), 0);
   return {
     player: { tile: { ...office.spawn }, facing: 'down', moving: false, walkMs: 0 },
-    creatures: empty.creatures.map((c) => ({ ...c, tile: { ...office.seats[c.id] }, facing: 'down' })),
+    creatures: empty.creatures.map((c) => ({ ...c, tile: { ...office.seats[c.id] }, facing: 'down', visit: 'seated', speech: null })),
     popup: null,
     snapshotSeq: 0,
     controller: empty.controller,
     modelMenu: null,
+    notifications: { tier1: 0, tier2: 0, toast: 0, sound: 0 },
+    banner: null,
+    logView: null,
+    cabinet: null,
   };
 }
 
@@ -76,10 +89,14 @@ export function isWalkable(office: Office, tile: Tile, occupied: readonly Tile[]
   return def !== undefined && !def.solid && !occupied.some((o) => o.x === tile.x && o.y === tile.y);
 }
 
+/** Creatures at their seats block the player; one out on a visit does not (M3 D5), so it never traps the player. */
+const BLOCKS_PLAYER: ReadonlySet<VisitState> = new Set(['seated', 'queued']);
+
 /** Where the player lands when stepping toward `facing`, or null when blocked (then the player only turns). */
 export function stepTarget(office: Office, world: World, facing: Facing): Tile | null {
   const target = stepTile(world.player.tile, facing);
-  return isWalkable(office, target, world.creatures.map((c) => c.tile)) ? target : null;
+  const blocking = world.creatures.filter((c) => BLOCKS_PLAYER.has(c.visit)).map((c) => c.tile);
+  return isWalkable(office, target, blocking) ? target : null;
 }
 
 /** Sheet column while walking. Starts on step_a so a single tap shows a step. */
@@ -105,10 +122,16 @@ export function dumpState(world: World): OfficeStateDump {
       task: c.task,
       project: c.project,
       subagent: c.subagent && { ...c.subagent },
+      visit: c.visit,
+      speech: c.speech,
     })),
     popup: world.popup && { ...world.popup },
     snapshotSeq: world.snapshotSeq,
     controller: world.controller,
     modelMenu: world.modelMenu && { ...world.modelMenu, options: [...world.modelMenu.options] },
+    notifications: { ...world.notifications },
+    banner: world.banner && { ...world.banner },
+    logView: world.logView && { ...world.logView },
+    cabinet: world.cabinet && { ...world.cabinet },
   };
 }

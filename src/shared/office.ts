@@ -53,6 +53,10 @@ export interface Office {
   seats: Readonly<Record<ModelId, Tile>>;
   /** Standing next to it opens the model switch menu. */
   terminal: Tile;
+  /** Standing next to it opens the AI 找我 log. */
+  file: Tile;
+  /** Standing next to any of these opens the file cabinet. Left to right, top to bottom. */
+  cabinet: readonly Tile[];
 }
 
 export class OfficeMapError extends Error {}
@@ -60,14 +64,16 @@ export class OfficeMapError extends Error {}
 export function parseOffice(rows: readonly string[]): Office {
   if (rows.length !== OFFICE_HEIGHT) throw new OfficeMapError(`expected ${OFFICE_HEIGHT} rows, got ${rows.length}`);
   /** The tiles a map must have exactly one of. */
-  const unique: Record<'spawn' | 'terminal', Tile[]> = { spawn: [], terminal: [] };
+  const unique: Record<'spawn' | 'terminal' | 'file', Tile[]> = { spawn: [], terminal: [], file: [] };
+  const cabinet: Tile[] = [];
   const seats: Partial<Record<ModelId, Tile>> = {};
   rows.forEach((row, y) => {
     if (row.length !== OFFICE_WIDTH) throw new OfficeMapError(`row ${y}: expected ${OFFICE_WIDTH} columns, got ${row.length}`);
     [...row].forEach((ch, x) => {
       const def = TILES[ch];
       if (!def) throw new OfficeMapError(`row ${y} column ${x}: unknown tile '${ch}'`);
-      if (def.kind === 'spawn' || def.kind === 'terminal') unique[def.kind].push({ x, y });
+      if (def.kind === 'spawn' || def.kind === 'terminal' || def.kind === 'file') unique[def.kind].push({ x, y });
+      if (def.kind === 'cabinet') cabinet.push({ x, y });
       if (def.kind === 'seat') {
         if (seats[def.model]) throw new OfficeMapError(`second seat for ${def.model} at ${x},${y}`);
         seats[def.model] = { x, y };
@@ -77,9 +83,10 @@ export function parseOffice(rows: readonly string[]): Office {
   for (const [kind, tiles] of Object.entries(unique)) {
     if (tiles.length !== 1) throw new OfficeMapError(`expected 1 ${kind}, got ${tiles.length}`);
   }
+  if (!cabinet.length) throw new OfficeMapError('no cabinet');
   const missing = MODEL_IDS.filter((id) => !seats[id]);
   if (missing.length) throw new OfficeMapError(`no seat for ${missing.join(', ')}`);
-  return { rows, spawn: unique.spawn[0], seats: seats as Record<ModelId, Tile>, terminal: unique.terminal[0] };
+  return { rows, spawn: unique.spawn[0], seats: seats as Record<ModelId, Tile>, terminal: unique.terminal[0], file: unique.file[0], cabinet };
 }
 
 /** The tile definition at a position, or undefined outside the map. */

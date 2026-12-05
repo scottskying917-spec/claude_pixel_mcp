@@ -11,6 +11,9 @@ export const DESCRIPTION_TOOLS: ReadonlySet<string> = new Set(['Bash', 'PowerShe
 export const APPROVAL_PHRASE = '等你核准';
 export const SUBAGENT_STARTED = '子代理開始工作';
 export const SUBAGENT_FINISHED = '子代理完成工作';
+/** What Opus says when it comes over at the end of a turn, and when its quota runs out (M3 D3). */
+export const TURN_DONE = '這輪做完了';
+export const QUOTA_OUT = '額度用完了';
 const REPLY = '等你回覆';
 
 /** Maps, never object literals: a tool named `constructor` must not find a prototype key. */

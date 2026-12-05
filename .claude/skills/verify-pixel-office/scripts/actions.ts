@@ -4,12 +4,16 @@
  */
 import {
   FAKE_KEY,
+  GROK_COMMAND,
   KEYED_DESCRIPTION,
   agentInput,
   agentLaunched,
+  bashOutput,
+  notification,
   permissionRequest,
   postToolUse,
   preToolUse,
+  stop,
   subagentStart,
   subagentStop,
 } from '../../../../fixtures/hook-payloads.ts';
@@ -118,6 +122,10 @@ export const HOOK_PAYLOADS = {
   'subagent-start': subagentStart(VERIFY_AGENT_ID, 'Explore'),
   'subagent-launched': postToolUse('Agent', agentInput('Explore'), 'toolu_verify_agent', agentLaunched(VERIFY_AGENT_ID, 'claude-sonnet-5')),
   'subagent-stop': subagentStop(VERIFY_AGENT_ID, 'Explore'),
+  'opus-stop': stop(),
+  'grok-call': preToolUse('Bash', { command: GROK_COMMAND, description: GROK_DESCRIPTION }, 'toolu_verify_grok_call'),
+  'grok-done': postToolUse('Bash', { command: GROK_COMMAND, description: GROK_DESCRIPTION }, 'toolu_verify_grok_call', bashOutput('people like it')),
+  'idle-prompt': notification('idle_prompt'),
 } as const;
 export type HookName = keyof typeof HOOK_PAYLOADS;
 

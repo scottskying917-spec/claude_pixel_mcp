@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "plugins": {
+    "demo-toolkit@demo-market": [
+      {
+        "scope": "user",
+        "installPath": "cache/demo-market/demo-toolkit/1.0.0",
+        "version": "1.0.0",
+        "installedAt": "2026-12-01T00:00:00.000Z",
+        "lastUpdated": "2026-12-01T00:00:00.000Z"
+      }
+    ]
+  }
+}

@@ -12,6 +12,7 @@ import {
   buildOfficeSnapshot,
   completeBackgroundJob,
   createOfficeMachine,
+  drainCalls,
   setController as applyController,
   setQuotas,
   tickTimeouts,
@@ -117,6 +118,7 @@ export function startOfficeStore({
     pushTimer = undefined;
     if (closed) return;
     lastPushMs = Date.now();
+    drainCalls(m); // No notifier yet, so no call reaches the player; dropping them keeps memory flat.
     const s = snapshot();
     pushedSeq = s.seq;
     onSnapshot(s);
@@ -132,7 +134,10 @@ export function startOfficeStore({
   }
 
   // ---- Sources ----
-  const setAllQuotas = () => setQuotas(m, normalizeAllQuotas(inputs, Date.now(), m.controller));
+  const setAllQuotas = () => {
+    const nowMs = Date.now();
+    setQuotas(m, normalizeAllQuotas(inputs, nowMs, m.controller), nowMs);
+  };
   const loaders = {
     async statusline() {
       inputs.statusline = (await readSource(sources.statusline, parseStatusline))?.value ?? null;
@@ -218,8 +223,9 @@ export function startOfficeStore({
       await finishQuietOutputs();
       tickTimeouts(m, Date.now());
       // Staleness and Grok's reset depend on the clock, not only on file changes.
-      const quotas = normalizeAllQuotas(inputs, Date.now(), m.controller);
-      if (JSON.stringify(quotas) !== JSON.stringify(m.quotas)) setQuotas(m, quotas);
+      const nowMs = Date.now();
+      const quotas = normalizeAllQuotas(inputs, nowMs, m.controller);
+      if (JSON.stringify(quotas) !== JSON.stringify(m.quotas)) setQuotas(m, quotas, nowMs);
       if (m.seq !== pushedSeq) changed();
       // A visible countdown moves every second even when nothing else does.
       else if (snapshot().creatures.some((c) => c.countdownSec !== null)) schedulePush();

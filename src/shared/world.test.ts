@@ -37,10 +37,10 @@ describe('isWalkable', () => {
 });
 
 describe('createWorld', () => {
-  it('puts the player at spawn and the five creatures at their seats, idle and facing down', () => {
+  it('puts the player at spawn and the five creatures at their seats, idle, seated and facing down', () => {
     const state = dumpState(createWorld(office));
     expect(state.player).toEqual({ tile: find('@'), facing: 'down', moving: false, frame: 0 });
-    const idle = { state: 'idle', quotaColor: 'gray', remainingPct: null, countdownSec: null, bubble: null, task: null, project: null, subagent: null };
+    const idle = { state: 'idle', quotaColor: 'gray', remainingPct: null, countdownSec: null, bubble: null, task: null, project: null, subagent: null, visit: 'seated', speech: null };
     expect(state.creatures).toEqual([
       { instanceId: 'model:opus', id: 'opus', tile: find('o'), facing: 'down', ...idle },
       { instanceId: 'model:neon', id: 'neon', tile: find('n'), facing: 'down', ...idle },
@@ -53,6 +53,12 @@ describe('createWorld', () => {
     expect(state.controller).toBe('claude');
     expect(state.modelMenu).toBeNull();
   });
+
+  it('starts with no call counted, no banner, and the log and the cabinet closed', () => {
+    const state = dumpState(createWorld(office));
+    expect(state.notifications).toEqual({ tier1: 0, tier2: 0, toast: 0, sound: 0 });
+    expect([state.banner, state.logView, state.cabinet]).toEqual([null, null, null]);
+  });
 });
 
 describe('applySnapshot', () => {
@@ -62,7 +68,7 @@ describe('applySnapshot', () => {
 
   function busyOffice() {
     const machine = createOfficeMachine();
-    setQuotas(machine, { ...machine.quotas, grok: { status: 'exhausted', remainingPct: 0, bottleneckWindow: 'state_md', resetsAtEpochMs: T0 + 90_000 } });
+    setQuotas(machine, { ...machine.quotas, grok: { status: 'exhausted', remainingPct: 0, bottleneckWindow: 'state_md', resetsAtEpochMs: T0 + 90_000 } }, T0);
     applyPixelEvent(machine, hook(0, permissionRequest('Bash', { command: 'rm -rf build' })));
     applyPixelEvent(machine, hook(1, subagentStart('agent-a1', 'Explore')));
     applyPixelEvent(machine, hook(2, subagentStart('agent-b2', 'Plan')));
@@ -134,6 +140,19 @@ describe('dumpState modelMenu', () => {
 });
 
 describe('stepTarget', () => {
+  it('walks through a creature visiting the player, but not through one queued at its seat', () => {
+    const world = createWorld(office);
+    const neon = world.creatures.find((c) => c.id === 'neon')!;
+    world.player.tile = { x: 9, y: 8 };
+    neon.tile = { x: 9, y: 7 };
+    for (const visit of ['going', 'talking', 'returning'] as const) {
+      neon.visit = visit;
+      expect(stepTarget(office, world, 'up'), visit).toEqual({ x: 9, y: 7 });
+    }
+    neon.visit = 'queued';
+    expect(stepTarget(office, world, 'up')).toBeNull();
+  });
+
   it('returns the next tile when it is free', () => {
     const world = createWorld(office);
     expect(stepTarget(office, world, 'up')).toEqual({ x: world.player.tile.x, y: world.player.tile.y - 1 });

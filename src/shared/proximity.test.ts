@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { OFFICE_ROWS, parseOffice } from './office.ts';
-import { findNearbyWorkingCreature, inspectPopup, isAdjacentToTerminal } from './proximity.ts';
+import { OFFICE_HEIGHT, OFFICE_ROWS, OFFICE_WIDTH, parseOffice, tileAt } from './office.ts';
+import { findNearbyWorkingCreature, inspectPopup, isAdjacentToCabinet, isAdjacentToFile, isAdjacentToTerminal } from './proximity.ts';
 import type { ActivityState, Facing, ModelId, Tile } from './types.ts';
 import { createWorld, type World } from './world.ts';
 
@@ -108,6 +108,29 @@ describe('isAdjacentToTerminal', () => {
   it('is false diagonally, two tiles away, on the terminal itself, and at spawn', () => {
     for (const tile of [{ x: x - 1, y: y - 1 }, { x: x + 1, y: y - 1 }, { x, y: y - 2 }, { x: x - 2, y }, { x, y }, office.spawn]) {
       expect(isAdjacentToTerminal(office, tile), JSON.stringify(tile)).toBe(false);
+    }
+  });
+});
+
+describe('isAdjacentToFile and isAdjacentToCabinet', () => {
+  const t = (x: number, y: number) => ({ x, y });
+
+  it('the file icon opens from its two floor neighbours only', () => {
+    for (const tile of [t(14, 1), t(15, 2)]) expect(isAdjacentToFile(office, tile), JSON.stringify(tile)).toBe(true);
+    for (const tile of [t(13, 1), t(14, 2), t(16, 2), t(15, 1), office.spawn]) expect(isAdjacentToFile(office, tile), JSON.stringify(tile)).toBe(false);
+  });
+
+  it('the cabinet opens from the floor below either drawer and from its right', () => {
+    for (const tile of [t(16, 2), t(17, 2), t(18, 1)]) expect(isAdjacentToCabinet(office, tile), JSON.stringify(tile)).toBe(true);
+    for (const tile of [t(15, 2), t(14, 1), t(18, 2), office.spawn]) expect(isAdjacentToCabinet(office, tile), JSON.stringify(tile)).toBe(false);
+  });
+
+  it('no tile the player can stand on opens both', () => {
+    for (let y = 0; y < OFFICE_HEIGHT; y++) {
+      for (let x = 0; x < OFFICE_WIDTH; x++) {
+        if (tileAt(office, t(x, y))?.solid) continue;
+        expect(isAdjacentToFile(office, t(x, y)) && isAdjacentToCabinet(office, t(x, y)), `${x},${y}`).toBe(false);
+      }
     }
   });
 });

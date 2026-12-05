@@ -1,7 +1,9 @@
 import { describe as group, expect, it } from 'vitest';
-import { FAKE_KEY, KEYED_DESCRIPTION_SHOWN } from '../../../../fixtures/hook-payloads.ts';
+import { DEMO_HOME, FAKE_KEY, GROK_COMMAND, KEYED_DESCRIPTION_SHOWN } from '../../../../fixtures/hook-payloads.ts';
+import { formatFindMeLine } from '../../../../src/shared/find-me-log.ts';
 import { hookPayloadToPixelEvent } from '../../../../src/shared/model-detector.ts';
 import { OFFICE_ROWS, parseOffice } from '../../../../src/shared/office.ts';
+import { applyPixelEvent, createOfficeMachine, drainCalls } from '../../../../src/shared/state-machine.ts';
 import type { OfficeStateDump } from '../../../../src/shared/types.ts';
 import { createWorld, dumpState } from '../../../../src/shared/world.ts';
 import { AGY_DESCRIPTION, GROK_DESCRIPTION, HOOK_PAYLOADS, UsageError, WAIT_STATE_MS, completeJsonLines, holds, parseAction, parseActions, parseCondition, splitArgs, valueAt } from './actions.ts';
@@ -107,6 +109,10 @@ group('emit-hook payloads', () => {
     ['grok-search', 'PreToolUse', 'grok'],
     ['subagent-start', 'SubagentStart', 'sonnet'],
     ['subagent-stop', 'SubagentStop', 'sonnet'],
+    ['opus-stop', 'Stop', 'opus'],
+    ['grok-call', 'PreToolUse', 'grok'],
+    ['grok-done', 'PostToolUse', 'grok'],
+    ['idle-prompt', 'Notification', 'opus'],
   ] as const)('%s is a %s for %s', (name, hook, model) => {
     expect(event(name)).toMatchObject({ event: hook, detected_model: model });
   });
@@ -118,6 +124,30 @@ group('emit-hook payloads', () => {
 
   it('subagent-launched carries the model the subagent really runs', () => {
     expect(event('subagent-launched')).toMatchObject({ event: 'PostToolUse', launched_agent_id: 'agent-verify-1', resolved_model: 'claude-sonnet-5' });
+  });
+
+  it('grok-call and grok-done carry the raw grok command, so a run can prove it never reaches the card or the log', () => {
+    expect(HOOK_PAYLOADS['grok-call']).toMatchObject({ tool_input: { command: GROK_COMMAND } });
+    expect(HOOK_PAYLOADS['grok-done']).toMatchObject({ tool_input: { command: GROK_COMMAND }, tool_use_id: HOOK_PAYLOADS['grok-call'].tool_use_id });
+    expect(GROK_COMMAND).toMatch(/^grok -p /);
+  });
+
+  /** The AI 找我 log lines a run of these payloads would write, one second apart. */
+  const logLines = (...names: (keyof typeof HOOK_PAYLOADS)[]) => {
+    const m = createOfficeMachine();
+    names.forEach((name, i) => applyPixelEvent(m, hookPayloadToPixelEvent(HOOK_PAYLOADS[name], new Date(Date.UTC(2026, 11, 5, 0, 0, i)), DEMO_HOME)!));
+    return drainCalls(m).map((c) => formatFindMeLine(c, DEMO_HOME));
+  };
+
+  it('grok-call then grok-done brings Grok over at Tier 2 with its description, never its command', () => {
+    const lines = logLines('grok-call', 'grok-done');
+    expect(lines.map((l) => JSON.parse(l))).toMatchObject([{ model: 'grok', tier: 2, reason: 'delegate_done', summary: GROK_DESCRIPTION }]);
+    expect(lines.join(' ')).not.toMatch(/grok -p|sk-test/);
+  });
+
+  it('opus-stop then idle-prompt brings Opus over once', () => {
+    expect(logLines('opus-stop', 'idle-prompt').map((l) => JSON.parse(l))).toMatchObject([{ model: 'opus', tier: 1, reason: 'opus_stop' }]);
+    expect(logLines('idle-prompt').map((l) => JSON.parse(l))).toMatchObject([{ model: 'opus', tier: 1, reason: 'waiting_user', summary: '等你回覆' }]);
   });
 
   it('no payload leaks the fake key once converted', () => {

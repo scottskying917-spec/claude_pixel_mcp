@@ -4,7 +4,11 @@ under the Creative Commons Attribution 4.0 International License (CC BY 4.0):
 https://creativecommons.org/licenses/by/4.0/
 
 The code that builds the sprite sheets is under the MIT License in the root
-LICENSE file. The full text of CC BY 4.0 follows.
+LICENSE file.
+
+The sound assets/sfx/find-me.wav is not art from this folder: scripts/build-sfx.ts
+synthesizes it from code alone, with no recorded samples, and it is under the
+MIT License in the root LICENSE file like that script. The full text of CC BY 4.0 follows.
 
 -----------------------------------------------------------------------
 

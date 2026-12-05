@@ -11,4 +11,4 @@ because `scripts/emit.ts` writes to the data dir.
 | `agy-models.txt` | `agy models` | Gemini models, then six `claude-*` models (Opus and Sonnet 5.5, low to high) |
 | `STATE.md` | a project's `.ai/STATE.md` | Grok exhausted |
 | `events.jsonl` | the office's event log | a short session: a Neon call, a subagent, a notification |
-| `cabinet/` | `~/.claude/` | a `CLAUDE.md` and two skills |
+| `cabinet/` | `~/.claude/` and a project (M3 D8 isolated layout) | a `CLAUDE.md` and two skills; `project/` with a `CLAUDE.md`, a `.claude/CLAUDE.md` and the skill `demo-deploy`; `plugins/installed_plugins.json` installing `demo-toolkit` by a relative path, whose skill `demo-lint` has the body marker `SECRET_PLUGIN_BODY_MUST_NOT_APPEAR` |

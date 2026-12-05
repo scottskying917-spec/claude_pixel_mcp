@@ -53,7 +53,13 @@ export function inspectPopup(office: Office, world: World, nowMs: number): Popup
   };
 }
 
+const nextTo = (a: Tile, b: Tile) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y) === 1;
+
 /** On one of the four tiles next to the terminal, where Enter or Space opens the model switch menu. */
-export function isAdjacentToTerminal(office: Office, player: Tile): boolean {
-  return Math.abs(player.x - office.terminal.x) + Math.abs(player.y - office.terminal.y) === 1;
-}
+export const isAdjacentToTerminal = (office: Office, player: Tile): boolean => nextTo(player, office.terminal);
+
+/** Next to the file icon, where Enter or Space opens the AI 找我 log. */
+export const isAdjacentToFile = (office: Office, player: Tile): boolean => nextTo(player, office.file);
+
+/** Next to a cabinet tile, where Enter or Space opens the file cabinet. The map keeps these apart from the file icon's. */
+export const isAdjacentToCabinet = (office: Office, player: Tile): boolean => office.cabinet.some((tile) => nextTo(player, tile));
