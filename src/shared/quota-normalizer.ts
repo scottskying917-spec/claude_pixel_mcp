@@ -3,7 +3,7 @@
  * Claude reports percent used, agy reports the fraction left, Grok only says "exhausted until".
  */
 import { findAgyGroup, type AgyUsage, type QuotaLine, type StatuslineState } from './formats.ts';
-import type { ModelId, NormalizedQuota, QuotaStatus, QuotaWindow } from './types.ts';
+import type { ControllerId, ModelId, NormalizedQuota, QuotaStatus, QuotaWindow } from './types.ts';
 
 /** Older Claude statusline data is gray, never reused (plan 4.5). */
 export const STATUSLINE_STALE_MS = 10 * 60_000;
@@ -58,17 +58,25 @@ export function normalizeClaudeQuota(statusline: StatuslineState | null, nowMs: 
 const neverUsed = (iso: string) => new Date(iso).getUTCFullYear() === 1970;
 
 /**
- * Neon and Hydrogen share agy's Gemini group: `remaining_fraction` is already the share left.
- * The group is found by its description, never its name, and the Claude group is never read here.
+ * The first agy group whose description names one of `models`, found by description and never by name.
+ * `remaining_fraction` is already the share left.
  */
-export function normalizeGeminiQuota(usage: QuotaInputs['agyUsage'], nowMs: number): NormalizedQuota {
+function normalizeAgyGroup(usage: QuotaInputs['agyUsage'], models: readonly string[], nowMs: number): NormalizedQuota {
   if (!usage || nowMs - usage.fetchedAtMs > AGY_STALE_MS) return UNKNOWN_QUOTA;
-  const group = findAgyGroup(usage.data, 'Gemini 4 Neon') ?? findAgyGroup(usage.data, 'Gemini 4 Hydrogen');
+  const group = models.map((model) => findAgyGroup(usage.data, model)).find((g) => g !== undefined);
   const readings = (group?.buckets ?? [])
     .filter((b) => !neverUsed(b.reset_time) && (b.window === '5h' || b.window === 'weekly'))
     .map((b) => ({ window: b.window as QuotaWindow, remainingPct: clampPct(b.remaining_fraction * 100), resetsAtEpochMs: Date.parse(b.reset_time) }));
   return tightest(readings);
 }
+
+/** Neon and Hydrogen share agy's Gemini group. */
+export const normalizeGeminiQuota = (usage: QuotaInputs['agyUsage'], nowMs: number): NormalizedQuota =>
+  normalizeAgyGroup(usage, ['Gemini 4 Neon', 'Gemini 4 Hydrogen'], nowMs);
+
+/** Opus while agy is the controller: agy's "Claude and GPT models" group (plan 4.5, M5 rule). */
+export const normalizeAgyClaudeQuota = (usage: QuotaInputs['agyUsage'], nowMs: number): NormalizedQuota =>
+  normalizeAgyGroup(usage, ['Claude Opus'], nowMs);
 
 /**
  * Grok has no usage API. A `grok*` line in STATE.md's 額度 block whose reset is still ahead means exhausted;
@@ -81,11 +89,15 @@ export function normalizeGrokQuota(stateQuota: QuotaLine[] | null, nowMs: number
   return { status: 'exhausted', remainingPct: 0, bottleneckWindow: 'state_md', resetsAtEpochMs: Math.max(...resets) };
 }
 
-/** One quota per creature. Opus and Sonnet share one object, and so do Neon and Hydrogen. */
-export function normalizeAllQuotas(inputs: QuotaInputs, nowMs: number): Readonly<Record<ModelId, NormalizedQuota>> {
+/**
+ * One quota per creature. Neon and Hydrogen share one object. Sonnet always reads the statusline; Opus does too
+ * under Claude Code, and reads agy's Claude group while agy is the controller (D1).
+ */
+export function normalizeAllQuotas(inputs: QuotaInputs, nowMs: number, controller: ControllerId = 'claude'): Readonly<Record<ModelId, NormalizedQuota>> {
   const claude = normalizeClaudeQuota(inputs.statusline, nowMs);
   const gemini = normalizeGeminiQuota(inputs.agyUsage, nowMs);
-  return { opus: claude, sonnet: claude, neon: gemini, hydrogen: gemini, grok: normalizeGrokQuota(inputs.stateQuota, nowMs) };
+  const opus = controller === 'claude' ? claude : normalizeAgyClaudeQuota(inputs.agyUsage, nowMs);
+  return { opus, sonnet: claude, neon: gemini, hydrogen: gemini, grok: normalizeGrokQuota(inputs.stateQuota, nowMs) };
 }
 
 /** Whole seconds until an exhausted quota resets; null when not exhausted or already past. */

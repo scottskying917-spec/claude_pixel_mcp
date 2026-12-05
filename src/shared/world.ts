@@ -1,6 +1,16 @@
 import { tileAt, type Office } from './office.ts';
 import { buildOfficeSnapshot, createOfficeMachine, fixedInstanceId } from './state-machine.ts';
-import { QUOTA_COLOR, type CreatureSnapshot, type Facing, type OfficeSnapshot, type OfficeStateDump, type PopupDump, type Tile } from './types.ts';
+import {
+  QUOTA_COLOR,
+  type ControllerId,
+  type CreatureSnapshot,
+  type Facing,
+  type ModelMenuDump,
+  type OfficeSnapshot,
+  type OfficeStateDump,
+  type PopupDump,
+  type Tile,
+} from './types.ts';
 
 export const STEP_MS = 200;
 export const WALK_SEQUENCE = [0, 1, 0, 2] as const;
@@ -22,15 +32,20 @@ export interface World {
   creatures: Creature[];
   popup: PopupDump | null;
   snapshotSeq: number;
+  controller: ControllerId;
+  modelMenu: ModelMenuDump | null;
 }
 
 /** Everyone at their seat, idle, quota unknown: what an empty office machine reports. */
 export function createWorld(office: Office): World {
+  const empty = buildOfficeSnapshot(createOfficeMachine(), 0);
   return {
     player: { tile: { ...office.spawn }, facing: 'down', moving: false, walkMs: 0 },
-    creatures: buildOfficeSnapshot(createOfficeMachine(), 0).creatures.map((c) => ({ ...c, tile: { ...office.seats[c.id] }, facing: 'down' })),
+    creatures: empty.creatures.map((c) => ({ ...c, tile: { ...office.seats[c.id] }, facing: 'down' })),
     popup: null,
     snapshotSeq: 0,
+    controller: empty.controller,
+    modelMenu: null,
   };
 }
 
@@ -47,6 +62,7 @@ export function applySnapshot(world: World, snapshot: OfficeSnapshot): void {
     const shown = (creature.id === 'sonnet' && subagent) || byInstance.get(fixedInstanceId(creature.id));
     if (shown) Object.assign(creature, shown);
   }
+  world.controller = snapshot.controller;
   world.snapshotSeq = snapshot.seq;
 }
 
@@ -93,5 +109,7 @@ export function dumpState(world: World): OfficeStateDump {
     })),
     popup: world.popup && { ...world.popup },
     snapshotSeq: world.snapshotSeq,
+    controller: world.controller,
+    modelMenu: world.modelMenu && { ...world.modelMenu, options: [...world.modelMenu.options] },
   };
 }

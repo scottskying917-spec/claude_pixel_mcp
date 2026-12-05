@@ -43,6 +43,12 @@ describe('parseOffice on the shipped map', () => {
     const neighbours = [-1, 1].map((dx) => tileAt(office, { x: fileX + dx, y: fileY })?.kind);
     expect(neighbours).toContain('cabinet');
   });
+
+  it('has one solid terminal at (12,12), beside the walk from spawn to the door', () => {
+    expect(office.terminal).toEqual({ x: 12, y: 12 });
+    expect(tileAt(office, office.terminal)).toMatchObject({ kind: 'terminal', solid: true });
+    expect(OFFICE_ROWS.join('').split('T')).toHaveLength(2);
+  });
 });
 
 describe('parseOffice rejects bad maps', () => {
@@ -54,6 +60,8 @@ describe('parseOffice rejects bad maps', () => {
     ['a second seat for one model', replaceAt(OFFICE_ROWS, 3, 8, 'o')],
     ['no spawn', OFFICE_ROWS.map((row) => row.replace('@', '.'))],
     ['two spawns', replaceAt(OFFICE_ROWS, 3, 8, '@')],
+    ['no terminal', OFFICE_ROWS.map((row) => row.replace('T', '.'))],
+    ['two terminals', replaceAt(OFFICE_ROWS, 3, 8, 'T')],
   ])('%s', (_, rows) => {
     expect(() => parseOffice(rows)).toThrow(OfficeMapError);
   });

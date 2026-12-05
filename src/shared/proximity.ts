@@ -54,3 +54,8 @@ export function inspectPopup(office: Office, world: World, nowMs: number): Popup
     lastResult: c.history.at(-1) ?? null,
   };
 }
+
+/** On one of the four tiles next to the terminal, where Enter or Space opens the model switch menu. */
+export function isAdjacentToTerminal(office: Office, player: Tile): boolean {
+  return Math.abs(player.x - office.terminal.x) + Math.abs(player.y - office.terminal.y) === 1;
+}

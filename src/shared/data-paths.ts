@@ -38,6 +38,8 @@ export interface DataPaths {
   dataDir: string | null;
   /** `state` is null in default mode without a project. `cabinet` is a directory. */
   sources: Readonly<Record<DataSourceId, string | null>>;
+  /** `agy models` output: the fixture in isolated mode, else the app's cache of the last good run. Not a doctor source. */
+  agyModels: string;
 }
 
 /** Where each source lives. Pure: no fs access. Isolated mode never points outside `dataDir`. */
@@ -53,6 +55,7 @@ export function resolveDataPaths({ dataDir, homeDir, userDataDir, projectDir }: 
         state: join(dataDir, 'STATE.md'),
         cabinet: join(dataDir, 'cabinet'),
       },
+      agyModels: join(dataDir, 'agy-models.txt'),
     };
   }
   return {
@@ -65,6 +68,7 @@ export function resolveDataPaths({ dataDir, homeDir, userDataDir, projectDir }: 
       state: projectDir ? join(projectDir, '.ai', 'STATE.md') : null,
       cabinet: join(homeDir, '.claude'),
     },
+    agyModels: join(userDataDir, 'agy-models.txt'),
   };
 }
 

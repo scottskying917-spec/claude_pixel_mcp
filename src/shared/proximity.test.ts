@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { OFFICE_ROWS, parseOffice } from './office.ts';
-import { findNearbyWorkingCreature, inspectPopup } from './proximity.ts';
+import { findNearbyWorkingCreature, inspectPopup, isAdjacentToTerminal } from './proximity.ts';
 import type { ActivityState, Facing, ModelId, Tile } from './types.ts';
 import { createWorld, type World } from './world.ts';
 
@@ -97,5 +97,21 @@ describe('inspectPopup', () => {
   it('is null away from busy creatures, and has no elapsed time or result before any', () => {
     expect(inspectPopup(office, standAt(front, 'up', {}), T0)).toBeNull();
     expect(inspectPopup(office, standAt(front, 'up', { sonnet: 'working' }), T0)).toMatchObject({ elapsedSec: null, lastResult: null });
+  });
+});
+
+describe('isAdjacentToTerminal', () => {
+  const { x, y } = office.terminal;
+
+  it('is true on each of the four tiles next to the terminal', () => {
+    for (const tile of [{ x, y: y - 1 }, { x: x - 1, y }, { x: x + 1, y }, { x, y: y + 1 }]) {
+      expect(isAdjacentToTerminal(office, tile), JSON.stringify(tile)).toBe(true);
+    }
+  });
+
+  it('is false diagonally, two tiles away, on the terminal itself, and at spawn', () => {
+    for (const tile of [{ x: x - 1, y: y - 1 }, { x: x + 1, y: y - 1 }, { x, y: y - 2 }, { x: x - 2, y }, { x, y }, office.spawn]) {
+      expect(isAdjacentToTerminal(office, tile), JSON.stringify(tile)).toBe(false);
+    }
   });
 });

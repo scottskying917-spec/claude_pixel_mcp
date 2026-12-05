@@ -5,7 +5,7 @@ export const OFFICE_HEIGHT = 14;
 export const TILE_SIZE = 16;
 
 export type TileDef =
-  | { kind: 'wall' | 'floor' | 'door' | 'spawn' | 'desk' | 'pantry_counter' | 'pantry_floor' | 'cabinet' | 'file'; solid: boolean; color: number }
+  | { kind: 'wall' | 'floor' | 'door' | 'spawn' | 'desk' | 'pantry_counter' | 'pantry_floor' | 'cabinet' | 'file' | 'terminal'; solid: boolean; color: number }
   | { kind: 'seat'; model: ModelId; solid: false; color: number };
 
 const SEAT_COLOR = 0x8a6a4a;
@@ -21,6 +21,7 @@ export const TILES: Readonly<Record<string, TileDef>> = {
   ',': { kind: 'pantry_floor', solid: false, color: 0xc4d6d9 },
   C: { kind: 'cabinet', solid: true, color: 0x5d6470 },
   f: { kind: 'file', solid: true, color: 0xf2d16b },
+  T: { kind: 'terminal', solid: true, color: 0x3b6e8c },
   o: { kind: 'seat', model: 'opus', solid: false, color: SEAT_COLOR },
   n: { kind: 'seat', model: 'neon', solid: false, color: SEAT_COLOR },
   h: { kind: 'seat', model: 'hydrogen', solid: false, color: SEAT_COLOR },
@@ -28,7 +29,7 @@ export const TILES: Readonly<Record<string, TileDef>> = {
   s: { kind: 'seat', model: 'sonnet', solid: false, color: SEAT_COLOR },
 };
 
-/** Pantry top left, file icon and cabinet top right, five desks with a seat behind each, door at the bottom. */
+/** Pantry top left, file icon and cabinet top right, five desks with a seat behind each, door at the bottom, the model switch terminal beside it. */
 export const OFFICE_ROWS: readonly string[] = [
   '####################',
   '#KKKK..........fCC.#',
@@ -42,7 +43,7 @@ export const OFFICE_ROWS: readonly string[] = [
   '#..................#',
   '#..................#',
   '#........@.........#',
-  '#..................#',
+  '#...........T......#',
   '#########dd#########',
 ];
 
@@ -50,30 +51,35 @@ export interface Office {
   rows: readonly string[];
   spawn: Tile;
   seats: Readonly<Record<ModelId, Tile>>;
+  /** Standing next to it opens the model switch menu. */
+  terminal: Tile;
 }
 
 export class OfficeMapError extends Error {}
 
 export function parseOffice(rows: readonly string[]): Office {
   if (rows.length !== OFFICE_HEIGHT) throw new OfficeMapError(`expected ${OFFICE_HEIGHT} rows, got ${rows.length}`);
-  const spawns: Tile[] = [];
+  /** The tiles a map must have exactly one of. */
+  const unique: Record<'spawn' | 'terminal', Tile[]> = { spawn: [], terminal: [] };
   const seats: Partial<Record<ModelId, Tile>> = {};
   rows.forEach((row, y) => {
     if (row.length !== OFFICE_WIDTH) throw new OfficeMapError(`row ${y}: expected ${OFFICE_WIDTH} columns, got ${row.length}`);
     [...row].forEach((ch, x) => {
       const def = TILES[ch];
       if (!def) throw new OfficeMapError(`row ${y} column ${x}: unknown tile '${ch}'`);
-      if (def.kind === 'spawn') spawns.push({ x, y });
+      if (def.kind === 'spawn' || def.kind === 'terminal') unique[def.kind].push({ x, y });
       if (def.kind === 'seat') {
         if (seats[def.model]) throw new OfficeMapError(`second seat for ${def.model} at ${x},${y}`);
         seats[def.model] = { x, y };
       }
     });
   });
-  if (spawns.length !== 1) throw new OfficeMapError(`expected 1 player spawn, got ${spawns.length}`);
+  for (const [kind, tiles] of Object.entries(unique)) {
+    if (tiles.length !== 1) throw new OfficeMapError(`expected 1 ${kind}, got ${tiles.length}`);
+  }
   const missing = MODEL_IDS.filter((id) => !seats[id]);
   if (missing.length) throw new OfficeMapError(`no seat for ${missing.join(', ')}`);
-  return { rows, spawn: spawns[0], seats: seats as Record<ModelId, Tile> };
+  return { rows, spawn: unique.spawn[0], seats: seats as Record<ModelId, Tile>, terminal: unique.terminal[0] };
 }
 
 /** The tile definition at a position, or undefined outside the map. */

@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { DEMO_HOME, permissionRequest, stop, subagentStart, subagentStop } from '../../fixtures/hook-payloads.ts';
 import { hookPayloadToPixelEvent } from './model-detector.ts';
 import { OFFICE_ROWS, parseOffice } from './office.ts';
-import { applyPixelEvent, buildOfficeSnapshot, createOfficeMachine, setQuotas } from './state-machine.ts';
+import type { QuotaInputs } from './quota-normalizer.ts';
+import { applyPixelEvent, buildOfficeSnapshot, createOfficeMachine, setController, setQuotas } from './state-machine.ts';
 import type { Tile } from './types.ts';
 import { applySnapshot, createWorld, dumpState, isWalkable, stepTarget, walkFrame } from './world.ts';
 
 const office = parseOffice(OFFICE_ROWS);
+const NO_QUOTA_INPUTS: QuotaInputs = { statusline: null, agyUsage: null, stateQuota: null };
 const find = (ch: string): Tile => {
   const y = OFFICE_ROWS.findIndex((row) => row.includes(ch));
   return { x: OFFICE_ROWS[y].indexOf(ch), y };
@@ -17,8 +19,8 @@ describe('isWalkable', () => {
     for (const ch of ['.', '@', 'd', ',', 'o']) expect(isWalkable(office, find(ch), []), ch).toBe(true);
   });
 
-  it('blocks walls, desks, the pantry counter, the cabinet, and the file icon', () => {
-    for (const ch of ['#', 'D', 'K', 'C', 'f']) expect(isWalkable(office, find(ch), []), ch).toBe(false);
+  it('blocks walls, desks, the pantry counter, the cabinet, the file icon, and the terminal', () => {
+    for (const ch of ['#', 'D', 'K', 'C', 'f', 'T']) expect(isWalkable(office, find(ch), []), ch).toBe(false);
   });
 
   it('blocks tiles outside the map', () => {
@@ -48,6 +50,8 @@ describe('createWorld', () => {
     ]);
     expect(state.popup).toBeNull();
     expect(state.snapshotSeq).toBe(0);
+    expect(state.controller).toBe('claude');
+    expect(state.modelMenu).toBeNull();
   });
 });
 
@@ -104,6 +108,28 @@ describe('applySnapshot', () => {
     applySnapshot(world, buildOfficeSnapshot(machine, T0 + 5_000));
     applySnapshot(world, old);
     expect(dumpState(world).creatures[0].state).toBe('idle');
+  });
+
+  it('carries the controller, and an older snapshot never brings the previous one back', () => {
+    const world = createWorld(office);
+    const machine = createOfficeMachine();
+    const old = buildOfficeSnapshot(machine, T0);
+    setController(machine, 'agy:claude-opus-5-5-high', NO_QUOTA_INPUTS, T0);
+    applySnapshot(world, buildOfficeSnapshot(machine, T0 + 1_000));
+    expect(dumpState(world).controller).toBe('agy:claude-opus-5-5-high');
+    applySnapshot(world, old);
+    expect(dumpState(world).controller).toBe('agy:claude-opus-5-5-high');
+  });
+});
+
+describe('dumpState modelMenu', () => {
+  it('reports the open menu as a copy the caller cannot change the world through', () => {
+    const world = createWorld(office);
+    world.modelMenu = { open: true, selectedIndex: 1, selectedController: 'agy:claude-opus-5-5-high', options: ['claude', 'agy:claude-opus-5-5-high'], busy: false, error: null };
+    const dump = dumpState(world);
+    expect(dump.modelMenu).toEqual(world.modelMenu);
+    dump.modelMenu!.options.push('claude');
+    expect(world.modelMenu.options).toHaveLength(2);
   });
 });
 

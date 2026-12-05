@@ -4,7 +4,9 @@ import { parseAgyUsage, parseStateQuota, parseStatusline, type AgyUsage, type St
 import {
   AGY_STALE_MS,
   STATUSLINE_STALE_MS,
+  UNKNOWN_QUOTA,
   countdownSec,
+  normalizeAgyClaudeQuota,
   normalizeAllQuotas,
   normalizeClaudeQuota,
   normalizeGeminiQuota,
@@ -177,5 +179,80 @@ describe('review fixes (M2-U1)', () => {
     for (const data of [agy(0, 0), flipped]) {
       expect(normalizeGeminiQuota({ data, fetchedAtMs: NOW }, NOW)).toMatchObject({ status: 'exhausted', bottleneckWindow: 'weekly', resetsAtEpochMs: Date.parse('2026-12-09T02:00:00Z') });
     }
+  });
+});
+
+/** agy usage with only the Claude group, named oddly so a match on `name` would miss it. */
+function agyClaude(buckets: { window: string; left: number; reset: string }[]): AgyUsage {
+  return {
+    status: 'SUCCESS',
+    command: {
+      name: 'usage',
+      data: {
+        groups: [
+          {
+            name: 'Group 2',
+            description: 'Models within this group: Claude Opus 5.5, Claude Sonnet 5, GPT-6',
+            buckets: buckets.map((b, i) => ({ id: `c-${i}`, window: b.window, remaining_fraction: b.left, reset_time: b.reset })),
+          },
+        ],
+      },
+    },
+  };
+}
+
+describe('normalizeAgyClaudeQuota', () => {
+  const reset5h = '2026-12-04T03:00:00Z';
+
+  it("reads agy's Claude group by its description and takes the tighter window", () => {
+    const usage = agyClaude([
+      { window: 'weekly', left: 0.6, reset: '2026-12-09T02:00:00Z' },
+      { window: '5h', left: 0.25, reset: reset5h },
+    ]);
+    expect(normalizeAgyClaudeQuota({ data: usage, fetchedAtMs: NOW }, NOW)).toEqual({ status: 'ok', remainingPct: 25, bottleneckWindow: '5h', resetsAtEpochMs: Date.parse(reset5h) });
+    expect(normalizeAgyClaudeQuota({ data: agyClaude([{ window: '5h', left: 0, reset: reset5h }]), fetchedAtMs: NOW }, NOW).status).toBe('exhausted');
+  });
+
+  it('reads a 1970 reset as no data, never as 100% (the demo fixture has only those)', () => {
+    expect(normalizeAgyClaudeQuota({ data: parseAgyUsage(demo('agy-usage.json')), fetchedAtMs: NOW }, NOW)).toEqual(UNKNOWN_QUOTA);
+    const mixed = agyClaude([
+      { window: 'weekly', left: 1, reset: '1970-01-01T00:00:00Z' },
+      { window: '5h', left: 0.5, reset: reset5h },
+    ]);
+    expect(normalizeAgyClaudeQuota({ data: mixed, fetchedAtMs: NOW }, NOW)).toMatchObject({ remainingPct: 50, bottleneckWindow: '5h' });
+  });
+
+  it('is unknown when the data is stale, missing, or has no Claude group', () => {
+    const usage = agyClaude([{ window: '5h', left: 0.5, reset: reset5h }]);
+    expect(normalizeAgyClaudeQuota({ data: usage, fetchedAtMs: NOW - AGY_STALE_MS - 1 }, NOW)).toEqual(UNKNOWN_QUOTA);
+    expect(normalizeAgyClaudeQuota({ data: usage, fetchedAtMs: NOW - AGY_STALE_MS }, NOW).status).toBe('ok');
+    expect(normalizeAgyClaudeQuota(null, NOW)).toEqual(UNKNOWN_QUOTA);
+    const geminiOnly = agy(0.5, 0.5);
+    geminiOnly.command.data.groups = geminiOnly.command.data.groups.filter((g) => !g.description.includes('Claude'));
+    expect(normalizeAgyClaudeQuota({ data: geminiOnly, fetchedAtMs: NOW }, NOW)).toEqual(UNKNOWN_QUOTA);
+  });
+});
+
+describe('normalizeAllQuotas with a controller (D1)', () => {
+  // agy() holds a Claude group at 0% left until 02:00, and a Gemini group at 50%.
+  const inputs = { statusline: statusline(20, 30), agyUsage: { data: agy(0.5, 0.5), fetchedAtMs: NOW }, stateQuota: [] };
+
+  it("moves only Opus to agy's Claude group while agy is the controller, and back for Claude Code", () => {
+    const claude = normalizeAllQuotas(inputs, NOW);
+    const agyOpus = normalizeAllQuotas(inputs, NOW, 'agy:claude-opus-5-5-high');
+    const back = normalizeAllQuotas(inputs, NOW, 'claude');
+
+    expect(claude.opus).toMatchObject({ status: 'ok', remainingPct: 70 });
+    expect(agyOpus.opus).toMatchObject({ status: 'exhausted', remainingPct: 0, resetsAtEpochMs: Date.parse('2026-12-04T02:00:00Z') });
+    expect(agyOpus.sonnet).toMatchObject({ status: 'ok', remainingPct: 70 });
+    expect(agyOpus.neon).toEqual(claude.neon);
+    expect(agyOpus.grok).toEqual(claude.grok);
+    expect(back).toEqual(claude);
+  });
+
+  it('shows Opus gray under agy when agy has no Claude data, even with statusline quota left', () => {
+    const fixture = { statusline: statusline(20, 30), agyUsage: { data: parseAgyUsage(demo('agy-usage.json')), fetchedAtMs: NOW }, stateQuota: [] };
+    expect(QUOTA_COLOR[normalizeAllQuotas(fixture, NOW, 'agy:claude-sonnet-5-5-high').opus.status]).toBe('gray');
+    expect(QUOTA_COLOR[normalizeAllQuotas(fixture, NOW, 'claude').opus.status]).toBe('normal');
   });
 });

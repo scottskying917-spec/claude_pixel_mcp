@@ -7,11 +7,12 @@
  */
 import type { PixelEvent, PixelSubagent } from './formats.ts';
 import { AGENT_TOOLS, BASH_TOOLS, isVerifyCommand } from './model-detector.ts';
-import { UNKNOWN_QUOTA, countdownSec } from './quota-normalizer.ts';
+import { UNKNOWN_QUOTA, countdownSec, normalizeAllQuotas, type QuotaInputs } from './quota-normalizer.ts';
 import {
   DELEGATE_MODELS,
   MODEL_IDS,
   type ActivityState,
+  type ControllerId,
   type CreatureSnapshot,
   type DelegateModel,
   type ModelId,
@@ -90,6 +91,8 @@ export interface OfficeMachine {
    */
   stoppedSubagents: Map<string, StoppedSubagent>;
   quotas: Readonly<Record<ModelId, NormalizedQuota>>;
+  /** Decides where Opus's quota comes from; change it only through `setController`. */
+  controller: ControllerId;
   /** Grows with every change, so a listener can skip a snapshot it already has. */
   seq: number;
 }
@@ -112,6 +115,7 @@ export function createOfficeMachine(): OfficeMachine {
     backgroundJobs: new Map(),
     stoppedSubagents: new Map(),
     quotas: Object.fromEntries(MODEL_IDS.map((id) => [id, UNKNOWN_QUOTA])) as Record<ModelId, NormalizedQuota>,
+    controller: 'claude',
     seq: 0,
   };
 }
@@ -377,6 +381,12 @@ export function setQuotas(m: OfficeMachine, quotas: Readonly<Record<ModelId, Nor
   m.seq++;
 }
 
+/** Switches the controller and recomputes every quota from `inputs` with it, so Opus's source moves in the same step. */
+export function setController(m: OfficeMachine, controller: ControllerId, inputs: QuotaInputs, nowMs: number): void {
+  m.controller = controller;
+  setQuotas(m, normalizeAllQuotas(inputs, nowMs, controller));
+}
+
 function snapshotOf(c: CreatureRuntime, quota: NormalizedQuota, nowMs: number): CreatureSnapshot {
   const activityState: ActivityState = c.activity?.state ?? 'idle';
   const state = quota.status === 'exhausted' ? 'exhausted' : activityState;
@@ -401,5 +411,10 @@ function snapshotOf(c: CreatureRuntime, quota: NormalizedQuota, nowMs: number): 
 
 /** What the renderer draws. Call `tickTimeouts(nowMs)` first so nothing past its deadline shows as busy. */
 export function buildOfficeSnapshot(m: OfficeMachine, nowMs: number): OfficeSnapshot {
-  return { seq: m.seq, generatedAtMs: nowMs, creatures: [...m.creatures.values()].map((c) => snapshotOf(c, m.quotas[c.id], nowMs)) };
+  return {
+    seq: m.seq,
+    generatedAtMs: nowMs,
+    controller: m.controller,
+    creatures: [...m.creatures.values()].map((c) => snapshotOf(c, m.quotas[c.id], nowMs)),
+  };
 }

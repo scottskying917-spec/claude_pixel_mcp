@@ -45,6 +45,53 @@ export interface NormalizedQuota {
   resetsAtEpochMs: number | null;
 }
 
+
+// ---- Model switch (M2.5) ----
+
+/** Who takes over the work: Claude Code, or agy running one of its `claude-*` models. Parse with `parseControllerId`. */
+export type ControllerId = 'claude' | `agy:${string}`;
+
+/** One `claude-*` line of `agy models`, its id already through the whitelist. */
+export interface AgyModelEntry {
+  id: string;
+  /** Plain text for display. */
+  name: string;
+}
+
+/** One menu row. The CLI and the agy model follow from `controller` (`agyModelOf`). */
+export interface ModelSwitchOption {
+  controller: ControllerId;
+  /** Plain text for display. */
+  label: string;
+}
+
+export type AgyModelsSource = 'live' | 'cache' | 'fixture' | 'unavailable';
+
+/** What the main process gives the renderer to draw the menu. */
+export interface ModelSwitchMenuData {
+  controller: ControllerId;
+  /** Claude Code first, then agy's models in agy's order. */
+  options: ModelSwitchOption[];
+  /** The bound folder's name only, never its full path; null when no project is bound. */
+  projectName: string | null;
+  modelsSource: AgyModelsSource;
+  /** A short note when agy's list could not be read; null otherwise. */
+  warning: string | null;
+}
+
+export type ModelSwitchResult = { ok: true; controller: ControllerId } | { ok: false; error: string };
+
+/** The menu as `window.__pixelOffice.state()` reports it. */
+export interface ModelMenuDump {
+  open: boolean;
+  selectedIndex: number;
+  selectedController: ControllerId | null;
+  options: ControllerId[];
+  /** A switch is under way. */
+  busy: boolean;
+  error: string | null;
+}
+
 // ---- Office snapshot: main process -> renderer ----
 
 export interface TaskHistoryEntry {
@@ -89,6 +136,8 @@ export interface OfficeSnapshot {
   /** Grows with every change. */
   seq: number;
   generatedAtMs: number;
+  /** While agy is the controller, Opus's quota comes from agy's Claude group. */
+  controller: ControllerId;
   /** The five fixed creatures first, then one per live subagent. */
   creatures: CreatureSnapshot[];
 }
@@ -133,4 +182,7 @@ export interface OfficeStateDump {
   popup: PopupDump | null;
   /** The `seq` of the last snapshot applied; 0 before the first. */
   snapshotSeq: number;
+  controller: ControllerId;
+  /** Null when there is no menu to report. */
+  modelMenu: ModelMenuDump | null;
 }

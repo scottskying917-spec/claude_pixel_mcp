@@ -18,7 +18,7 @@ import {
 import type { PixelEvent } from './formats.ts';
 import { hookPayloadToPixelEvent } from './model-detector.ts';
 import { normalizeAllQuotas } from './quota-normalizer.ts';
-import { STOPPED_SUBAGENTS_REMEMBERED, TIMEOUT_MS, applyPixelEvent, buildOfficeSnapshot, completeBackgroundJob, createOfficeMachine, setQuotas, tickTimeouts } from './state-machine.ts';
+import { STOPPED_SUBAGENTS_REMEMBERED, TIMEOUT_MS, applyPixelEvent, buildOfficeSnapshot, completeBackgroundJob, createOfficeMachine, setController, setQuotas, tickTimeouts } from './state-machine.ts';
 import type { CreatureSnapshot, ModelId } from './types.ts';
 
 const T0 = Date.parse('2026-12-04T01:00:00Z');
@@ -507,5 +507,50 @@ describe('verify detection on the full command', () => {
     const old = { ...hookPayloadToPixelEvent(preToolUse('Bash', { command: 'npm test' }, 't1'), new Date(T0), DEMO_HOME)!, is_verify: null };
     applyPixelEvent(o.m, old);
     expect(o.state(SEC, 'opus')).toBe('verifying');
+  });
+});
+
+describe('setController', () => {
+  const inputs = {
+    statusline: { updated_at: new Date(T0).toISOString(), rate_limits: { five_hour: { used_percentage: 30, resets_at: (T0 + 90 * SEC) / 1000 } } },
+    agyUsage: {
+      data: {
+        status: 'SUCCESS',
+        command: {
+          name: 'usage',
+          data: {
+            groups: [
+              {
+                name: 'Claude and GPT models',
+                description: 'Models within this group: Claude Opus 5.5, Claude Sonnet 5, GPT-6',
+                buckets: [{ id: 'c-5h', window: '5h', remaining_fraction: 0, reset_time: new Date(T0 + 90 * SEC).toISOString() }],
+              },
+            ],
+          },
+        },
+      },
+      fetchedAtMs: T0,
+    },
+    stateQuota: [],
+  };
+
+  it('starts on Claude Code', () => {
+    expect(office().snapshot(0).controller).toBe('claude');
+  });
+
+  it("records the controller in the snapshot, bumps seq, and moves Opus's quota with it", () => {
+    const o = office();
+    setQuotas(o.m, normalizeAllQuotas(inputs, T0));
+    const before = o.snapshot(SEC);
+    setController(o.m, 'agy:claude-opus-5-5-high', inputs, T0);
+    const agy = o.snapshot(2 * SEC);
+    expect(agy.seq).toBeGreaterThan(before.seq);
+    expect(agy.controller).toBe('agy:claude-opus-5-5-high');
+    expect(o.creature(2 * SEC, 'opus')).toMatchObject({ state: 'exhausted', quota: { remainingPct: 0 } });
+    expect(o.creature(2 * SEC, 'sonnet')).toMatchObject({ state: 'idle', quota: { remainingPct: 70 } });
+
+    setController(o.m, 'claude', inputs, T0);
+    expect(o.snapshot(3 * SEC).controller).toBe('claude');
+    expect(o.creature(3 * SEC, 'opus')).toMatchObject({ state: 'idle', quota: { remainingPct: 70 } });
   });
 });

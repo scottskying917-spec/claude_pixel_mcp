@@ -102,3 +102,14 @@ describe('expandHome', () => {
     expect(expandHome(displayPath(file, home), home)).toBe(file);
   });
 });
+
+describe('agyModels', () => {
+  it('isolated: the fixture in the data dir; default: the cache in userData', () => {
+    expect(resolveDataPaths({ dataDir, homeDir: home, userDataDir: userData }).agyModels).toBe(join(dataDir, 'agy-models.txt'));
+    expect(resolveDataPaths({ homeDir: home, userDataDir: userData, projectDir: project }).agyModels).toBe(join(userData, 'agy-models.txt'));
+  });
+
+  it('is not a doctor source: the doctor still lists five (e2e/m1-u2 asserts it)', () => {
+    expect(DATA_SOURCE_IDS).toEqual(['statusline', 'agyUsage', 'events', 'state', 'cabinet']);
+  });
+});
