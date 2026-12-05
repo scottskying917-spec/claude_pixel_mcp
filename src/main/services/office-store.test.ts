@@ -56,7 +56,7 @@ function start(paths = isolated(), options: Partial<OfficeStoreOptions> = {}): O
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const event = (fields: Partial<PixelEvent> & Pick<PixelEvent, 'event'>): string =>
-  `${JSON.stringify({ v: 1, ts: iso(Date.now()), source: 'emit', ...fields })}\n`;
+  `${JSON.stringify({ v: 2, ts: iso(Date.now()), source: 'emit', ...fields })}\n`;
 const activity = (model: ModelId, state: string, atMs: number) => event({ event: 'Activity', detected_model: model, state: state as PixelEvent['state'], summary: `${model} task`, ts: iso(atMs) });
 const creature = (s: OfficeSnapshot, id: ModelId) => s.creatures.find((c) => c.instanceId === `model:${id}`)!;
 const latest = () => store!.snapshot();
@@ -205,7 +205,7 @@ describe('controller', () => {
 });
 
 describe('background jobs', () => {
-  const bash = { tool_name: 'Bash', run_in_background: true, detected_model: 'neon' as const, command_preview: 'agy -p [prompt] --model gemini-4-neon-high' };
+  const bash = { tool_name: 'Bash', run_in_background: true, detected_model: 'neon' as const };
   const launch = (outputPath: string) =>
     event({ event: 'PreToolUse', ...bash }) + event({ event: 'PostToolUse', ...bash, background_task_id: 'job-1', background_output_path: outputPath });
 

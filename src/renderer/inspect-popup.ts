@@ -1,6 +1,6 @@
 /**
  * The semi-transparent inspect card over the canvas. It never takes focus or the mouse, and it is built with
- * `textContent` only: the command preview comes from hook payloads.
+ * `textContent` only: its plain task text comes from descriptions in hook payloads.
  */
 import { TILE_SIZE } from '../shared/office.ts';
 import type { PopupDump, Tile } from '../shared/types.ts';

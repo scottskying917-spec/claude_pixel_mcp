@@ -18,7 +18,7 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 /** A minimal events.jsonl line whose summary names it. */
-const line = (name: string) => `${JSON.stringify({ v: 1, ts: '2026-12-04T01:00:00.000Z', source: 'emit', event: 'Activity', summary: name })}\n`;
+const line = (name: string) => `${JSON.stringify({ v: 2, ts: '2026-12-04T01:00:00.000Z', source: 'emit', event: 'Activity', summary: name })}\n`;
 const lines = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => line(`n${from + i}`)).join('');
 const tail = (options: Partial<TailerOptions> = {}) => createEventsTailer({ path, prevPath, settleMs: 5, ...options });
 const names = async (t: ReturnType<typeof tail>) => (await t.read()).map((e) => e.summary);
@@ -55,7 +55,7 @@ describe('events tailer', () => {
   });
 
   it('skips and counts lines that do not parse, CRLF lines parse', async () => {
-    writeFileSync(path, `${line('a')}not json\n{"v":2}\n\n${line('b').replace('\n', '\r\n')}`);
+    writeFileSync(path, `${line('a')}not json\n{"v":99}\n\n${line('b').replace('\n', '\r\n')}`);
     const t = tail();
     expect(await names(t)).toEqual(['a', 'b']);
     expect(t.unparsable).toBe(2);

@@ -1,11 +1,11 @@
 # Inspect card
 
-Walk up to a busy creature and a semi-transparent card opens under the tile in front of its desk. It shows the creature's name and model, its state, the redacted command (or the task), the time it has run, its quota, and its last result. Idle creatures open no card, and walking away closes it. The card never takes focus, so the arrow keys keep working.
+Walk up to a busy creature and a semi-transparent card opens under the tile in front of its desk. It shows the creature's name and model, its state, what it is doing in plain Traditional Chinese, the time it has run, its quota, and its last result. The task line is the call's own `description` (Bash, PowerShell, Agent, Task), sanitized and cut to 40 characters, or a fixed phrase per tool or event. It never shows a command, tool input or raw event name. Idle creatures open no card, and walking away closes it. The card never takes focus, so the arrow keys keep working.
 
 ## Sub-features
 
 - `card-open`: next to a busy creature, or across its desk in a straight line, the card opens. Its lines are exactly what `popupLines` makes of `state().popup`.
-- `card-redacted`: a command holding a key shows `[REDACTED]` in its place, and the key appears nowhere in the card or the state.
+- `card-redacted`: the task line is the call's plain description with its key shown as `[REDACTED]` and its markup as text. No line starts with `$ `, and the command, the key and the raw event name appear nowhere in the card or the state.
 - `card-idle`: an idle creature opens no card.
 - `card-close`: stepping out of reach closes the card.
 
@@ -20,9 +20,9 @@ Preconditions:
 - The baseline from the README holds, with the player on spawn `{x:9,y:11}`. Neon sits on `{8,4}` and Hydrogen on `{11,4}`, so the tiles in front of their desks are `{8,6}` and `{11,6}`.
 
 - **Whole feature.** Run `D app --journey inspect-card`. It prints a `PASS` line per sub-feature and `RESULT PASS`.
-- **Busy Neon.** `emit-hook:agy-neon-key` sends a `PreToolUse(Bash)` payload whose command is `GEMINI_API_KEY=<fake key> agy -p "review the diff" --model gemini-4-neon-high`. Neon's `commandPreview` reads `GEMINI_API_KEY=[REDACTED] agy -p [prompt] --model gemini-4-neon-high`.
+- **Busy Neon.** `emit-hook:agy-neon-key` sends a `PreToolUse(Bash)` payload whose command is `GEMINI_API_KEY=<fake key> agy -p "review the diff" --model gemini-4-neon-high` and whose description is `<b>M2.6</b> 用 <fake key> 跑單元測試`. Neon's `task` reads `<b>M2.6</b> 用 [REDACTED] 跑單元測試`, and the state holds nothing of the command.
 - **Idle Hydrogen.** The player walks right to `x:11`, then up to `{11,6}`, with real arrow-key taps. `state().popup` is null and `#inspect-popup` is hidden. See `NN-idle-no-card.png`.
-- **Open.** The player walks left to `{8,6}`. `popup.instanceId` is `model:neon`, the card is shown, and its line divs equal `popupLines(popup, "Prizu")`: `Prizu · neon`, `工作中`, `$ <the redacted command>`, `已跑 HH:MM:SS`, `額度 ?`, and `上次 逾時 · 執行 agy (gemini-4-neon-high)`. See `NN-neon-card.png`.
+- **Open.** The player walks left to `{8,6}`. `popup.instanceId` is `model:neon`, the card is shown, and its line divs equal `popupLines(popup, "Prizu")`: `Prizu · neon`, `工作中`, `<b>M2.6</b> 用 [REDACTED] 跑單元測試`, `已跑 HH:MM:SS`, `額度 ?`, and `上次 逾時 · Neon：審查卡片白話計畫`. See `NN-neon-card.png`.
 - **Close.** Two taps down to `{8,8}`. `popup` is null and the card is hidden. See `NN-card-closed.png`.
 - **By hand.** Run `D app --do "emit-hook:agy-neon-key wait-state:creature:neon.state=working press:ArrowLeft hold:ArrowUp:1500 wait-state:popup.instanceId=model:neon shot:card"`. One tap left reaches `x:8`, and the held key walks up until the desk stops the player on `{8,6}`.
 - **Proof.** Use `result.json` (the card lines and `state().popup` from one read), `steps.jsonl` (every key with the player before and after), and the three PNGs.
@@ -31,7 +31,7 @@ Preconditions:
 
 - The journey reads the card's DOM and `state().popup` in one `page.evaluate`, so the `已跑` line cannot drift between them. It retries for up to 2 s while the card catches up with the frame that opened it.
 - `額度 ?` is expected: the fixture's agy data is stale, so Neon's quota is unknown. Write `emit:"quota --model neon --remaining 50"` first to see `額度 50%`.
-- The `上次 逾時` line is the fixture's old agy call, which timed out when the events were replayed at start.
+- The `上次 逾時` line is the fixture's agy call, which timed out when the events were replayed at start. The fixture is `v: 2`, so its plain summary shows. A `v: 1` line from before M2.6 never shows its own summary: the office rebuilds a phrase from its fields.
 - The card closes by `hidden`. Its last lines stay in the DOM while it is hidden, so assert `hidden` and `popup`, not empty text.
-- A subagent's card names the model it really runs (`Melo · claude-sonnet-5 · Explore`). `e2e/m2-visuals.spec.ts` covers it; this journey does not.
+- A subagent's card names the model it really runs (`Melo · claude-sonnet-5 · Explore`), and its task line is the description of the Agent call that launched it. `e2e/m2-visuals.spec.ts` covers it; this journey does not.
 - Arrow keys need the office to have the OS focus. A walk that makes no progress fails with the window focus, and on a busy desktop that is environmental: rerun before concluding.

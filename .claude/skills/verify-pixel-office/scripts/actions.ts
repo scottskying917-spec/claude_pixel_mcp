@@ -4,6 +4,7 @@
  */
 import {
   FAKE_KEY,
+  KEYED_DESCRIPTION,
   agentInput,
   agentLaunched,
   permissionRequest,
@@ -101,16 +102,19 @@ export const holds = (state: OfficeStateDump, c: Condition): boolean => {
 
 // ---- Hook payloads for emit-hook ---------------------------------------------------------------
 
-/** The agy call the inspect card shows. The key sits outside the prompt, so secret redaction is what must hide it. */
+/** The agy call the inspect card opens on. Its command never reaches the card; its description, which also carries the key, does, masked. */
 export const KEYED_AGY_COMMAND = `GEMINI_API_KEY=${FAKE_KEY} agy -p "review the diff" --model gemini-4-neon-high`;
 export const VERIFY_AGENT_ID = 'agent-verify-1';
+/** The plain descriptions the calls give, which the office shows as their task. */
+export const AGY_DESCRIPTION = 'Neon：審查這次的 diff';
+export const GROK_DESCRIPTION = 'Grok：查 Phaser 4 的社群反應';
 
 /** Raw Claude Code hook payloads by name, built from the measured shapes in fixtures/hook-payloads.ts. */
 export const HOOK_PAYLOADS = {
   'permission-bash': permissionRequest('Bash', { command: 'rm -rf build' }),
-  'agy-neon': preToolUse('Bash', { command: 'agy -p "review the diff" --model gemini-4-neon-high' }, 'toolu_verify_agy'),
-  'agy-neon-key': preToolUse('Bash', { command: KEYED_AGY_COMMAND }, 'toolu_verify_agy_key'),
-  'grok-search': preToolUse('Bash', { command: 'grok -p "what do people say about Phaser 4"' }, 'toolu_verify_grok'),
+  'agy-neon': preToolUse('Bash', { command: 'agy -p "review the diff" --model gemini-4-neon-high', description: AGY_DESCRIPTION }, 'toolu_verify_agy'),
+  'agy-neon-key': preToolUse('Bash', { command: KEYED_AGY_COMMAND, description: KEYED_DESCRIPTION }, 'toolu_verify_agy_key'),
+  'grok-search': preToolUse('Bash', { command: 'grok -p "what do people say about Phaser 4"', description: GROK_DESCRIPTION }, 'toolu_verify_grok'),
   'subagent-start': subagentStart(VERIFY_AGENT_ID, 'Explore'),
   'subagent-launched': postToolUse('Agent', agentInput('Explore'), 'toolu_verify_agent', agentLaunched(VERIFY_AGENT_ID, 'claude-sonnet-5')),
   'subagent-stop': subagentStop(VERIFY_AGENT_ID, 'Explore'),

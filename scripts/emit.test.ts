@@ -152,7 +152,23 @@ describe('emit events', () => {
     ]);
     expect(added[0]).toMatchObject({ state: 'working', summary: 'X 搜尋：demo' });
     expect(added[1].subagent).toEqual({ agent_id: 'agent-demo-9', agent_type: 'Explore', model: 'opus' });
+    expect([added[1].summary, added[2].summary]).toEqual(['子代理開始工作', '子代理完成工作']);
     expect(added[3].summary).toBe('需要你核准：Bash');
+    for (const line of lines.slice(5)) {
+      expect(JSON.parse(line)).toMatchObject({ v: 2 });
+      expect(JSON.parse(line)).not.toHaveProperty('command_preview');
+    }
+  });
+
+  it('sanitizes --task and --summary like the hook: key, home dir, one line, 40 characters', () => {
+    expect(emit(['activity', '--model', 'neon', '--state', 'working', '--task', `<b>審查</b> 用 ${FAKE_KEY}\n讀 ${dir}\\notes`]).code).toBe(0);
+    expect(emit(['notify', '--model', 'neon', '--summary', '長'.repeat(60)]).code).toBe(0);
+    expect(emit(['activity', '--model', 'grok', '--state', 'working', '--task', '   ']).code).toBe(0);
+    const [task, note, blank] = events().slice(-3).map(parsePixelEvent);
+    expect(task.summary).toBe('<b>審查</b> 用 [REDACTED] 讀 ~\\notes');
+    expect([...note.summary!]).toHaveLength(40);
+    expect(blank.summary).toBeNull();
+    expect(read('events.jsonl')).not.toContain(FAKE_KEY);
   });
 });
 
@@ -179,7 +195,9 @@ describe('emit for M2 replay and staleness', () => {
     expect(emit(['hook'], undefined, JSON.stringify(preToolUse('Bash', command, 'toolu_1'))).code).toBe(0);
     expect(emit(['hook', '--ts', '2026-12-01T00:00:00Z'], undefined, JSON.stringify(postToolUse('Agent', agentInput('Explore'), 'toolu_2', agentLaunched('agent-9', 'claude-sonnet-5')))).code).toBe(0);
     const [pre, post] = events().slice(-2).map(parsePixelEvent);
-    expect(pre).toMatchObject({ source: 'hook', event: 'PreToolUse', tool_name: 'Bash', detected_model: 'neon' });
+    expect(pre).toMatchObject({ v: 2, source: 'hook', event: 'PreToolUse', tool_name: 'Bash', detected_model: 'neon', summary: '執行指令' });
+    expect(post.summary).toBe('審查解析器');
+    expect(read('events.jsonl')).not.toMatch(/agy -p|gemini-4-neon-high/);
     expect(post).toMatchObject({ ts: '2026-12-01T00:00:00.000Z', launched_agent_id: 'agent-9', resolved_model: 'claude-sonnet-5' });
     expect(read('events.jsonl')).not.toContain(FAKE_KEY);
   });

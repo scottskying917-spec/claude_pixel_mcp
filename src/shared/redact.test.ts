@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PREVIEW_MAX_CHARS, redactCommand, redactHome, redactSecrets, redactText } from './redact.ts';
+import { SUMMARY_MAX_CHARS, redactHome, redactSecrets, redactText } from './redact.ts';
 
 const winHome = 'C:\\Users\\demo';
 
@@ -61,46 +61,40 @@ describe('redactText', () => {
     expect(redactText('open C:\\Users\\demo\\proj\\a.ts\n  then\tsave', winHome)).toBe('open ~\\proj\\a.ts then save');
   });
 
-  it(`cuts to ${PREVIEW_MAX_CHARS} characters with a ... ending`, () => {
+  it('removes hidden characters before it looks for secrets and the home dir, so they cannot split one', () => {
+    const out = redactText('key sk-\u200bant-api03-AbCdEfGhIjKlMnOpQrSt at C:\\Users\\d\u00adem\u0007o\\notes', winHome);
+    expect(out).not.toMatch(/sk-ant|AbCdEf|demo/);
+    expect(out).toContain('~\\notes');
+  });
+
+  it(`cuts to ${SUMMARY_MAX_CHARS} characters with a … ending`, () => {
     const out = redactText('x'.repeat(500), winHome);
-    expect(out).toHaveLength(PREVIEW_MAX_CHARS);
-    expect(out.endsWith('...')).toBe(true);
-    expect(redactText('y'.repeat(PREVIEW_MAX_CHARS), winHome)).toBe('y'.repeat(PREVIEW_MAX_CHARS));
+    expect([...out]).toHaveLength(SUMMARY_MAX_CHARS);
+    expect(out.endsWith('…')).toBe(true);
+    expect(redactText('y'.repeat(SUMMARY_MAX_CHARS), winHome)).toBe('y'.repeat(SUMMARY_MAX_CHARS));
+  });
+
+  it('takes another length when asked', () => {
+    expect(redactText('abcdefgh', winHome, 5)).toBe('abcd…');
   });
 
   it('counts characters, not UTF-16 units, so it never splits one', () => {
-    const out = redactText('額度'.repeat(100), winHome);
-    expect([...out]).toHaveLength(PREVIEW_MAX_CHARS);
+    const out = redactText('額度\u{20000}'.repeat(100), winHome);
+    expect([...out]).toHaveLength(SUMMARY_MAX_CHARS);
+    expect(out).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
   });
 
   it('redacts before cutting, so a key on the boundary never leaks half', () => {
-    const out = redactText(`${'a '.repeat(55)}sk-ant-api03-AbCdEfGhIjKlMnOpQrSt`, winHome);
+    const out = redactText(`${'a '.repeat(15)}sk-ant-api03-AbCdEfGhIjKlMnOpQrSt`, winHome);
     expect(out).not.toMatch(/sk-ant/);
   });
-});
 
-describe('redactCommand', () => {
-  it('replaces the agy prompt and keeps the flags after it', () => {
-    const command = 'agy -p "Read C:\\Users\\demo\\secret-plan.md and review it carefully" --model gemini-4-neon-high --mode plan';
-    expect(redactCommand(command, winHome)).toBe('agy -p [prompt] --model gemini-4-neon-high --mode plan');
+  it('drops control and bidi characters and keeps markup as plain text', () => {
+    expect(redactText('跑\u0007測試\u202e\u0000 <b>M2.6</b>\r\n完成', winHome)).toBe('跑測試 <b>M2.6</b> 完成');
   });
 
-  it('replaces prompts in single quotes, with escaped quotes, and after --print', () => {
-    expect(redactCommand("grok -p 'what do people say about x' --format json", winHome)).toBe('grok -p [prompt] --format json');
-    expect(redactCommand('agy --print "say \\"hi\\" twice" --model gemini-4-hydrogen-high', winHome)).toBe(
-      'agy --print [prompt] --model gemini-4-hydrogen-high',
-    );
-    expect(redactCommand('cd C:\\Users\\demo\\proj && claude -p "$(cat .ai/brief.md)"', winHome)).toBe('cd ~\\proj && claude -p [prompt]');
-  });
-
-  it('leaves -p alone for other programs', () => {
-    expect(redactCommand('mkdir -p build/out', winHome)).toBe('mkdir -p build/out');
-  });
-
-  it('still redacts secrets and truncates', () => {
-    const out = redactCommand(`GROK_TOKEN=abc grok -p "${'long '.repeat(100)}" ${'--flag '.repeat(30)}`, winHome);
-    expect(out.startsWith('GROK_TOKEN=[REDACTED] grok -p [prompt] --flag')).toBe(true);
-    expect(out).toHaveLength(PREVIEW_MAX_CHARS);
+  it('reads as empty when only blanks and control characters are left', () => {
+    expect(redactText(' \u0001\t\u200b ', winHome)).toBe('');
   });
 });
 
@@ -118,27 +112,5 @@ describe('review fixes (M2-U1)', () => {
     ['a scheme outside a header', 'curl -H "X-Auth: Token abc123def" x', 'curl -H "X-Auth: Token [REDACTED]" x'],
   ])('hides the whole credential of %s', (_name, input, expected) => {
     expect(redactSecrets(input)).toBe(expected);
-  });
-
-  it.each([
-    ['a quoted Windows path', '"C:\\Users\\demo\\bin\\agy.exe" -p "my secret prompt"', '"~\\bin\\agy.exe" -p [prompt]'],
-    ['an unquoted Windows path', 'C:\\Users\\demo\\bin\\agy.exe -p "my secret prompt" --model gemini-4-neon-high', '~\\bin\\agy.exe -p [prompt] --model gemini-4-neon-high'],
-    ['a forward-slash Windows path', "C:/tools/claude.cmd -p 'my secret prompt'", 'C:/tools/claude.cmd -p [prompt]'],
-    ['a POSIX path', '/usr/local/bin/grok -p "my secret prompt"', '/usr/local/bin/grok -p [prompt]'],
-    ['a .ps1 shim', 'agy.ps1 -p "my secret prompt"', 'agy.ps1 -p [prompt]'],
-    ['a .bat shim', 'grok.bat --print=secretword', 'grok.bat --print=[prompt]'],
-    ['a PowerShell call', '& "C:\\Program Files\\Grok\\grok.exe" -p "my secret prompt"', '& "C:\\Program Files\\Grok\\grok.exe" -p [prompt]'],
-  ])('hides the prompt of a CLI called by %s', (_name, command, expected) => {
-    expect(redactCommand(command, winHome)).toBe(expected);
-  });
-
-  it('touches only the delegate in a chain', () => {
-    expect(redactCommand('mkdir -p out && agy -p "my secret prompt"', winHome)).toBe('mkdir -p out && agy -p [prompt]');
-    expect(redactCommand('agy -p --model gemini-4-neon-high', winHome)).toBe('agy -p --model gemini-4-neon-high');
-  });
-
-  it('never reads a prompt that looks like a print flag as a second flag (round 2)', () => {
-    expect(redactCommand('agy -p "--print=long secret text" --model gemini-4-neon-high', winHome)).toBe('agy -p [prompt] --model gemini-4-neon-high');
-    expect(redactCommand('agy -p "-p" foo', winHome)).toBe('agy -p [prompt] foo');
   });
 });

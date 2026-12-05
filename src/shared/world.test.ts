@@ -40,7 +40,7 @@ describe('createWorld', () => {
   it('puts the player at spawn and the five creatures at their seats, idle and facing down', () => {
     const state = dumpState(createWorld(office));
     expect(state.player).toEqual({ tile: find('@'), facing: 'down', moving: false, frame: 0 });
-    const idle = { state: 'idle', quotaColor: 'gray', remainingPct: null, countdownSec: null, bubble: null, commandPreview: null, task: null, project: null, subagent: null };
+    const idle = { state: 'idle', quotaColor: 'gray', remainingPct: null, countdownSec: null, bubble: null, task: null, project: null, subagent: null };
     expect(state.creatures).toEqual([
       { instanceId: 'model:opus', id: 'opus', tile: find('o'), facing: 'down', ...idle },
       { instanceId: 'model:neon', id: 'neon', tile: find('n'), facing: 'down', ...idle },
@@ -76,7 +76,7 @@ describe('applySnapshot', () => {
     applySnapshot(world, buildOfficeSnapshot(machine, T0 + 30_000));
     const dump = dumpState(world);
     expect(dump.snapshotSeq).toBe(machine.seq);
-    expect(dump.creatures[0]).toMatchObject({ instanceId: 'model:opus', tile: find('o'), facing: 'left', state: 'waiting_user', bubble: '!', commandPreview: 'rm -rf build' });
+    expect(dump.creatures[0]).toMatchObject({ instanceId: 'model:opus', tile: find('o'), facing: 'left', state: 'waiting_user', bubble: '!', task: '等你核准' });
     expect(dump.creatures[3]).toMatchObject({ id: 'grok', state: 'exhausted', quotaColor: 'red', remainingPct: 0, countdownSec: 60 });
   });
 

@@ -102,7 +102,6 @@ export function dumpState(world: World): OfficeStateDump {
       remainingPct: c.quota.remainingPct,
       countdownSec: c.countdownSec,
       bubble: c.bubble,
-      commandPreview: c.commandPreview,
       task: c.task,
       project: c.project,
       subagent: c.subagent && { ...c.subagent },

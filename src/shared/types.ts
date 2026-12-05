@@ -122,10 +122,8 @@ export interface CreatureSnapshot {
   countdownSec: number | null;
   bubble: '!' | null;
   project: string | null;
+  /** What the creature is doing, in plain text (null when idle). Never a command or tool input. */
   task: string | null;
-  /** Redacted, at most 120 characters. */
-  commandPreview: string | null;
-  toolName: string | null;
   startedAtEpochMs: number | null;
   /** Oldest first, at most 5. */
   history: TaskHistoryEntry[];
@@ -149,9 +147,6 @@ export interface PopupDump {
   instanceId: string;
   id: ModelId;
   state: AgentState;
-  commandPreview: string | null;
-  /** The tool the preview came from: only a shell command reads as `$ command`. */
-  toolName: string | null;
   task: string | null;
   elapsedSec: number | null;
   remainingPct: number | null;
@@ -170,7 +165,6 @@ export interface CreatureDump {
   remainingPct: number | null;
   countdownSec: number | null;
   bubble: '!' | null;
-  commandPreview: string | null;
   task: string | null;
   project: string | null;
   subagent: SubagentInfo | null;

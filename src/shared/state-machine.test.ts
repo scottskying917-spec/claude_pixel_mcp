@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AGENT_DESCRIPTION,
   DEMO_HOME,
   agentInput,
   agentLaunched,
@@ -15,7 +16,7 @@ import {
   subagentStart,
   subagentStop,
 } from '../../fixtures/hook-payloads.ts';
-import type { PixelEvent } from './formats.ts';
+import { parsePixelEvent, type PixelEvent } from './formats.ts';
 import { hookPayloadToPixelEvent } from './model-detector.ts';
 import { normalizeAllQuotas } from './quota-normalizer.ts';
 import { STOPPED_SUBAGENTS_REMEMBERED, TIMEOUT_MS, applyPixelEvent, buildOfficeSnapshot, completeBackgroundJob, createOfficeMachine, setController, setQuotas, tickTimeouts } from './state-machine.ts';
@@ -63,13 +64,14 @@ describe('working and verifying (Opus)', () => {
   it('works through a turn and goes idle at Stop, with the task in its history', () => {
     const o = office();
     o.feed(0, preToolUse('Edit', { file_path: `${DEMO_HOME}\\projects\\demo-office\\a.ts` }, 't1'));
-    expect(o.creature(SEC, 'opus')).toMatchObject({ state: 'working', toolName: 'Edit', commandPreview: '~\\projects\\demo-office\\a.ts', project: 'demo-office' });
+    expect(o.creature(SEC, 'opus')).toMatchObject({ state: 'working', task: '修改檔案', project: 'demo-office' });
+    expect(JSON.stringify(o.creature(SEC, 'opus'))).not.toContain('a.ts');
     o.feed(2 * SEC, postToolUse('Edit', {}, 't1', {}));
     expect(o.state(3 * SEC, 'opus')).toBe('working');
     o.feed(4 * SEC, stop());
     const opus = o.creature(5 * SEC, 'opus')!;
     expect(opus.state).toBe('idle');
-    expect(opus.history.at(-1)).toMatchObject({ outcome: 'done', ts: new Date(T0 + 4 * SEC).toISOString() });
+    expect(opus.history.at(-1)).toMatchObject({ summary: '修改檔案', outcome: 'done', ts: new Date(T0 + 4 * SEC).toISOString() });
   });
 
   it('verifies during a test, build or verify command, then works again', () => {
@@ -182,7 +184,7 @@ describe('waiting on the user', () => {
     const o = office();
     o.feed(0, preToolUse('Bash', { command: 'rm -rf build' }, 't1'));
     o.feed(SEC, permissionRequest('Bash', { command: 'rm -rf build' }));
-    expect(o.creature(2 * SEC, 'opus')).toMatchObject({ state: 'waiting_user', bubble: '!', commandPreview: 'rm -rf build' });
+    expect(o.creature(2 * SEC, 'opus')).toMatchObject({ state: 'waiting_user', bubble: '!', task: '等你核准' });
     o.feed(3 * SEC, { ...preToolUse('Read', { file_path: 'x' }, 't9'), session_id: 'demo-session-other' });
     expect(o.state(4 * SEC, 'opus')).toBe('waiting_user');
     o.feed(5 * SEC, postToolUse('Bash', { command: 'rm -rf build' }, 't1', bashOutput()));
@@ -305,7 +307,7 @@ describe('anti-zombie timeouts', () => {
     o.feed(0, subagentStart('agent-a1', 'Explore'));
     expect(o.state(TIMEOUT_MS.work.sonnet - 1, 'subagent:agent-a1')).toBe('working');
     expect(o.creature(TIMEOUT_MS.work.sonnet, 'subagent:agent-a1')).toBeUndefined();
-    expect(o.creature(TIMEOUT_MS.work.sonnet, 'sonnet')!.history.at(-1)).toMatchObject({ summary: 'Explore', outcome: 'timed_out' });
+    expect(o.creature(TIMEOUT_MS.work.sonnet, 'sonnet')!.history.at(-1)).toMatchObject({ summary: '子代理完成工作', outcome: 'timed_out' });
   });
 
   it('replaying an old events.jsonl brings back no busy state', () => {
@@ -362,7 +364,7 @@ describe('subagents', () => {
     expect([o.state(6 * SEC, 'opus'), o.state(6 * SEC, 'subagent:agent-a1')]).toEqual(['idle', 'working']);
     o.feed(20 * SEC, subagentStop('agent-a1', 'Explore'));
     expect(o.creature(21 * SEC, 'subagent:agent-a1')).toBeUndefined();
-    expect(o.creature(21 * SEC, 'sonnet')!.history.at(-1)).toMatchObject({ summary: 'Explore (claude-haiku-5-5)', outcome: 'done' });
+    expect(o.creature(21 * SEC, 'sonnet')!.history.at(-1)).toMatchObject({ summary: AGENT_DESCRIPTION, outcome: 'done' });
     o.feed(22 * SEC, preToolUse('Read', { file_path: 'a' }, 't2'));
     o.feed(25 * SEC, stop([]));
     expect(o.snapshot(26 * SEC).creatures.map((c) => c.state)).toEqual(['idle', 'idle', 'idle', 'idle', 'idle']);
@@ -371,7 +373,7 @@ describe('subagents', () => {
 
 describe('emit activity', () => {
   const activity = (offsetMs: number, fields: Partial<PixelEvent>): PixelEvent => ({
-    v: 1,
+    v: 2,
     ts: new Date(T0 + offsetMs).toISOString(),
     source: 'emit',
     event: 'Activity',
@@ -381,7 +383,6 @@ describe('emit activity', () => {
     tool_name: null,
     tool_use_id: null,
     run_in_background: null,
-    command_preview: null,
     detected_model: null,
     state: null,
     subagent: null,
@@ -404,6 +405,14 @@ describe('emit activity', () => {
     expect(o.state(TIMEOUT_MS.work.grok, 'grok')).toBe('idle');
     applyPixelEvent(o.m, activity(TIMEOUT_MS.work.grok, { detected_model: 'grok', state: 'exhausted' }));
     expect(o.state(TIMEOUT_MS.work.grok + SEC, 'grok')).toBe('idle');
+  });
+
+  it('shows a phrase for its state when it has no task', () => {
+    const o = office();
+    applyPixelEvent(o.m, activity(0, { detected_model: 'neon', state: 'verifying', summary: null }));
+    expect(o.creature(SEC, 'neon')!.task).toBe('驗證中');
+    applyPixelEvent(o.m, activity(2 * SEC, { detected_model: 'neon', state: 'idle', summary: null }));
+    expect(o.creature(3 * SEC, 'neon')!.history.at(-1)!.summary).toBe('驗證中');
   });
 
   it('leaves state alone for emit notify (ai_calls_you), which M3 turns into the AI-calls-you signal', () => {
@@ -455,19 +464,19 @@ describe('two sessions in one office', () => {
 });
 
 describe('late events for a stopped subagent', () => {
-  it('never brings it back, but a late resolvedModel names it in the Sonnet history', () => {
+  it('never brings it back, but a late Agent description names it in the Sonnet history', () => {
     const o = office();
     o.feed(0, preToolUse('Agent', agentInput('Explore'), 't1'));
     o.feed(SEC, subagentStart('agent-a1', 'Explore'));
     o.feed(2 * SEC, subagentStop('agent-a1', 'Explore'));
-    expect(o.creature(3 * SEC, 'sonnet')!.history.at(-1)!.summary).toBe('Explore');
+    expect(o.creature(3 * SEC, 'sonnet')!.history.at(-1)!.summary).toBe('子代理完成工作');
     o.feed(3 * SEC, preToolUse('Grep', { pattern: 'x' }, 't2', melo('agent-a1')));
     o.feed(3 * SEC, postToolUse('Grep', { pattern: 'x' }, 't2', {}, melo('agent-a1')));
     o.feed(3 * SEC, postToolUse('Agent', agentInput('Explore'), 't1', agentLaunched('agent-a1', 'claude-haiku-5-5')));
     expect(o.creature(4 * SEC, 'subagent:agent-a1')).toBeUndefined();
     const sonnet = o.creature(4 * SEC, 'sonnet')!;
     expect(sonnet.history).toHaveLength(1);
-    expect(sonnet.history[0]).toMatchObject({ summary: 'Explore (claude-haiku-5-5)', outcome: 'done' });
+    expect(sonnet.history[0]).toMatchObject({ summary: AGENT_DESCRIPTION, outcome: 'done' });
     expect(o.state(4 * SEC, 'opus')).toBe('working');
   });
 
@@ -495,18 +504,26 @@ describe('late events for a stopped subagent', () => {
 describe('verify detection on the full command', () => {
   const longVerify = `cd "${DEMO_HOME}\\projects\\${'nested-folder\\'.repeat(8)}app" && npm test`;
 
-  it('verifies when the test step falls past the 120-character preview', () => {
+  it('verifies on the hook\'s is_verify, however long the command', () => {
     const o = office();
     o.feed(0, preToolUse('Bash', { command: longVerify }, 't1'));
-    expect(o.creature(SEC, 'opus')!.commandPreview).not.toContain('npm test');
     expect(o.state(SEC, 'opus')).toBe('verifying');
+    expect(o.creature(SEC, 'opus')!.task).toBe('執行指令');
   });
 
-  it('falls back to the preview for lines written before is_verify', () => {
+  it('no longer guesses for lines written before is_verify', () => {
     const o = office();
     const old = { ...hookPayloadToPixelEvent(preToolUse('Bash', { command: 'npm test' }, 't1'), new Date(T0), DEMO_HOME)!, is_verify: null };
     applyPixelEvent(o.m, old);
-    expect(o.state(SEC, 'opus')).toBe('verifying');
+    expect(o.state(SEC, 'opus')).toBe('working');
+  });
+
+  it('verifies during Skill(verify-pixel-office) from is_verify alone', () => {
+    const o = office();
+    o.feed(0, preToolUse('Skill', { skill: 'verify-pixel-office' }, 't1'));
+    expect(o.creature(SEC, 'opus')).toMatchObject({ state: 'verifying', task: '執行驗證' });
+    o.feed(2 * SEC, preToolUse('Skill', { skill: 'poteto-mode' }, 't2'));
+    expect(o.creature(3 * SEC, 'opus')).toMatchObject({ state: 'working', task: '執行技能' });
   });
 });
 
@@ -552,5 +569,114 @@ describe('setController', () => {
     setController(o.m, 'claude', inputs, T0);
     expect(o.snapshot(3 * SEC).controller).toBe('claude');
     expect(o.creature(3 * SEC, 'opus')).toMatchObject({ state: 'idle', quota: { remainingPct: 70 } });
+  });
+});
+
+describe('plain text on the card (M2.6)', () => {
+  /** A line as M2.5's hook wrote it: v1, a command preview, and a raw English summary. */
+  const v1Line = (offsetMs: number, fields: Record<string, unknown>) =>
+    parsePixelEvent(
+      JSON.stringify({
+        v: 1,
+        ts: new Date(T0 + offsetMs).toISOString(),
+        source: 'hook',
+        session_id: 'demo-session-0001',
+        project: 'demo-office',
+        detected_model: 'opus',
+        ...fields,
+      }),
+    );
+
+  it('never shows the summary of an old v1 line, on the card or in 上次', () => {
+    const o = office();
+    const old = 'Bash: sleep 12; f="$APPDATA/claude-pixel-office/events.jsonl"';
+    applyPixelEvent(o.m, v1Line(0, { event: 'PreToolUse', tool_name: 'Bash', command_preview: 'sleep 12; f="$APPDATA/x"', summary: old, is_verify: false }));
+    expect(o.creature(SEC, 'opus')!.task).toBe('執行指令');
+    applyPixelEvent(o.m, v1Line(2 * SEC, { event: 'Notification', notification_type: 'idle_prompt', summary: 'Notification: idle_prompt' }));
+    expect(o.creature(3 * SEC, 'opus')).toMatchObject({ state: 'waiting_user', task: '等你回覆' });
+    applyPixelEvent(o.m, v1Line(4 * SEC, { event: 'Stop', summary: 'Turn finished' }));
+    const text = JSON.stringify(o.snapshot(5 * SEC));
+    expect(text).not.toMatch(/sleep|APPDATA|Notification|idle_prompt|Turn finished|\$ /);
+    expect(o.creature(5 * SEC, 'opus')!.history.at(-1)!.summary).toBe('等你回覆');
+  });
+
+  it('never lets a v1 Agent launch name a subagent, live or after it stopped', () => {
+    const o = office();
+    const launch = (offsetMs: number, id: string) =>
+      v1Line(offsetMs, { event: 'PostToolUse', tool_name: 'Agent', summary: 'Agent: Explore', launched_agent_id: id, resolved_model: 'claude-haiku-5-5' });
+    o.feed(0, subagentStart('agent-live', 'Explore'));
+    applyPixelEvent(o.m, launch(SEC, 'agent-live'));
+    expect(o.creature(2 * SEC, 'subagent:agent-live')!.task).toBe('子代理開始工作');
+    o.feed(3 * SEC, subagentStart('agent-done', 'Explore'));
+    o.feed(4 * SEC, subagentStop('agent-done', 'Explore'));
+    applyPixelEvent(o.m, launch(5 * SEC, 'agent-done'));
+    expect(o.creature(6 * SEC, 'sonnet')!.history.at(-1)!.summary).toBe('子代理完成工作');
+    expect(JSON.stringify(o.snapshot(6 * SEC))).not.toContain('Agent: Explore');
+  });
+
+  it('a late description never renames a stopped subagent that already has one', () => {
+    const o = office();
+    o.feed(0, subagentStart('agent-a1', 'Explore'));
+    o.feed(SEC, subagentStop('agent-a1', 'Explore'));
+    o.feed(2 * SEC, postToolUse('Agent', agentInput('Explore', undefined, '第一次的任務'), 't1', agentLaunched('agent-a1', 'claude-haiku-5-5', '第一次的任務')));
+    o.feed(3 * SEC, postToolUse('Agent', agentInput('Explore', undefined, '第二次的任務'), 't2', agentLaunched('agent-a1', 'claude-haiku-5-5', '第二次的任務')));
+    expect(o.creature(4 * SEC, 'sonnet')!.history.map((h) => h.summary)).toEqual(['第一次的任務']);
+  });
+
+  it('rebuilds a v1 Skill line from its fields, and a v1 subagent line says 子代理開始工作', () => {
+    const o = office();
+    applyPixelEvent(o.m, v1Line(0, { event: 'PreToolUse', tool_name: 'Skill', command_preview: 'verify-pixel-office', summary: 'Skill: verify-pixel-office', is_verify: true }));
+    expect(o.creature(SEC, 'opus')).toMatchObject({ state: 'verifying', task: '執行驗證' });
+    applyPixelEvent(o.m, v1Line(0, { event: 'SubagentStart', detected_model: 'sonnet', subagent: { agent_id: 'a1', agent_type: 'Explore' }, summary: 'Subagent started: Explore' }));
+    expect(o.creature(SEC, 'subagent:a1')!.task).toBe('子代理開始工作');
+  });
+
+  it('shows the description an Agent call gives on Opus, then on the subagent it launched', () => {
+    const o = office();
+    o.feed(0, preToolUse('Agent', agentInput('Explore', 'haiku', '搜尋 hook 用法'), 't1'));
+    expect(o.creature(SEC, 'opus')).toMatchObject({ state: 'delegating', task: '搜尋 hook 用法' });
+    o.feed(SEC, subagentStart('agent-a1', 'Explore'));
+    expect(o.creature(SEC, 'subagent:agent-a1')!.task).toBe('子代理開始工作');
+    o.feed(SEC, postToolUse('Agent', agentInput('Explore', 'haiku', '搜尋 hook 用法'), 't1', agentLaunched('agent-a1', 'claude-haiku-5-5', '搜尋 hook 用法')));
+    expect(o.creature(2 * SEC, 'subagent:agent-a1')!.task).toBe('搜尋 hook 用法');
+    o.feed(3 * SEC, preToolUse('Read', { file_path: 'a.ts' }, 't2', melo('agent-a1')));
+    expect(o.creature(4 * SEC, 'subagent:agent-a1')!.task).toBe('讀檔案');
+    o.feed(5 * SEC, subagentStop('agent-a1', 'Explore'));
+    expect(o.creature(6 * SEC, 'sonnet')!.history.at(-1)).toMatchObject({ summary: '搜尋 hook 用法', outcome: 'done' });
+  });
+
+  it('gives the subagent its description when the launch comes before SubagentStart', () => {
+    const o = office();
+    o.feed(0, postToolUse('Agent', agentInput('Explore'), 't1', agentLaunched('agent-a1', 'claude-haiku-5-5')));
+    expect(o.creature(SEC, 'subagent:agent-a1')!.task).toBe(AGENT_DESCRIPTION);
+    o.feed(SEC, subagentStart('agent-a1', 'Explore'));
+    expect(o.creature(2 * SEC, 'subagent:agent-a1')!.task).toBe(AGENT_DESCRIPTION);
+  });
+
+  it("keeps a subagent's own tool phrase when the description comes late", () => {
+    const o = office();
+    o.feed(0, subagentStart('agent-a1', 'Explore'));
+    o.feed(SEC, preToolUse('Grep', { pattern: 'x' }, 't2', melo('agent-a1')));
+    o.feed(2 * SEC, postToolUse('Agent', agentInput('Explore'), 't1', agentLaunched('agent-a1', 'claude-haiku-5-5')));
+    expect(o.creature(3 * SEC, 'subagent:agent-a1')!.task).toBe('搜尋程式碼');
+    o.feed(4 * SEC, subagentStop('agent-a1', 'Explore'));
+    expect(o.creature(5 * SEC, 'sonnet')!.history.at(-1)!.summary).toBe(AGENT_DESCRIPTION);
+  });
+
+  it('says 子代理開始工作 and 子代理完成工作 for a subagent with no description', () => {
+    const o = office();
+    o.feed(0, subagentStart('agent-a1', 'Explore'));
+    o.feed(0, postToolUse('Agent', { prompt: 'p', subagent_type: 'Explore' }, 't1', { ...agentLaunched('agent-a1', 'claude-haiku-5-5'), description: undefined }));
+    expect(o.creature(SEC, 'subagent:agent-a1')!.task).toBe('子代理開始工作');
+    o.feed(2 * SEC, subagentStop('agent-a1', 'Explore'));
+    const entry = o.creature(3 * SEC, 'sonnet')!.history.at(-1)!;
+    expect(entry.summary).toBe('子代理完成工作');
+    expect(entry.summary).not.toMatch(/Explore|claude-haiku/);
+  });
+
+  it('shows the delegate the description of the call that started it', () => {
+    const o = office();
+    o.feed(0, preToolUse('Bash', { ...neonBg, description: 'Neon：審查 M2.6' }, 't1'));
+    expect([o.creature(SEC, 'opus')!.task, o.creature(SEC, 'neon')!.task]).toEqual(['Neon：審查 M2.6', 'Neon：審查 M2.6']);
   });
 });

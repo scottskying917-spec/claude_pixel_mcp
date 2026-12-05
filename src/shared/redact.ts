@@ -2,9 +2,8 @@
  * Text that leaves the user's terminal for the office (events.jsonl, the screen, screenshots) passes through here.
  * Pure string work, so the hook script, the main process and the renderer share it.
  */
-import { isPrintFlag, program, simpleCommands } from './shell.ts';
-
-export const PREVIEW_MAX_CHARS = 120;
+/** The card's task line: about two lines of a 300px card. */
+export const SUMMARY_MAX_CHARS = 40;
 export const REDACTED = '[REDACTED]';
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -79,47 +78,17 @@ export function redactSecrets(text: string): string {
     .replace(EMAIL, '[EMAIL]');
 }
 
-/** One line, secrets and the home dir hidden, at most 120 characters. */
-export function redactText(text: string, homeDir: string): string {
-  const oneLine = redactHome(redactSecrets(text), homeDir).replace(/\s+/g, ' ').trim();
-  const chars = [...oneLine];
-  return chars.length <= PREVIEW_MAX_CHARS ? oneLine : `${chars.slice(0, PREVIEW_MAX_CHARS - 3).join('')}...`;
-}
-
-const PROMPT_CLIS: ReadonlySet<string> = new Set(['agy', 'grok', 'claude']);
-
-/** Source spans of the prompts given to `agy -p`, `grok -p` and `claude -p`: `-p <word>` or the value of `--print=<value>`. */
-function promptSpans(command: string): { start: number; end: number }[] {
-  const spans: { start: number; end: number }[] = [];
-  for (const words of simpleCommands(command)) {
-    const { name, args } = program(words);
-    if (!PROMPT_CLIS.has(name)) continue;
-    const quoted = (start: number) => `"'`.includes(command[start]);
-    for (let i = 0; i < args.length; i++) {
-      const arg = args[i];
-      // A quoted word is a value (a prompt that merely reads like `-p`), never a flag.
-      if (quoted(arg.start) || !isPrintFlag(arg.text)) continue;
-      if (arg.text.includes('=')) {
-        spans.push({ start: command.indexOf('=', arg.start) + 1, end: arg.end });
-        continue;
-      }
-      const next = args[i + 1];
-      // A bare word starting with `-` is the next flag, not the prompt.
-      if (next === undefined || (next.text.startsWith('-') && !quoted(next.start))) continue;
-      spans.push(next);
-      i++; // the prompt is consumed here, so it is never read as a flag itself
-    }
-  }
-  return spans;
-}
+/** Control and format characters (bidi overrides, zero-width marks): blanks among them turn into a space. */
+const CONTROL = /[\p{Cc}\p{Cf}]/gu;
 
 /**
- * A command for display: the prompt of every `agy -p`, `grok -p` or `claude -p` call becomes `[prompt]`, then
- * `redactText`. The program is resolved per simple command, as the model detector does, so a full path or a
- * `.ps1` shim is caught and `mkdir -p out` beside it is left alone.
+ * Hidden characters gone; secrets, then the home dir, hidden; one line; at most `maxChars` characters (code points),
+ * the last one an ellipsis when cut. Empty when nothing visible is left.
  */
-export function redactCommand(command: string, homeDir: string): string {
-  let out = command;
-  for (const { start, end } of promptSpans(command).sort((a, b) => b.start - a.start)) out = `${out.slice(0, start)}[prompt]${out.slice(end)}`;
-  return redactText(out, homeDir);
+export function redactText(text: string, homeDir: string, maxChars = SUMMARY_MAX_CHARS): string {
+  // Hidden characters go first: one inside a key or the home path would hide it from the patterns, then vanish and
+  // join it back together. Whitespace stays until the end, because a header value ends at its newline.
+  const plain = text.replace(CONTROL, (c) => (/\s/.test(c) ? c : ''));
+  const chars = [...redactHome(redactSecrets(plain), homeDir).replace(/\s+/g, ' ').trim()];
+  return chars.length <= maxChars ? chars.join('') : `${chars.slice(0, maxChars - 1).join('')}…`;
 }

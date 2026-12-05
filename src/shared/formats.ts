@@ -139,7 +139,7 @@ export function parseStateQuota(text: string): QuotaLine[] {
   });
 }
 
-// ---- events.jsonl: one PixelEvent v1 per line (plan 4.2, with correction 5's `cwd`) ----
+// ---- events.jsonl: one PixelEvent per line (plan 4.2, with correction 5's `cwd`) ----
 
 export const PIXEL_EVENT_SOURCES = ['hook', 'emit'] as const;
 export type PixelEventSource = (typeof PIXEL_EVENT_SOURCES)[number];
@@ -152,8 +152,14 @@ export interface PixelSubagent {
   model: string | null;
 }
 
+/**
+ * 1: up to M2.5, with a `command_preview` and a raw English `summary` that the office no longer shows.
+ * 2: from M2.6, no command preview, and a `summary` in plain Traditional Chinese.
+ */
+export const PIXEL_EVENT_VERSIONS = [1, 2] as const;
+
 export interface PixelEvent {
-  v: 1;
+  v: (typeof PIXEL_EVENT_VERSIONS)[number];
   ts: string;
   source: PixelEventSource;
   /** A hook event name (`PreToolUse`, `SubagentStart`, ...) or `Activity` for an injected state. */
@@ -165,7 +171,6 @@ export interface PixelEvent {
   tool_name: string | null;
   tool_use_id: string | null;
   run_in_background: boolean | null;
-  command_preview: string | null;
   detected_model: ModelId | null;
   /** Set only by `emit activity`; M2's state machine derives the state from hook events otherwise. */
   state: AgentState | null;
@@ -175,6 +180,7 @@ export interface PixelEvent {
    */
   subagent: PixelSubagent | null;
   notification_type: string | null;
+  /** v2: what the card says, sanitized plain text. v1: never shown; the office rebuilds it from the fields above. */
   summary: string | null;
   // Added in M2 (correction C3). Old lines read them as null.
   /** Background Bash, from PostToolUse `tool_response.backgroundTaskId`. */
@@ -189,63 +195,67 @@ export interface PixelEvent {
   /** PostToolUse of a delegated command whose output reports HTTP 429 or a rate limit. */
   rate_limited: boolean | null;
   /**
-   * Bash: whether the full command tests, builds or verifies, decided at hook time because `command_preview` is cut
-   * at 120 characters. Null for other tools and for lines written before it existed.
+   * Whether the call tests, builds or verifies, decided at hook time: Bash from its full command, Skill from its name
+   * (v2 only). Null for other tools and for lines written before it existed.
    */
   is_verify: boolean | null;
 }
 
-const NULLABLE_STRINGS = [
-  'session_id',
-  'project',
-  'cwd',
-  'tool_name',
-  'tool_use_id',
-  'command_preview',
-  'notification_type',
-  'summary',
-  'background_task_id',
-  'background_output_path',
-  'launched_agent_id',
-  'resolved_model',
-] as const;
-const NULLABLE_BOOLEANS = ['run_in_background', 'rate_limited', 'is_verify'] as const;
+function nullableField<T>(raw: Json, key: string, is: (v: unknown) => v is T, what: string): T | null {
+  const value = raw[key] ?? null;
+  if (value !== null && !is(value)) throw new FormatError(`event: ${key} must be ${what}`);
+  return value;
+}
 
-/** One `events.jsonl` line. Missing optional fields read as null. */
+const isString = (v: unknown): v is string => typeof v === 'string';
+const isBoolean = (v: unknown): v is boolean => typeof v === 'boolean';
+const isStringList = (v: unknown): v is string[] => Array.isArray(v) && v.every(isString);
+
+function parseSubagent(s: unknown): PixelSubagent | null {
+  if (s === undefined || s === null) return null;
+  if (!isObject(s) || typeof s.agent_id !== 'string' || s.agent_id === '') throw new FormatError('event: subagent needs agent_id');
+  // agent_id keys one creature per subagent in M2, so the rest is normalized here, once.
+  const agentType = s.agent_type ?? null;
+  const model = s.model ?? null;
+  if (!isNullableString(agentType) || !isNullableString(model)) throw new FormatError('event: subagent agent_type and model must be strings');
+  return { agent_id: s.agent_id, agent_type: agentType, model };
+}
+
+/**
+ * One `events.jsonl` line, v1 or v2. Missing optional fields read as null. The event is built from its named fields
+ * only, so anything else on the line (a v1 `command_preview`) is dropped here.
+ */
 export function parsePixelEvent(line: string): PixelEvent {
   const raw = parseJsonObject(line, 'event');
-  if (raw.v !== 1) throw new FormatError('event: v must be 1');
+  const v = PIXEL_EVENT_VERSIONS.find((version) => version === raw.v);
+  if (v === undefined) throw new FormatError('event: v must be 1 or 2');
   if (!isIsoDate(raw.ts)) throw new FormatError('event: ts is not an ISO date');
   if (!PIXEL_EVENT_SOURCES.includes(raw.source as PixelEventSource)) throw new FormatError(`event: unknown source ${String(raw.source)}`);
   if (typeof raw.event !== 'string' || raw.event === '') throw new FormatError('event: event name missing');
-  const event: Json = { ...raw };
-  for (const key of NULLABLE_STRINGS) {
-    event[key] ??= null;
-    if (event[key] !== null && typeof event[key] !== 'string') throw new FormatError(`event: ${key} must be a string`);
-  }
-  for (const key of NULLABLE_BOOLEANS) {
-    event[key] ??= null;
-    if (event[key] !== null && typeof event[key] !== 'boolean') throw new FormatError(`event: ${key} must be a boolean`);
-  }
-  event.background_task_ids ??= null;
-  const ids = event.background_task_ids;
-  if (ids !== null && !(Array.isArray(ids) && ids.every((id) => typeof id === 'string'))) {
-    throw new FormatError('event: background_task_ids must be a list of strings');
-  }
-  event.detected_model ??= null;
-  if (event.detected_model !== null && !MODEL_IDS.includes(event.detected_model as ModelId)) {
-    throw new FormatError(`event: unknown detected_model ${String(event.detected_model)}`);
-  }
-  event.state ??= null;
-  if (event.state !== null && !AGENT_STATES.includes(event.state as AgentState)) throw new FormatError(`event: unknown state ${String(event.state)}`);
-  event.subagent ??= null;
-  if (event.subagent !== null) {
-    const s = event.subagent;
-    if (!isObject(s) || typeof s.agent_id !== 'string' || s.agent_id === '') throw new FormatError('event: subagent needs agent_id');
-    // agent_id keys one creature per subagent in M2, so the rest is normalized here, once.
-    const sub = { agent_id: s.agent_id, agent_type: s.agent_type ?? null, model: s.model ?? null };
-    if (!isNullableString(sub.agent_type) || !isNullableString(sub.model)) throw new FormatError('event: subagent agent_type and model must be strings');
-    event.subagent = sub;
-  }
-  return event as unknown as PixelEvent;
+  const text = (key: string) => nullableField(raw, key, isString, 'a string');
+  const flag = (key: string) => nullableField(raw, key, isBoolean, 'a boolean');
+  return {
+    v,
+    ts: raw.ts,
+    source: raw.source as PixelEventSource,
+    event: raw.event,
+    session_id: text('session_id'),
+    project: text('project'),
+    cwd: text('cwd'),
+    tool_name: text('tool_name'),
+    tool_use_id: text('tool_use_id'),
+    run_in_background: flag('run_in_background'),
+    detected_model: nullableField(raw, 'detected_model', (m): m is ModelId => MODEL_IDS.includes(m as ModelId), 'a known model'),
+    state: nullableField(raw, 'state', (s): s is AgentState => AGENT_STATES.includes(s as AgentState), 'a known state'),
+    subagent: parseSubagent(raw.subagent),
+    notification_type: text('notification_type'),
+    summary: text('summary'),
+    background_task_id: text('background_task_id'),
+    background_output_path: text('background_output_path'),
+    launched_agent_id: text('launched_agent_id'),
+    resolved_model: text('resolved_model'),
+    background_task_ids: nullableField(raw, 'background_task_ids', isStringList, 'a list of strings'),
+    rate_limited: flag('rate_limited'),
+    is_verify: flag('is_verify'),
+  };
 }

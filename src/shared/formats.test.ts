@@ -50,6 +50,31 @@ describe('parseStateQuota', () => {
   });
 });
 
+const EVENT_KEYS = [
+  'background_output_path',
+  'background_task_id',
+  'background_task_ids',
+  'cwd',
+  'detected_model',
+  'event',
+  'is_verify',
+  'launched_agent_id',
+  'notification_type',
+  'project',
+  'rate_limited',
+  'resolved_model',
+  'run_in_background',
+  'session_id',
+  'source',
+  'state',
+  'subagent',
+  'summary',
+  'tool_name',
+  'tool_use_id',
+  'ts',
+  'v',
+];
+
 describe('parsePixelEvent', () => {
   it('fills missing optional fields with null', () => {
     const e = parsePixelEvent(JSON.stringify({ v: 1, ts: '2026-12-04T01:00:00Z', source: 'emit', event: 'Notification', detected_model: 'opus', summary: '任務完成' }));
@@ -59,7 +84,9 @@ describe('parsePixelEvent', () => {
   it('rejects another version, an unknown source, model or state', () => {
     const base = { v: 1, ts: '2026-12-04T01:00:00Z', source: 'hook', event: 'Stop' };
     for (const bad of [
-      { v: 2 },
+      { v: 3 },
+      { v: 0 },
+      { v: '2' },
       { source: 'mouse' },
       { detected_model: 'gpt' },
       { state: 'dancing' },
@@ -80,15 +107,27 @@ describe('parsePixelEvent', () => {
     }
   });
 
+  it('reads v1 and v2 lines', () => {
+    for (const v of [1, 2]) expect(parsePixelEvent(JSON.stringify({ v, ts: '2026-12-04T01:00:00Z', source: 'hook', event: 'Stop' })).v).toBe(v);
+  });
+
+  it('keeps only the named fields, so an old command_preview never reaches the office', () => {
+    const old = { v: 1, ts: '2026-12-04T01:00:00Z', source: 'hook', event: 'PreToolUse', tool_name: 'Bash', command_preview: 'agy -p [prompt] --model gemini-4-neon-high', extra: 'x' };
+    const e = parsePixelEvent(JSON.stringify(old));
+    expect(Object.keys(e).sort()).toEqual(EVENT_KEYS);
+    expect(JSON.stringify(e)).not.toMatch(/command_preview|agy -p|extra/);
+  });
+
   it('normalizes a subagent so omitted fields are null', () => {
     const e = parsePixelEvent(JSON.stringify({ v: 1, ts: '2026-12-04T01:00+08:00', source: 'hook', event: 'SubagentStart', subagent: { agent_id: 'a1' } }));
     expect(e.subagent).toEqual({ agent_id: 'a1', agent_type: null, model: null });
   });
 
-  it('reads every M1 demo line, with the M2 fields as null', () => {
+  it('reads every demo line as v2 with no command preview, with the M2 fields as null', () => {
     const lines = readFileSync(new URL('../../fixtures/demo-data/events.jsonl', import.meta.url), 'utf8').trim().split(/\r?\n/);
+    for (const line of lines) expect(JSON.parse(line)).not.toHaveProperty('command_preview');
     for (const e of lines.map(parsePixelEvent)) {
-      expect(e).toMatchObject({ v: 1, background_task_id: null, background_output_path: null, launched_agent_id: null, resolved_model: null, background_task_ids: null, rate_limited: null, is_verify: null });
+      expect(e).toMatchObject({ v: 2, background_task_id: null, background_output_path: null, launched_agent_id: null, resolved_model: null, background_task_ids: null, rate_limited: null, is_verify: null });
     }
   });
 

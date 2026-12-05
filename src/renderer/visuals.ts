@@ -1,5 +1,4 @@
 /** What the office draws for each piece of state: pure tables and formatters, so tests can pin them down. */
-import { BASH_TOOLS } from '../shared/model-detector.ts';
 import type { AgentState, ControllerId, ModelId, PopupDump, QuotaColor, TaskHistoryEntry } from '../shared/types.ts';
 
 /** The one visible cue per shown state. `exhausted` already wins over the activity in `state`. */
@@ -77,12 +76,10 @@ function formatPct(pct: number | null): string {
 export function popupLines(popup: PopupDump, name: string): string[] {
   const who = popup.subagent ? [popup.subagent.actualModel ?? 'model pending', popup.subagent.agentType ?? 'subagent'] : [popup.id];
   const { lastResult } = popup;
-  // Other tools preview a path or a pattern, which their task already names with the tool.
-  const shell = popup.commandPreview !== null && popup.toolName !== null && BASH_TOOLS.has(popup.toolName);
   const lines = [
     [name, ...who].join(' · '),
     STATE_LABEL[popup.state],
-    shell ? `$ ${popup.commandPreview}` : popup.task,
+    popup.task,
     popup.elapsedSec === null ? null : `已跑 ${formatDuration(popup.elapsedSec)}`,
     `額度 ${formatPct(popup.remainingPct)}`,
     lastResult && `上次 ${OUTCOME_LABEL[lastResult.outcome]} · ${lastResult.summary}`,

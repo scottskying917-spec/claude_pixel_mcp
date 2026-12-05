@@ -45,8 +45,6 @@ export function inspectPopup(office: Office, world: World, nowMs: number): Popup
     instanceId: c.instanceId,
     id: c.id,
     state: c.state,
-    commandPreview: c.commandPreview,
-    toolName: c.toolName,
     task: c.task,
     elapsedSec: c.startedAtEpochMs === null ? null : Math.max(0, Math.floor((nowMs - c.startedAtEpochMs) / 1000)),
     remainingPct: c.quota.remainingPct,

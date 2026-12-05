@@ -69,9 +69,7 @@ describe('inspectPopup', () => {
     const world = standAt(front, 'up', { sonnet: 'verifying' });
     Object.assign(world.creatures.find((c) => c.id === 'sonnet')!, {
       instanceId: 'subagent:agent-1',
-      commandPreview: 'npm test',
-      toolName: 'Bash',
-      task: 'Review the parser',
+      task: '審查解析器',
       startedAtEpochMs: T0,
       quota: { status: 'low', remainingPct: 7.5, bottleneckWindow: '5h', resetsAtEpochMs: null },
       history: [
@@ -84,9 +82,7 @@ describe('inspectPopup', () => {
       instanceId: 'subagent:agent-1',
       id: 'sonnet',
       state: 'verifying',
-      commandPreview: 'npm test',
-      toolName: 'Bash',
-      task: 'Review the parser',
+      task: '審查解析器',
       elapsedSec: 65,
       remainingPct: 7.5,
       subagent: { agentId: 'agent-1', agentType: 'code-reviewer', actualModel: 'claude-sonnet-5' },

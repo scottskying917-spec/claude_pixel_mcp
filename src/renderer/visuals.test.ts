@@ -51,17 +51,15 @@ describe('popupLines', () => {
     instanceId: 'model:neon',
     id: 'neon',
     state: 'working',
-    commandPreview: 'agy -p "review the diff" --model gemini-4-neon-high',
-    toolName: 'Bash',
-    task: 'Bash: agy -p "review the diff" --model gemini-4-neon-high',
+    task: 'Neon：審查卡片白話計畫',
     elapsedSec: 65,
     remainingPct: 7.6,
     subagent: null,
     lastResult: null,
   };
 
-  it('shows name and model, the state in Chinese, the command, elapsed time and quota', () => {
-    expect(popupLines(neon, 'Prizu')).toEqual(['Prizu · neon', '工作中', '$ agy -p "review the diff" --model gemini-4-neon-high', '已跑 00:01:05', '額度 8%']);
+  it('shows name and model, the state and the task in plain Chinese, elapsed time and quota', () => {
+    expect(popupLines(neon, 'Prizu')).toEqual(['Prizu · neon', '工作中', 'Neon：審查卡片白話計畫', '已跑 00:01:05', '額度 8%']);
   });
 
   it('names a subagent by its actual model and type, and shows the newest result', () => {
@@ -70,28 +68,27 @@ describe('popupLines', () => {
       instanceId: 'subagent:agent-1',
       id: 'sonnet',
       state: 'verifying',
-      commandPreview: null,
-      task: 'Subagent started: code-reviewer',
+      task: '子代理開始工作',
       elapsedSec: null,
       remainingPct: null,
       subagent: { agentId: 'agent-1', agentType: 'code-reviewer', actualModel: 'claude-sonnet-5' },
-      lastResult: { ts: '2026-12-04T00:55:00Z', summary: 'Subagent finished: Explore', outcome: 'timed_out' },
+      lastResult: { ts: '2026-12-04T00:55:00Z', summary: '搜尋 hook 用法', outcome: 'timed_out' },
     };
     expect(popupLines(melo, 'Melo')).toEqual([
       'Melo · claude-sonnet-5 · code-reviewer',
       STATE_LABEL.verifying,
-      'Subagent started: code-reviewer',
+      '子代理開始工作',
       '額度 ?',
-      '上次 逾時 · Subagent finished: Explore',
+      '上次 逾時 · 搜尋 hook 用法',
     ]);
     expect(popupLines({ ...melo, subagent: { agentId: 'agent-1', agentType: null, actualModel: null } }, 'Melo')[0]).toBe('Melo · model pending · subagent');
   });
 
-  it('shows a shell prompt only for a shell command; other tools show their task', () => {
-    const read = popupLines({ ...neon, toolName: 'Read', commandPreview: '~\\src\\a.ts', task: 'Read: ~\\src\\a.ts' }, 'Koru');
-    expect(read[2]).toBe('Read: ~\\src\\a.ts');
-    expect(popupLines({ ...neon, toolName: 'PowerShell', commandPreview: 'Get-ChildItem' }, 'Koru')[2]).toBe('$ Get-ChildItem');
-    expect(popupLines({ ...neon, toolName: null, commandPreview: 'npm test', task: 'Running tests' }, 'Koru')[2]).toBe('Running tests');
+  it('shows the task as it is, never as a shell prompt', () => {
+    const lines = popupLines({ ...neon, task: '執行指令', lastResult: { ts: '2026-12-04T00:55:00Z', summary: '執行指令', outcome: 'done' } }, 'Koru');
+    expect(lines[2]).toBe('執行指令');
+    expect(lines.at(-1)).toBe('上次 完成 · 執行指令');
+    expect(lines.some((l) => l.startsWith('$ '))).toBe(false);
   });
 
   it('never rounds a quota that is left down to 0%', () => {
@@ -102,9 +99,9 @@ describe('popupLines', () => {
   });
 
   it('keeps markup as literal text', () => {
-    const lines = popupLines({ ...neon, commandPreview: '<script>alert(1)</script> & <b>x</b>' }, '<img src=x onerror=alert(1)>');
+    const lines = popupLines({ ...neon, task: '<script>alert(1)</script> & <b>x</b>' }, '<img src=x onerror=alert(1)>');
     expect(lines[0]).toBe('<img src=x onerror=alert(1)> · neon');
-    expect(lines[2]).toBe('$ <script>alert(1)</script> & <b>x</b>');
+    expect(lines[2]).toBe('<script>alert(1)</script> & <b>x</b>');
   });
 });
 

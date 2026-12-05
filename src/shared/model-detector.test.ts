@@ -3,12 +3,15 @@ import {
   DEMO_CWD,
   DEMO_HOME,
   FAKE_KEY,
+  KEYED_DESCRIPTION,
+  KEYED_DESCRIPTION_SHOWN,
   agentInput,
   agentLaunched,
   backgroundTask,
   bashBackgroundLaunched,
   bashOutput,
   notification,
+  permissionRequest,
   postToolUse,
   preToolUse,
   sessionStart,
@@ -103,7 +106,7 @@ describe('hookPayloadToPixelEvent', () => {
     const event = toEvent(preToolUse('Read', { file_path: `${DEMO_CWD}\\src\\a.ts` }, 'toolu_1'))!;
     expect(parsePixelEvent(JSON.stringify(event))).toEqual(event);
     expect(event).toMatchObject({
-      v: 1,
+      v: 2,
       ts: NOW.toISOString(),
       source: 'hook',
       event: 'PreToolUse',
@@ -113,17 +116,19 @@ describe('hookPayloadToPixelEvent', () => {
       tool_name: 'Read',
       tool_use_id: 'toolu_1',
       run_in_background: null,
-      command_preview: '~\\projects\\demo-office\\src\\a.ts',
       detected_model: 'opus',
       subagent: null,
+      summary: '讀檔案',
     });
+    expect(event).not.toHaveProperty('command_preview');
+    expect(JSON.stringify(event)).not.toContain('a.ts');
   });
 
-  it('attributes a background agy call to Neon and keeps only a redacted preview', () => {
+  it('attributes a background agy call to Neon and keeps nothing of the command', () => {
     const input = { command: `agy -p "use ${FAKE_KEY} on ${DEMO_HOME}\\plan.md" --model gemini-4-neon-high`, run_in_background: true };
     const event = toEvent(preToolUse('Bash', input, 'toolu_2'))!;
-    expect(event).toMatchObject({ detected_model: 'neon', run_in_background: true, command_preview: 'agy -p [prompt] --model gemini-4-neon-high' });
-    expect(JSON.stringify(event)).not.toContain(FAKE_KEY);
+    expect(event).toMatchObject({ detected_model: 'neon', run_in_background: true, summary: '執行指令' });
+    expect(JSON.stringify(event)).not.toMatch(/sk-test|agy|gemini-4|plan\.md/);
   });
 
   it('takes the background task id and output file from PostToolUse(Bash)', () => {
@@ -152,7 +157,8 @@ describe('hookPayloadToPixelEvent', () => {
 
   it('reads the launched agent id and resolvedModel from PostToolUse(Agent), never its prompt', () => {
     const pre = toEvent(preToolUse('Agent', agentInput('code-reviewer', 'sonnet'), 'toolu_8'))!;
-    expect(pre).toMatchObject({ detected_model: 'sonnet', command_preview: 'code-reviewer', summary: 'Agent: code-reviewer' });
+    expect(pre).toMatchObject({ detected_model: 'sonnet', summary: '審查解析器' });
+    expect(JSON.stringify(pre)).not.toContain('code-reviewer');
     const post = toEvent(postToolUse('Agent', agentInput('code-reviewer'), 'toolu_8', agentLaunched('agent-a1', 'claude-haiku-5-5')))!;
     expect(post).toMatchObject({ launched_agent_id: 'agent-a1', resolved_model: 'claude-haiku-5-5' });
     for (const e of [pre, post]) expect(JSON.stringify(e)).not.toMatch(/secret-plan|sk-test/);
@@ -164,7 +170,7 @@ describe('hookPayloadToPixelEvent', () => {
   });
 
   it('keeps SubagentStart without a model, and lists background ids on Stop and SubagentStop', () => {
-    expect(toEvent(subagentStart('agent-a1', 'Explore'))).toMatchObject({ detected_model: 'sonnet', subagent: { agent_id: 'agent-a1', model: null }, summary: 'Subagent started: Explore' });
+    expect(toEvent(subagentStart('agent-a1', 'Explore'))).toMatchObject({ detected_model: 'sonnet', subagent: { agent_id: 'agent-a1', model: null }, summary: '子代理開始工作' });
     expect(toEvent(stop([backgroundTask('bg-1'), backgroundTask('agent-a1', 'agent')]))!.background_task_ids).toEqual(['bg-1', 'agent-a1']);
     expect(toEvent(subagentStop('agent-a1', 'Explore'))!.background_task_ids).toEqual([]);
     expect(toEvent(sessionStart())!.background_task_ids).toBeNull();
@@ -176,7 +182,7 @@ describe('hookPayloadToPixelEvent', () => {
       expect(text).not.toContain(FAKE_KEY);
       expect(text).not.toContain('needs your permission');
     }
-    expect(toEvent(notification('idle_prompt'))).toMatchObject({ notification_type: 'idle_prompt', summary: 'Notification: idle_prompt' });
+    expect(toEvent(notification('idle_prompt'))).toMatchObject({ notification_type: 'idle_prompt', summary: '等你回覆' });
   });
 
   it('names the home folder ~, not the account', () => {
@@ -204,13 +210,85 @@ describe('review fixes (M2-U1)', () => {
     expect(detectDelegate('"\\\\server\\share\\grok.exe" -p "x"')).toBe('grok');
   });
 
-  it('decides is_verify from the full command, past the 120-character preview', () => {
+  it('decides is_verify from the full command, however long', () => {
     const command = `cd "${DEMO_CWD}\\${'very-long-folder-name\\'.repeat(6)}app" && npm test`;
     const event = toEvent(preToolUse('Bash', { command }, 'toolu_v'))!;
-    expect(event.command_preview!.length).toBe(120);
-    expect(event.command_preview).not.toContain('npm test');
     expect(event.is_verify).toBe(true);
     expect(toEvent(preToolUse('Bash', { command: 'npm install' }, 'toolu_w'))!.is_verify).toBe(false);
     expect(toEvent(preToolUse('Read', { file_path: 'a' }, 'toolu_x'))!.is_verify).toBeNull();
+  });
+});
+
+describe('plain summary (M2.6)', () => {
+  it.each(['Bash', 'PowerShell', 'Agent', 'Task'])('shows the description a %s call gives, and nothing of its input', (tool) => {
+    const input = { command: `npm test -- ${FAKE_KEY}`, prompt: 'secret prompt', subagent_type: 'Explore', description: 'M2.6：跑單元測試' };
+    const event = toEvent(preToolUse(tool, input, 'toolu_d'))!;
+    expect(event.summary).toBe('M2.6：跑單元測試');
+    expect(JSON.stringify(event)).not.toMatch(/npm test|sk-test|secret prompt|Explore/);
+  });
+
+  it.each([
+    ['TaskCreate', '使用工具'],
+    ['mcp__github__create_issue', '使用工具'],
+    ['Read', '讀檔案'],
+  ])('ignores the description of %s and shows %s', (tool, phrase) => {
+    expect(toEvent(preToolUse(tool, { description: 'a long body from the tool input', file_path: 'a.ts' }, 'toolu_e'))!.summary).toBe(phrase);
+  });
+
+  it('masks a key and the home dir in a description, keeps markup as text, and makes one line', () => {
+    expect(toEvent(preToolUse('Bash', { command: 'npm test', description: KEYED_DESCRIPTION }, 'toolu_k'))!.summary).toBe(KEYED_DESCRIPTION_SHOWN);
+    const homed = toEvent(preToolUse('Bash', { command: 'ls', description: `看\n${DEMO_HOME}\\notes\u0007 的內容` }, 'toolu_h'))!;
+    expect(homed.summary).toBe('看 ~\\notes 的內容');
+  });
+
+  it('cuts a long description to 40 characters', () => {
+    const summary = toEvent(preToolUse('Agent', agentInput('Explore', undefined, '審'.repeat(60)), 'toolu_l'))!.summary!;
+    expect([...summary]).toHaveLength(40);
+    expect(summary.endsWith('…')).toBe(true);
+  });
+
+  it.each(['', '   ', '\u0000​', 42])('falls back to the phrase for the description %j', (description) => {
+    expect(toEvent(preToolUse('Bash', { command: 'npm test', description }, 'toolu_b'))!.summary).toBe('執行指令');
+  });
+
+  it('asks for approval with the description, or plainly without one', () => {
+    expect(toEvent(permissionRequest('Bash', { command: 'rm -rf build', description: '清掉建置輸出' }))!.summary).toBe('等你核准：清掉建置輸出');
+    expect(toEvent(permissionRequest('Bash', { command: 'rm -rf build' }))!.summary).toBe('等你核准');
+    expect(toEvent(permissionRequest('Write', { file_path: 'a.ts', description: 'x' }))!.summary).toBe('等你核准');
+  });
+
+  it('keeps a long or keyed approval description within 40 characters, with the key and home hidden', () => {
+    const description = `在 ${DEMO_HOME}\\notes 用 sk-ant-api03-AbCdEfGhIjKlMnOpQrSt 跑一個非常非常非常非常非常非常長的檢查`;
+    const summary = toEvent(permissionRequest('Bash', { command: 'x', description }))!.summary!;
+    expect([...summary].length).toBeLessThanOrEqual(40);
+    expect(summary.startsWith('等你核准：')).toBe(true);
+    expect(summary).not.toMatch(/sk-ant|demo/);
+  });
+
+  it('reads a description only on tool events, and a response description only from an Agent launch', () => {
+    expect(toEvent({ ...preToolUse('Bash', { command: 'x', description: '不該出現' }, 'toolu_u'), hook_event_name: 'PostToolUseFailure' })!.summary).toBe('處理中');
+    expect(toEvent(postToolUse('Bash', { command: 'npm test' }, 'toolu_b2', { stdout: '', description: '輸出裡的字' }))!.summary).toBe('執行指令');
+  });
+
+  it('falls back to the launch response when the Agent input description is blank', () => {
+    const post = toEvent(postToolUse('Agent', { prompt: 'p', subagent_type: 'Explore', description: '   ' }, 'toolu_r2', agentLaunched('agent-a2', 'claude-haiku-5-5', '搜尋 hook 用法')))!;
+    expect(post.summary).toBe('搜尋 hook 用法');
+  });
+
+  it('reads an Agent description from the launch response when the input has none', () => {
+    const post = toEvent(postToolUse('Agent', { prompt: 'p', subagent_type: 'Explore' }, 'toolu_r', agentLaunched('agent-a1', 'claude-haiku-5-5', '搜尋 hook 用法')))!;
+    expect(post.summary).toBe('搜尋 hook 用法');
+  });
+
+  it('never names an unknown tool or event', () => {
+    expect(toEvent(preToolUse('mcp__secret_tool__run', { query: 'x' }, 'toolu_u'))!.summary).toBe('使用工具');
+    expect(toEvent({ hook_event_name: 'PreCompact', session_id: 's', trigger: 'manual' })!.summary).toBe('處理中');
+    expect(toEvent({ ...notification('auth_success') })!.summary).toBe('通知');
+  });
+
+  it('decides is_verify for a Skill from its name', () => {
+    expect(toEvent(preToolUse('Skill', { skill: 'verify-pixel-office' }, 'toolu_s1'))).toMatchObject({ is_verify: true, summary: '執行驗證' });
+    expect(toEvent(preToolUse('Skill', { skill: 'poteto-mode' }, 'toolu_s2'))).toMatchObject({ is_verify: false, summary: '執行技能' });
+    expect(toEvent(preToolUse('Skill', {}, 'toolu_s3'))!.is_verify).toBe(false);
   });
 });

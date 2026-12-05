@@ -3,7 +3,8 @@
  * who does the work, whether a command verifies, and whether a delegate hit its rate limit.
  */
 import type { PixelEvent } from './formats.ts';
-import { redactCommand, redactHome, redactText } from './redact.ts';
+import { APPROVAL_PHRASE, DESCRIPTION_TOOLS, plainPhrase } from './plain-text.ts';
+import { redactHome, redactText } from './redact.ts';
 import { isPrintFlag, program, simpleCommands, type ShellWord } from './shell.ts';
 import type { DelegateModel, ModelId } from './types.ts';
 
@@ -14,6 +15,8 @@ const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? 
 export const BASH_TOOLS: ReadonlySet<string> = new Set(['Bash', 'PowerShell']);
 /** `Task` is the Agent tool's old name. */
 export const AGENT_TOOLS: ReadonlySet<string> = new Set(['Agent', 'Task']);
+/** The events whose tool input may carry the caller's description; any other event shows its fixed phrase. */
+const TOOL_EVENTS: ReadonlySet<string> = new Set(['PreToolUse', 'PostToolUse', 'PermissionRequest']);
 
 // ---- Commands ----
 
@@ -82,43 +85,17 @@ export function hasRateLimit429(toolResponse: unknown): boolean {
 
 // ---- Hook payloads ----
 
-/** tool_input keys worth showing for non-Bash tools, most telling first. Never `prompt` or `description`. */
-const PREVIEW_KEYS = ['file_path', 'notebook_path', 'path', 'pattern', 'url', 'skill', 'subagent_type'] as const;
-
-function commandPreview(toolName: string | null, input: Json, homeDir: string): string | null {
-  if (toolName === null) return null;
-  if (BASH_TOOLS.has(toolName)) {
-    const command = str(input.command);
-    return command && redactCommand(command, homeDir);
-  }
-  const value = PREVIEW_KEYS.map((k) => str(input[k])).find((v) => v !== null);
-  return value ? redactText(value, homeDir) : null;
-}
-
-/** A short line built only from names and redacted previews: no prompt, message, or assistant text. */
-function summarize(event: string, toolName: string | null, preview: string | null, raw: Json, homeDir: string): string {
-  const tagged = (label: string, detail: string | null) => redactText(detail ? `${label}: ${detail}` : label, homeDir);
-  switch (event) {
-    case 'PreToolUse':
-    case 'PostToolUse':
-      return tagged(toolName ?? 'tool', preview);
-    case 'PermissionRequest':
-      return tagged('Permission needed', toolName);
-    case 'Notification':
-      return tagged('Notification', str(raw.notification_type));
-    case 'SubagentStart':
-      return tagged('Subagent started', str(raw.agent_type));
-    case 'SubagentStop':
-      return tagged('Subagent finished', str(raw.agent_type));
-    case 'Stop':
-      return 'Turn finished';
-    case 'SessionStart':
-      return tagged('Session started', str(raw.source));
-    case 'SessionEnd':
-      return tagged('Session ended', str(raw.reason));
-    default:
-      return redactText(event, homeDir);
-  }
+/**
+ * What the card says: the caller's own description for the tools that take one, else the fixed phrase. A permission
+ * request says it waits for approval of that description.
+ */
+function plainSummary(event: string, toolName: string | null, input: Json, response: unknown, phrase: string, homeDir: string): string {
+  if (toolName === null || !DESCRIPTION_TOOLS.has(toolName) || !TOOL_EVENTS.has(event)) return phrase;
+  // PostToolUse(Agent) repeats the description in its launch response; no other response is read.
+  const launch = event === 'PostToolUse' && AGENT_TOOLS.has(toolName) && isObject(response) ? str(response.description) : null;
+  const shown = [str(input.description), launch].map((said) => (said === null ? '' : redactText(said, homeDir))).find((s) => s !== '') ?? '';
+  if (shown === '') return phrase;
+  return event === 'PermissionRequest' ? redactText(`${APPROVAL_PHRASE}：${shown}`, homeDir) : shown;
 }
 
 /** The last folder of `cwd`, read after folding the home dir, so the home folder itself shows as `~`. */
@@ -151,9 +128,12 @@ export function hookPayloadToPixelEvent(raw: unknown, now: Date, homeDir: string
   const launch = isAgent && posted?.status === 'async_launched' ? posted : null;
   const outputPath = bash && str(bash.backgroundOutputPath);
   const cwd = str(raw.cwd);
-  const preview = commandPreview(toolName, input, homeDir);
+  const notificationType = str(raw.notification_type);
+  // Skill verifies by name; its input is never kept, so this is decided here.
+  const isVerify = command !== null ? isVerifyCommand(command) : toolName === 'Skill' ? /verif/i.test(str(input.skill) ?? '') : null;
+  const phrase = plainPhrase({ event, tool_name: toolName, notification_type: notificationType, is_verify: isVerify, state: null });
   return {
-    v: 1,
+    v: 2,
     ts: now.toISOString(),
     source: 'hook',
     event,
@@ -163,18 +143,17 @@ export function hookPayloadToPixelEvent(raw: unknown, now: Date, homeDir: string
     tool_name: toolName,
     tool_use_id: str(raw.tool_use_id),
     run_in_background: isBash ? input.run_in_background === true : null,
-    command_preview: preview,
     detected_model: delegate ?? (isAgent || lifecycle ? 'sonnet' : caller),
     state: null,
     subagent: agentId ? { agent_id: agentId, agent_type: str(raw.agent_type), model: null } : null,
-    notification_type: str(raw.notification_type),
-    summary: summarize(event, toolName, preview, raw, homeDir),
+    notification_type: notificationType,
+    summary: plainSummary(event, toolName, input, response, phrase, homeDir),
     background_task_id: bash && str(bash.backgroundTaskId),
     background_output_path: outputPath && redactHome(outputPath, homeDir),
     launched_agent_id: launch && str(launch.agentId),
     resolved_model: launch && str(launch.resolvedModel),
     background_task_ids: Array.isArray(raw.background_tasks) ? raw.background_tasks.flatMap((t) => (isObject(t) && str(t.id) ? [t.id as string] : [])) : null,
     rate_limited: event === 'PostToolUse' && delegate ? hasRateLimit429(response) : null,
-    is_verify: command === null ? null : isVerifyCommand(command),
+    is_verify: isVerify,
   };
 }

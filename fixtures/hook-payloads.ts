@@ -6,6 +6,11 @@
 export const DEMO_HOME = 'C:\\Users\\demo';
 export const DEMO_CWD = 'C:\\Users\\demo\\projects\\demo-office';
 export const FAKE_KEY = 'sk-test-secret-1234567890abcdef';
+/** What the caller writes in `tool_input.description`: the card shows it as it is, once sanitized. */
+export const AGENT_DESCRIPTION = '審查解析器';
+/** A description that carries a key and markup: the key must be masked and the markup shown as plain text. */
+export const KEYED_DESCRIPTION = `<b>M2.6</b> 用 ${FAKE_KEY} 跑單元測試`;
+export const KEYED_DESCRIPTION_SHOWN = '<b>M2.6</b> 用 [REDACTED] 跑單元測試';
 
 type Payload = Record<string, unknown>;
 
@@ -50,19 +55,19 @@ export const bashBackgroundLaunched = (backgroundTaskId: string): Payload => ({
   backgroundOutputPath: `${DEMO_HOME}\\AppData\\Local\\Temp\\claude\\tasks\\${backgroundTaskId}.output`,
 });
 
-export const agentInput = (subagent_type: string, model?: string): Payload => ({
-  description: 'Review the parser',
+export const agentInput = (subagent_type: string, model?: string, description = AGENT_DESCRIPTION): Payload => ({
+  description,
   prompt: `Read ${DEMO_HOME}\\secret-plan.md and use ${FAKE_KEY}`,
   subagent_type,
   ...(model ? { model } : {}),
 });
 
 /** PostToolUse(Agent) right after an async launch: the model the subagent really runs is `resolvedModel`. */
-export const agentLaunched = (agentId: string, resolvedModel: string): Payload => ({
+export const agentLaunched = (agentId: string, resolvedModel: string, description = AGENT_DESCRIPTION): Payload => ({
   isAsync: true,
   status: 'async_launched',
   agentId,
-  description: 'Review the parser',
+  description,
   resolvedModel,
   prompt: `Read ${DEMO_HOME}\\secret-plan.md and use ${FAKE_KEY}`,
   outputFile: `${DEMO_HOME}\\AppData\\Local\\Temp\\claude\\agents\\${agentId}.output`,

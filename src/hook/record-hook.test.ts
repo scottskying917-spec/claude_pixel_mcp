@@ -35,7 +35,8 @@ describe('recordHook', () => {
     expect(text).not.toContain('notes.md with');
     const first = parsePixelEvent(written[0]);
     expect(first).toMatchObject({ source: 'hook', event: 'PreToolUse', ts: NOW.toISOString(), detected_model: 'neon', tool_use_id: 'toolu_1' });
-    expect(first.command_preview).toContain('--model gemini-4-neon-high');
+    expect(first).toMatchObject({ v: 2, summary: '執行指令' });
+    expect(text).not.toMatch(/agy -p|gemini-4|command_preview/);
   });
 
   it('without PIXEL_OFFICE_DATA_DIR, writes under the default userData, creating the folder', () => {

@@ -3,7 +3,18 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { FAKE_KEY, agentInput, agentLaunched, permissionRequest, postToolUse, preToolUse, subagentStart } from '../fixtures/hook-payloads.ts';
+import {
+  AGENT_DESCRIPTION,
+  FAKE_KEY,
+  KEYED_DESCRIPTION,
+  KEYED_DESCRIPTION_SHOWN,
+  agentInput,
+  agentLaunched,
+  permissionRequest,
+  postToolUse,
+  preToolUse,
+  subagentStart,
+} from '../fixtures/hook-payloads.ts';
 import { OFFICE_ROWS, TILE_SIZE, parseOffice } from '../src/shared/office.ts';
 import type { CreatureDump, ModelId, OfficeStateDump, Tile } from '../src/shared/types.ts';
 
@@ -35,6 +46,8 @@ const creature = async (id: ModelId): Promise<CreatureDump> => (await state()).c
 const expectCreature = (id: ModelId, fields: Partial<CreatureDump>) => expect.poll(() => creature(id), { timeout: 10_000 }).toMatchObject(fields);
 const shot = (name: string) => page.screenshot({ path: join(SHOTS, `${name}.png`) });
 const popup = () => page.locator('#inspect-popup');
+/** The card's lines as drawn, one div each. */
+const cardLines = () => popup().locator('div').allTextContents();
 
 /** One tap, then waits for the step to land; fails if the player does not move. */
 async function step(key: Key): Promise<void> {
@@ -107,34 +120,36 @@ test('M2-U4 the office shows quota, state cues and the inspect card', async () =
     await shot('05-opus-bubble');
   });
 
-  // The key sits outside the prompt (which the preview drops whole), so the secret redaction is what hides it.
+  // The command and the description both carry the key; the card may show only the description, masked.
   const command = `GEMINI_API_KEY=${FAKE_KEY} agy -p "review the diff" --model gemini-4-neon-high > "<b>review</b>.txt"`;
-  await test.step('an agy -p call puts Neon to work, Opus delegating; Grok verifies', async () => {
-    emit(['hook'], preToolUse('Bash', { command }, 'toolu_visuals_1'));
-    emit(['activity', '--model', 'grok', '--state', 'verifying', '--task', 'npm test']);
-    await expectCreature('neon', { state: 'working' });
-    await expectCreature('opus', { state: 'delegating', bubble: null });
-    await expectCreature('grok', { state: 'verifying' });
-    expect((await creature('neon')).commandPreview).not.toContain(FAKE_KEY);
+  await test.step('an agy -p call puts Neon to work on its plain description, Opus delegating; Grok verifies', async () => {
+    emit(['hook'], preToolUse('Bash', { command, description: KEYED_DESCRIPTION }, 'toolu_visuals_1'));
+    emit(['activity', '--model', 'grok', '--state', 'verifying', '--task', '跑單元測試']);
+    await expectCreature('neon', { state: 'working', task: KEYED_DESCRIPTION_SHOWN });
+    await expectCreature('opus', { state: 'delegating', bubble: null, task: KEYED_DESCRIPTION_SHOWN });
+    await expectCreature('grok', { state: 'verifying', task: '跑單元測試' });
+    expect(JSON.stringify(await state())).not.toMatch(/sk-test|agy -p|gemini-4-neon-high|commandPreview/);
   });
 
-  await test.step("in front of Neon's desk the card opens, redacted, as plain text, out of the way", async () => {
+  await test.step("in front of Neon's desk the card opens in plain Chinese, masked, as plain text, out of the way", async () => {
     await expect(popup()).toBeHidden();
     await walkTo(inFrontOf('neon'));
-    await expect.poll(async () => (await state()).popup, { timeout: 5_000 }).toMatchObject({ instanceId: 'model:neon', state: 'working', toolName: 'Bash', remainingPct: 50 });
-    const preview = (await state()).popup!.commandPreview!;
-    expect(preview).toContain('GEMINI_API_KEY=[REDACTED] agy -p');
-    expect(preview).not.toContain(FAKE_KEY);
+    await expect.poll(async () => (await state()).popup, { timeout: 5_000 }).toMatchObject({ instanceId: 'model:neon', state: 'working', task: KEYED_DESCRIPTION_SHOWN, remainingPct: 50 });
     await expect(popup()).toBeVisible();
-    await expect(popup()).toContainText('Prizu · neon');
-    await expect(popup()).toContainText('工作中');
-    await expect(popup()).toContainText(`$ ${preview}`);
-    await expect(popup()).toContainText('額度 50%');
-    await expect(popup()).toContainText(/已跑 \d\d:\d\d:\d\d/);
-    await expect(popup()).toContainText('上次 逾時'); // the fixture's old agy call, timed out on replay
-    expect(await popup().textContent()).not.toContain(FAKE_KEY);
-    // The markup in the command is text: the card holds only its own line divs.
-    await expect(popup()).toContainText('<b>review</b>');
+    const lines = await cardLines();
+    expect(lines).toEqual([
+      'Prizu · neon',
+      '工作中',
+      KEYED_DESCRIPTION_SHOWN,
+      expect.stringMatching(/^已跑 \d\d:\d\d:\d\d$/),
+      '額度 50%',
+      '上次 逾時 · Neon：審查卡片白話計畫', // the fixture's agy call, timed out on replay
+    ]);
+    const text = (await popup().textContent())!;
+    expect(text).not.toContain(FAKE_KEY);
+    expect(text).not.toMatch(/\$ |agy|gemini|GEMINI_API_KEY|review the diff|PreToolUse|Bash/);
+    // The markup in the description is text: the card holds only its own line divs.
+    await expect(popup()).toContainText('<b>M2.6</b>');
     expect(await popup().evaluate((el) => [...new Set([...el.querySelectorAll('*')].map((e) => `${e.tagName}<${e.parentElement!.id}`))])).toEqual(['DIV<inspect-popup']);
     // Never focused or clicked, and below the row where the player stands.
     expect(await popup().evaluate((el) => [getComputedStyle(el).pointerEvents, document.activeElement === el])).toEqual(['none', false]);
@@ -150,7 +165,7 @@ test('M2-U4 the office shows quota, state cues and the inspect card', async () =
     await shot('07-card-closed');
   });
 
-  await test.step("a subagent's card names the model it really runs", async () => {
+  await test.step("a subagent's card names the model it really runs and the task it was given", async () => {
     emit(['hook'], subagentStart('agent-visuals-1', 'Explore'));
     emit(['hook'], postToolUse('Agent', agentInput('Explore'), 'toolu_visuals_2', agentLaunched('agent-visuals-1', 'claude-sonnet-5')));
     await expectCreature('sonnet', { state: 'working', subagent: { agentId: 'agent-visuals-1', agentType: 'Explore', actualModel: 'claude-sonnet-5' } });
@@ -158,6 +173,7 @@ test('M2-U4 the office shows quota, state cues and the inspect card', async () =
     await walkTo(inFrontOf('sonnet'));
     await expect.poll(async () => (await state()).popup?.subagent, { timeout: 5_000 }).toEqual({ agentId: 'agent-visuals-1', agentType: 'Explore', actualModel: 'claude-sonnet-5' });
     await expect(popup()).toContainText('Melo · claude-sonnet-5 · Explore');
+    expect(await cardLines()).toEqual(['Melo · claude-sonnet-5 · Explore', '工作中', AGENT_DESCRIPTION, expect.stringMatching(/^已跑 /), '額度 ?']);
     await shot('08-melo-card');
   });
 });

@@ -37,7 +37,7 @@ This directory is the maintained source for verifying what a Pixel Office user c
 - [Dump state](./dump-state.md): `--dump-state` prints the office from a hidden window and exits.
 - [Quota colors](./quota-red.md): yellow under 10%, red with a running countdown at 0%, Neon and Hydrogen together, gray when stale, 1970 as no data, and Opus reading only its statusline. Journey `quota-red`.
 - [Live activity](./live-activity.md): the six states and their cues, the permission `!` bubble, `agy -p` and `grok -p` detection, subagents with their real model, and the work timeout. Journey `live-activity`.
-- [Inspect card](./inspect-card.md): walking up to a busy creature opens a card with the redacted command, an idle one opens none, and walking away closes it. Journey `inspect-card`.
+- [Inspect card](./inspect-card.md): walking up to a busy creature opens a card that says in plain Chinese what it is doing (never a command), an idle one opens none, and walking away closes it. Journey `inspect-card`.
 - [Model switch](./model-switch.md): the terminal or `M` opens the menu, a row switches to agy Opus 5.5 High through the fake terminal, Opus's quota source and `AGY` badge follow, and Claude Code switches back. Journey `model-switch`.
 
 ## Planned (not built)

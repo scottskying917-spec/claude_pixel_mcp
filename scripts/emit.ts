@@ -20,6 +20,8 @@ import {
   type StatuslineState,
 } from '../src/shared/formats.ts';
 import { hookPayloadToPixelEvent } from '../src/shared/model-detector.ts';
+import { plainPhrase } from '../src/shared/plain-text.ts';
+import { redactText } from '../src/shared/redact.ts';
 import { AGENT_STATES, MODEL_IDS, type ModelId } from '../src/shared/types.ts';
 
 const USAGE = `usage: PIXEL_OFFICE_DATA_DIR=<dir> node scripts/emit.ts <command> ...
@@ -149,9 +151,12 @@ function writeAgyGroup(dataDir: string, spec: AgyGroupSpec, remaining: number, r
   return path;
 }
 
+/** Text for the card, sanitized like the hook's; null when nothing visible is left, so the office shows a phrase. */
+const cardText = (name: string, value: string | undefined) => redactText(required(name, value), homedir()) || null;
+
 function pixelEvent(now: Date, fields: Pick<PixelEvent, 'event' | 'detected_model'> & Partial<PixelEvent>): PixelEvent {
   return {
-    v: 1,
+    v: 2,
     ts: now.toISOString(),
     source: 'emit',
     session_id: null,
@@ -160,7 +165,6 @@ function pixelEvent(now: Date, fields: Pick<PixelEvent, 'event' | 'detected_mode
     tool_name: null,
     tool_use_id: null,
     run_in_background: null,
-    command_preview: null,
     state: null,
     subagent: null,
     notification_type: null,
@@ -183,18 +187,19 @@ const EVENTS: Readonly<Record<'activity' | 'subagent' | 'notify' | 'hook', (valu
       event: 'Activity',
       detected_model: oneOf('model', v.model as string | undefined, MODEL_IDS),
       state: oneOf('state', v.state as string | undefined, AGENT_STATES),
-      summary: required('task', v.task as string | undefined),
+      summary: cardText('task', v.task as string | undefined),
     }),
   subagent(v, now) {
     if (Boolean(v.start) === Boolean(v.stop)) fail('give exactly one of --start and --stop');
     const agentId = required('agent-id', v['agent-id'] as string | undefined);
     const agentType = (v['agent-type'] as string | undefined) ?? null;
+    const event = v.start ? 'SubagentStart' : 'SubagentStop';
     return pixelEvent(now, {
-      event: v.start ? 'SubagentStart' : 'SubagentStop',
+      event,
       // Every Claude subagent is drawn as the Sonnet creature (plan correction 6).
       detected_model: 'sonnet' satisfies ModelId,
       subagent: { agent_id: agentId, agent_type: agentType, model: (v.model as string | undefined) ?? null },
-      summary: `Subagent ${v.start ? 'started' : 'stopped'}${agentType ? `: ${agentType}` : ''}`,
+      summary: plainPhrase({ event, tool_name: null, notification_type: null, is_verify: null, state: null }),
     });
   },
   notify: (v, now) =>
@@ -202,7 +207,7 @@ const EVENTS: Readonly<Record<'activity' | 'subagent' | 'notify' | 'hook', (valu
       event: 'Notification',
       detected_model: oneOf('model', v.model as string | undefined, MODEL_IDS),
       notification_type: 'ai_calls_you',
-      summary: required('summary', v.summary as string | undefined),
+      summary: cardText('summary', v.summary as string | undefined),
     }),
   hook(v, now, readStdin) {
     let payload: unknown;

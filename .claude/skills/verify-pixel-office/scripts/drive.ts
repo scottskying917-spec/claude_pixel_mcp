@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { _electron, type ElectronApplication, type Page } from 'playwright';
-import { FAKE_KEY } from '../../../../fixtures/hook-payloads.ts';
+import { FAKE_KEY, KEYED_DESCRIPTION_SHOWN } from '../../../../fixtures/hook-payloads.ts';
 import { STATE_CUE, popupLines, type Cue } from '../../../../src/renderer/visuals.ts';
 import { findAgyGroup, parseAgyUsage } from '../../../../src/shared/formats.ts';
 import { HANDOFF_PROMPT } from '../../../../src/shared/model-switch.ts';
@@ -19,6 +19,8 @@ import { OFFICE_ROWS, parseOffice, tileAt } from '../../../../src/shared/office.
 import { TIMEOUT_MS } from '../../../../src/shared/state-machine.ts';
 import type { AgentState, ControllerId, CreatureDump, ModelId, OfficeStateDump, Tile } from '../../../../src/shared/types.ts';
 import {
+  AGY_DESCRIPTION,
+  GROK_DESCRIPTION,
   HOOK_PAYLOADS,
   SAFE_NAME,
   UsageError,
@@ -553,10 +555,11 @@ async function liveActivity(s: Session): Promise<void> {
   const [opus, neon, hydrogen, grok] = (['opus', 'neon', 'hydrogen', 'grok'] as const).map((id) => creatureOf(busy, id));
   check(
     s,
-    'an agy -p payload makes Neon work and a grok -p payload makes Grok work, with Opus delegating',
-    neon.commandPreview?.startsWith('agy -p') === true && grok.commandPreview?.startsWith('grok -p') === true && hydrogen.state === 'idle' && opus.state === 'delegating',
+    'an agy -p payload makes Neon work and a grok -p payload makes Grok work on their plain descriptions, with Opus delegating',
+    neon.task === AGY_DESCRIPTION && grok.task === GROK_DESCRIPTION && hydrogen.state === 'idle' && opus.state === 'delegating',
     { opus, neon, hydrogen, grok },
   );
+  check(s, 'no creature shows a command: no agy -p, grok -p, or command preview anywhere in the state', !/agy -p|grok -p|commandPreview|\$ /.test(show(busy)), busy.creatures);
   await shot('neon-grok-working');
 
   await emitHook('subagent-start');
@@ -598,7 +601,7 @@ async function inspectCard(s: Session): Promise<void> {
   await emitHook('agy-neon-key');
   await waitState('creature:neon.state=working');
   const working = await readState(s);
-  check(s, 'Neon works on an agy command whose key the state shows redacted', creatureOf(working, 'neon').commandPreview?.startsWith('GEMINI_API_KEY=[REDACTED] agy -p') === true && !show(working).includes(FAKE_KEY), creatureOf(working, 'neon'));
+  check(s, 'Neon works on the call\'s description, its key masked, and the state holds no key or command', creatureOf(working, 'neon').task === KEYED_DESCRIPTION_SHOWN && !show(working).includes(FAKE_KEY) && !/agy -p|GEMINI_API_KEY/.test(show(working)), creatureOf(working, 'neon'));
 
   const idle = front('hydrogen');
   await walkTo('ArrowRight', 'x', idle.x);
@@ -618,7 +621,13 @@ async function inspectCard(s: Session): Promise<void> {
     open = await card();
   }
   check(s, "in front of Neon's desk the card opens, line for line what state().popup says", sameTile(open.tile, neon) && !open.hidden && open.popup !== null && show(open.lines) === show(popupLines(open.popup, 'Prizu')), open);
-  check(s, 'the card shows the redacted command and none of the key', open.lines.includes(`$ ${open.popup?.commandPreview}`) && open.lines.join('\n').includes('GEMINI_API_KEY=[REDACTED]') && !show(open).includes(FAKE_KEY), open.lines);
+  const text = open.lines.join('\n');
+  check(
+    s,
+    'the card shows the plain description, key masked and markup as text, and no command, $ prompt, key or raw event name',
+    open.lines[2] === KEYED_DESCRIPTION_SHOWN && !open.lines.some((l) => l.startsWith('$ ')) && !/agy|gemini|GEMINI_API_KEY|review the diff|PreToolUse|Bash/.test(text) && !show(open).includes(FAKE_KEY),
+    open.lines,
+  );
   await shot('neon-card');
 
   await walkTo('ArrowDown', 'y', neon.y + 2);

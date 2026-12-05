@@ -53,16 +53,16 @@ test.afterAll(async () => {
 test('M2-U3 the compiled hook feeds the running office, redacted', async () => {
   const before = events().length;
 
-  await test.step('an agy -p call with a key in its prompt puts neon to work', async () => {
+  await test.step('an agy -p call with a key in its prompt puts neon to work on its plain description', async () => {
     const command = `agy -p "read ${DEMO_HOME}\\secret-plan.md and use ${FAKE_KEY}" --model gemini-4-neon-high`;
-    hook(JSON.stringify(preToolUse('Bash', { command }, 'toolu_hook_1')));
-    await expectCreature('neon', { state: 'working' });
-    await expectCreature('opus', { state: 'delegating' });
+    hook(JSON.stringify(preToolUse('Bash', { command, description: 'Neon：審查 M2.6 計畫' }, 'toolu_hook_1')));
+    await expectCreature('neon', { state: 'working', task: 'Neon：審查 M2.6 計畫' });
+    await expectCreature('opus', { state: 'delegating', task: 'Neon：審查 M2.6 計畫' });
   });
 
-  await test.step('a permission request makes Opus wait for the user, with the ! bubble; Stop clears it', async () => {
+  await test.step('a permission request with no description makes Opus wait for the user, with the ! bubble; Stop clears it', async () => {
     hook(JSON.stringify(permissionRequest('Bash', { command: 'rm -rf build' })));
-    await expectCreature('opus', { state: 'waiting_user', bubble: '!' });
+    await expectCreature('opus', { state: 'waiting_user', bubble: '!', task: '等你核准' });
     hook(JSON.stringify(stop()));
     await expectCreature('opus', { bubble: null });
   });
@@ -74,15 +74,19 @@ test('M2-U3 the compiled hook feeds the running office, redacted', async () => {
     expect(events().length).toBe(count);
   });
 
-  await test.step('events.jsonl holds no key, no prompt, and no home path outside cwd', () => {
+  await test.step('events.jsonl holds v2 lines in plain Chinese: no command, no key, no prompt, and no home path outside cwd', () => {
     const written = events().slice(before);
-    expect(written.map((e) => e.event)).toEqual(['PreToolUse', 'PermissionRequest', 'Stop']);
+    expect(written.map((e) => [e.v, e.event, e.summary])).toEqual([
+      [2, 'PreToolUse', 'Neon：審查 M2.6 計畫'],
+      [2, 'PermissionRequest', '等你核准'],
+      [2, 'Stop', '回合結束'],
+    ]);
     const text = readFileSync(join(dataDir, 'events.jsonl'), 'utf8');
     expect(text).not.toContain(FAKE_KEY);
     expect(text).not.toContain('secret-plan');
+    expect(text).not.toMatch(/agy -p|gemini-4-neon-high|rm -rf|command_preview/);
     // cwd stays a real local path (plan correction 5) so the office can find the project; nothing else may.
     for (const e of written) expect(JSON.stringify({ ...e, cwd: null })).not.toContain(JSON.stringify(DEMO_HOME).slice(1, -1));
-    expect(written[0].command_preview).toContain('--model gemini-4-neon-high');
   });
 });
 

@@ -1,10 +1,10 @@
 import { describe as group, expect, it } from 'vitest';
-import { FAKE_KEY } from '../../../../fixtures/hook-payloads.ts';
+import { FAKE_KEY, KEYED_DESCRIPTION_SHOWN } from '../../../../fixtures/hook-payloads.ts';
 import { hookPayloadToPixelEvent } from '../../../../src/shared/model-detector.ts';
 import { OFFICE_ROWS, parseOffice } from '../../../../src/shared/office.ts';
 import type { OfficeStateDump } from '../../../../src/shared/types.ts';
 import { createWorld, dumpState } from '../../../../src/shared/world.ts';
-import { HOOK_PAYLOADS, UsageError, WAIT_STATE_MS, completeJsonLines, holds, parseAction, parseActions, parseCondition, splitArgs, valueAt } from './actions.ts';
+import { AGY_DESCRIPTION, GROK_DESCRIPTION, HOOK_PAYLOADS, UsageError, WAIT_STATE_MS, completeJsonLines, holds, parseAction, parseActions, parseCondition, splitArgs, valueAt } from './actions.ts';
 
 group('splitArgs', () => {
   it.each([
@@ -109,6 +109,11 @@ group('emit-hook payloads', () => {
     ['subagent-stop', 'SubagentStop', 'sonnet'],
   ] as const)('%s is a %s for %s', (name, hook, model) => {
     expect(event(name)).toMatchObject({ event: hook, detected_model: model });
+  });
+
+  it('the calls carry plain descriptions, which become their summary; the keyed one is masked', () => {
+    expect([event('agy-neon').summary, event('grok-search').summary, event('agy-neon-key').summary]).toEqual([AGY_DESCRIPTION, GROK_DESCRIPTION, KEYED_DESCRIPTION_SHOWN]);
+    expect(event('permission-bash').summary).toBe('等你核准');
   });
 
   it('subagent-launched carries the model the subagent really runs', () => {

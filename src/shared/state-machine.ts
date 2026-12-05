@@ -6,7 +6,8 @@
  * meanwhile: opening the window never shows a zombie.
  */
 import type { PixelEvent, PixelSubagent } from './formats.ts';
-import { AGENT_TOOLS, BASH_TOOLS, isVerifyCommand } from './model-detector.ts';
+import { AGENT_TOOLS, BASH_TOOLS } from './model-detector.ts';
+import { SUBAGENT_FINISHED, SUBAGENT_STARTED, plainPhrase } from './plain-text.ts';
 import { UNKNOWN_QUOTA, countdownSec, normalizeAllQuotas, type QuotaInputs } from './quota-normalizer.ts';
 import {
   DELEGATE_MODELS,
@@ -44,9 +45,8 @@ export interface Activity {
   startedAtMs: number;
   deadlineMs: number;
   sessionId: string | null;
-  task: string | null;
-  commandPreview: string | null;
-  toolName: string | null;
+  /** Plain text for the card. */
+  task: string;
 }
 
 export interface CreatureRuntime {
@@ -57,6 +57,8 @@ export interface CreatureRuntime {
   project: string | null;
   history: TaskHistoryEntry[];
   subagent: SubagentInfo | null;
+  /** A subagent's own task: the description of the Agent call that launched it, once known. */
+  description: string | null;
 }
 
 /** A background `agy -p`/`grok -p`. Done when its id leaves its caller's `background_tasks`, when U2 sees its output finish, or at its deadline. */
@@ -71,12 +73,6 @@ export interface BackgroundJob {
   outputPath: string | null;
 }
 
-/** A subagent that sent SubagentStop, and the Sonnet seat's history entry for it. */
-export interface StoppedSubagent {
-  agentType: string | null;
-  entry: TaskHistoryEntry;
-}
-
 /** How many stopped subagents the office remembers, to ignore their late events. */
 export const STOPPED_SUBAGENTS_REMEMBERED = 64;
 
@@ -86,10 +82,11 @@ export interface OfficeMachine {
   /** Keyed by background task id. */
   backgroundJobs: Map<string, BackgroundJob>;
   /**
-   * Keyed by agent id, oldest first. Async hooks can append a subagent's last tool call, or the PostToolUse(Agent)
-   * that launched it, after its SubagentStop; those must not bring it back.
+   * Keyed by agent id, oldest first, each with the Sonnet seat's history entry for it. Async hooks can append a
+   * subagent's last tool call, or the PostToolUse(Agent) that launched it, after its SubagentStop; those must not
+   * bring it back.
    */
-  stoppedSubagents: Map<string, StoppedSubagent>;
+  stoppedSubagents: Map<string, TaskHistoryEntry>;
   quotas: Readonly<Record<ModelId, NormalizedQuota>>;
   /** Decides where Opus's quota comes from; change it only through `setController`. */
   controller: ControllerId;
@@ -107,6 +104,7 @@ const newCreature = (instanceId: string, id: ModelId, subagent: SubagentInfo | n
   project: null,
   history: [],
   subagent,
+  description: null,
 });
 
 export function createOfficeMachine(): OfficeMachine {
@@ -151,16 +149,17 @@ const busyInOtherSession = (c: CreatureRuntime, e: PixelEvent) =>
 /** Waiting on the user ends only with the same session's next event (plan 4.4); other sessions leave it be. */
 const heldByOtherSession = (c: CreatureRuntime, e: PixelEvent) => c.activity?.state === 'waiting_user' && busyInOtherSession(c, e);
 
-function busy(c: CreatureRuntime, state: BusyState, e: PixelEvent, atMs: number, timeoutMs: number): void {
-  c.activity = {
-    state,
-    startedAtMs: atMs,
-    deadlineMs: atMs + timeoutMs,
-    sessionId: e.session_id,
-    task: e.summary,
-    commandPreview: e.command_preview,
-    toolName: e.tool_name,
-  };
+/** What the card says for an event. A v1 line's summary is raw text, so it is rebuilt from the line's fields. */
+const taskOf = (e: PixelEvent): string => (e.v === 2 && e.summary) || plainPhrase(e);
+
+/** The caller's own description (a v2 summary that says more than the fixed phrase), or null. */
+function descriptionOf(e: PixelEvent): string | null {
+  const task = taskOf(e);
+  return task === plainPhrase(e) ? null : task;
+}
+
+function busy(c: CreatureRuntime, state: BusyState, e: PixelEvent, atMs: number, timeoutMs: number, task = taskOf(e)): void {
+  c.activity = { state, startedAtMs: atMs, deadlineMs: atMs + timeoutMs, sessionId: e.session_id, task };
   c.project = e.project ?? c.project;
 }
 
@@ -174,36 +173,37 @@ const iso = (ms: number) => new Date(ms).toISOString();
 /** Back to idle, with the finished task in the history. */
 function finish(c: CreatureRuntime, outcome: TaskHistoryEntry['outcome'], atMs: number): void {
   if (!c.activity) return;
-  record(c, { ts: iso(atMs), summary: c.activity.task ?? c.activity.state, outcome });
+  record(c, { ts: iso(atMs), summary: c.activity.task, outcome });
   c.activity = null;
 }
 
-const subagentSummary = (agentType: string | null, actualModel: string | null) => `${agentType ?? 'subagent'}${actualModel ? ` (${actualModel})` : ''}`;
-
-/** A subagent leaves the office; the Sonnet seat keeps its result. Returns that history entry. */
+/** A subagent leaves the office; the Sonnet seat keeps its own task as the result. Returns that history entry. */
 function endSubagent(m: OfficeMachine, c: CreatureRuntime, outcome: TaskHistoryEntry['outcome'], atMs: number): TaskHistoryEntry {
   const seat = fixed(m, 'sonnet');
-  const { agentType, actualModel } = c.subagent!;
-  const entry = { ts: iso(atMs), summary: subagentSummary(agentType, actualModel), outcome };
+  const entry = { ts: iso(atMs), summary: c.description ?? SUBAGENT_FINISHED, outcome };
   record(seat, entry);
   seat.project = c.project ?? seat.project;
   m.creatures.delete(c.instanceId);
   return entry;
 }
 
-function rememberStopped(m: OfficeMachine, agentId: string, stopped: StoppedSubagent): void {
+function rememberStopped(m: OfficeMachine, agentId: string, entry: TaskHistoryEntry): void {
   m.stoppedSubagents.delete(agentId);
-  m.stoppedSubagents.set(agentId, stopped);
+  m.stoppedSubagents.set(agentId, entry);
   if (m.stoppedSubagents.size > STOPPED_SUBAGENTS_REMEMBERED) m.stoppedSubagents.delete(m.stoppedSubagents.keys().next().value!);
 }
 
-/** A resolvedModel that arrives after SubagentStop names the model in that subagent's history entry. */
-function nameStoppedSubagent(m: OfficeMachine, stopped: StoppedSubagent, resolvedModel: string | null): void {
+/**
+ * An Agent description that arrives after SubagentStop names that subagent's task in its history entry, once: a
+ * later launch of the same agent id (a resumed agent) never renames an entry that already has its description.
+ */
+function nameStoppedSubagent(m: OfficeMachine, agentId: string, description: string | null): void {
+  const entry = m.stoppedSubagents.get(agentId)!;
   const history = fixed(m, 'sonnet').history;
-  const i = history.indexOf(stopped.entry);
-  if (resolvedModel === null || i < 0) return;
-  stopped.entry = { ...stopped.entry, summary: subagentSummary(stopped.agentType, resolvedModel) };
-  history[i] = stopped.entry;
+  const i = history.indexOf(entry);
+  if (description === null || i < 0 || entry.summary !== SUBAGENT_FINISHED) return;
+  history[i] = { ...entry, summary: description };
+  m.stoppedSubagents.set(agentId, history[i]);
 }
 
 // ---- Delegation ----
@@ -215,7 +215,7 @@ const delegateOf = (e: PixelEvent): DelegateModel | null =>
 function finishDelegate(m: OfficeMachine, model: DelegateModel, outcome: TaskHistoryEntry['outcome'], atMs: number): void {
   const creature = fixed(m, model);
   if ([...m.backgroundJobs.values()].some((j) => j.model === model)) {
-    if (creature.activity) record(creature, { ts: iso(atMs), summary: creature.activity.task ?? 'working', outcome });
+    if (creature.activity) record(creature, { ts: iso(atMs), summary: creature.activity.task, outcome });
     return;
   }
   finish(creature, outcome, atMs);
@@ -258,9 +258,7 @@ function onPreToolUse(m: OfficeMachine, e: PixelEvent, atMs: number): void {
     state = 'delegating';
     timeoutMs = TIMEOUT_MS.work.sonnet;
   } else {
-    // Lines from before `is_verify` only have the 120-character preview to go on.
-    const verifies = isBash ? (e.is_verify ?? isVerifyCommand(e.command_preview ?? '')) : tool === 'Skill' && /verif/i.test(e.command_preview ?? '');
-    state = verifies ? 'verifying' : restingState(caller);
+    state = e.is_verify === true ? 'verifying' : restingState(caller);
     timeoutMs = toolTimeout(caller, isBash);
   }
   if (!heldByOtherSession(caller, e)) busy(caller, state, e, atMs, timeoutMs);
@@ -285,13 +283,16 @@ function onPostToolUse(m: OfficeMachine, e: PixelEvent, atMs: number): void {
     return; // The caller keeps delegating until its next tool or its short timeout.
   }
   if (delegate) finishDelegate(m, delegate, e.rate_limited ? 'rate_limited' : 'done', atMs);
-  const stopped = e.launched_agent_id ? m.stoppedSubagents.get(e.launched_agent_id) : undefined;
-  if (stopped) nameStoppedSubagent(m, stopped, e.resolved_model);
-  else if (e.launched_agent_id) {
-    // SubagentStart came first without a model; resolvedModel joins on agentId (correction C2).
-    const sub = subagentCreature(m, { agent_id: e.launched_agent_id, agent_type: null, model: e.resolved_model });
+  const launched = e.launched_agent_id;
+  if (launched && m.stoppedSubagents.has(launched)) nameStoppedSubagent(m, launched, descriptionOf(e));
+  else if (launched) {
+    // SubagentStart came first without a model or task; resolvedModel and the description join on agentId (C2, M2.6 C6).
+    const sub = subagentCreature(m, { agent_id: launched, agent_type: null, model: e.resolved_model });
     sub.subagent!.actualModel = e.resolved_model ?? sub.subagent!.actualModel;
-    if (!sub.activity) busy(sub, restingState(sub), e, atMs, TIMEOUT_MS.work.sonnet);
+    sub.description = descriptionOf(e) ?? sub.description;
+    const task = sub.description ?? SUBAGENT_STARTED;
+    if (!sub.activity) busy(sub, restingState(sub), e, atMs, TIMEOUT_MS.work.sonnet, task);
+    else if (sub.activity.task === SUBAGENT_STARTED) sub.activity.task = task;
   }
   if (!heldByOtherSession(caller, e)) busy(caller, restingState(caller), e, atMs, TIMEOUT_MS.work[caller.id]);
 }
@@ -318,14 +319,14 @@ function onSubagentStart(m: OfficeMachine, e: PixelEvent, atMs: number): void {
   if (!e.subagent) return;
   m.stoppedSubagents.delete(e.subagent.agent_id);
   const sub = subagentCreature(m, e.subagent);
-  busy(sub, restingState(sub), e, atMs, TIMEOUT_MS.work.sonnet);
+  busy(sub, restingState(sub), e, atMs, TIMEOUT_MS.work.sonnet, sub.description ?? SUBAGENT_STARTED);
 }
 
 function onSubagentStop(m: OfficeMachine, e: PixelEvent, atMs: number): void {
   if (!e.subagent) return;
   const sub = subagentCreature(m, e.subagent);
   reconcileJobs(m, sub.instanceId, e, atMs);
-  rememberStopped(m, e.subagent.agent_id, { agentType: sub.subagent!.agentType, entry: endSubagent(m, sub, 'done', atMs) });
+  rememberStopped(m, e.subagent.agent_id, endSubagent(m, sub, 'done', atMs));
 }
 
 /** A late event from a subagent that already sent SubagentStop; only a new SubagentStart brings it back. */
@@ -401,8 +402,6 @@ function snapshotOf(c: CreatureRuntime, quota: NormalizedQuota, nowMs: number): 
     bubble: state === 'waiting_user' ? '!' : null,
     project: c.project,
     task: c.activity?.task ?? null,
-    commandPreview: c.activity?.commandPreview ?? null,
-    toolName: c.activity?.toolName ?? null,
     startedAtEpochMs: c.activity?.startedAtMs ?? null,
     history: [...c.history],
     subagent: c.subagent && { ...c.subagent },
