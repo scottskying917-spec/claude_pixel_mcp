@@ -27,6 +27,7 @@ import {
   VERIFY_AGENT_ID,
   WAIT_STATE_MS,
   completeJsonLines,
+  creatureIn,
   describe,
   facingTo,
   holds,
@@ -332,7 +333,7 @@ async function perform(s: Session, action: Action): Promise<{ after: OfficeState
     if (!ok) {
       file = numbered('wait-state-failed.state.json');
       writeFileSync(join(s.evidence, file), `${JSON.stringify(last, null, 2)}\n`);
-      const scope = condition.creature === null ? last : last.creatures.find((c) => c.id === condition.creature);
+      const scope = condition.creature === null ? last : creatureIn(last, condition.creature);
       failure = `${describe(action)} did not hold within ${action.timeoutMs} ms: ${condition.text.split('=')[0]} is ${value === undefined ? '(missing)' : show(value)}\nlast ${condition.creature === null ? 'state' : `creature ${condition.creature}`}: ${show(scope)}`;
     }
   }
@@ -564,17 +565,28 @@ async function liveActivity(s: Session): Promise<void> {
   check(s, 'no creature shows a command: no agy -p, grok -p, or command preview anywhere in the state', !/agy -p|grok -p|commandPreview|\$ /.test(show(busy)), busy.creatures);
   await shot('neon-grok-working');
 
+  // Every subagent is its own creature (M4 D6): it walks in at the door to a guest seat, and Melo stays Sonnet itself.
+  const subagent = `subagent:${VERIFY_AGENT_ID}` as const;
+  const guestSeats = parseOffice(OFFICE_ROWS).guestSeats;
   await emitHook('subagent-start');
-  await waitState(`creature:sonnet.subagent.agentId=${VERIFY_AGENT_ID}`);
+  await waitState(`creature:${subagent}.subagent.agentId=${VERIFY_AGENT_ID}`);
   await emitHook('subagent-launched');
-  await waitState('creature:sonnet.subagent.actualModel=claude-sonnet-5');
-  const melo = creatureOf(await readState(s), 'sonnet');
-  check(s, 'a subagent start shows Melo working, named with the model it really runs', melo.state === 'working' && show(melo.subagent) === show({ agentId: VERIFY_AGENT_ID, agentType: 'Explore', actualModel: 'claude-sonnet-5' }), melo);
-  await shot('melo-working');
+  await waitState(`creature:${subagent}.subagent.actualModel=claude-sonnet-5`);
+  await waitState(`creature:${subagent}.visit=seated`);
+  const started = await readState(s);
+  const own = creatureIn(started, subagent)!;
+  const melo = creatureOf(started, 'sonnet');
+  check(
+    s,
+    'a subagent start brings in its own creature, working at a guest seat and named with the model it really runs; Melo stays Sonnet itself',
+    own.state === 'working' && guestSeats.some((g) => sameTile(g, own.tile)) && show(own.subagent) === show({ agentId: VERIFY_AGENT_ID, agentType: 'Explore', actualModel: 'claude-sonnet-5' }) && melo.instanceId === 'model:sonnet' && melo.subagent === null,
+    { own, melo },
+  );
+  await shot('subagent-working');
   await emitHook('subagent-stop');
-  await waitState('creature:sonnet.subagent=null');
-  const left = creatureOf(await readState(s), 'sonnet');
-  check(s, 'the subagent stop sends Melo back to idle', left.state === 'idle', left);
+  await waitState(`creature:${subagent}.state=idle`);
+  const gone = await until(s, () => readState(s), (state) => creatureIn(state, subagent) === undefined, VISIT_MS + 15_000);
+  check(s, 'the subagent stop sends its creature out of the office, and Melo stays at its desk', creatureIn(gone, subagent) === undefined && sameTile(creatureOf(gone, 'sonnet').tile, creatureOf(gone, 'sonnet').seat!), gone.creatures);
 
   // Backdated so Grok's work timeout ends 15 s from now, with no newer event to end it.
   const margin = 15_000;

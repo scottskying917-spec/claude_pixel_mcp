@@ -2,8 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { OFFICE_ROWS, parseOffice } from '../shared/office.ts';
 import type { ActivityState, FindMeEvent, NotifyCounters } from '../shared/types.ts';
 import { callVisitor, tickVisits, type Visits } from '../shared/visits.ts';
-import { createWorld } from '../shared/world.ts';
-import { countFindMe, speechOf, startsNewWork, visitCall, type SeenActivity } from './find-me.ts';
+import { countFindMe, headsBackForNewWork, speechOf, startsNewWork, type SeenActivity } from './find-me.ts';
 
 const office = parseOffice(OFFICE_ROWS);
 
@@ -22,37 +21,6 @@ const event = (over: Partial<FindMeEvent>): FindMeEvent => ({
 });
 
 const ZERO: NotifyCounters = { tier1: 0, tier2: 0, toast: 0, sound: 0 };
-
-describe('visitCall', () => {
-  it("walks the creature drawn for the call's model, keyed model:<id>, from its own seat", () => {
-    const { creatures } = createWorld(office);
-    expect(visitCall(event({}), office, creatures)).toEqual({ id: 'model:opus', tier: 1, seat: office.seats.opus, from: office.seats.opus });
-    expect(visitCall(event({ model: 'grok', instanceId: 'model:grok', tier: 2, reason: 'delegate_done' }), office, creatures)).toEqual({
-      id: 'model:grok',
-      tier: 2,
-      seat: office.seats.grok,
-      from: office.seats.grok,
-    });
-  });
-
-  it("walks the Sonnet seat's creature for a subagent, whatever its instance", () => {
-    const visits: Visits = new Map();
-    callVisitor(visits, visitCall(event({ model: 'sonnet', instanceId: 'subagent:agent-7', tier: 2, reason: 'subagent_done' }), office, createWorld(office).creatures), 0);
-    expect([...visits.keys()]).toEqual(['model:sonnet']);
-    expect(visits.get('model:sonnet')).toMatchObject({ seat: office.seats.sonnet, tile: office.seats.sonnet, tier: 2 });
-  });
-
-  it('starts where the creature stands: one in the pantry walks to the player from there, and its way back ends at its seat', () => {
-    const { creatures } = createWorld(office);
-    const pantry = office.pantry[0];
-    creatures.find((c) => c.id === 'opus')!.tile = { ...pantry };
-    const call = visitCall(event({}), office, creatures);
-    expect(call.from).toEqual(pantry);
-    const visits: Visits = new Map();
-    callVisitor(visits, call, 0);
-    expect(visits.get('model:opus')).toMatchObject({ state: 'going', tile: pantry, seat: office.seats.opus, home: office.seats.opus });
-  });
-});
 
 describe('countFindMe', () => {
   it('counts a toast-worthy Tier 1 call as tier1 and toast, and never the sound', () => {
@@ -116,5 +84,22 @@ describe('startsNewWork', () => {
     expect(startsNewWork(seen('working', 1000), seen('working', 1000))).toBe(false);
     expect(startsNewWork(seen('working'), seen('idle', null))).toBe(false);
     expect(startsNewWork(seen('working'), seen('waiting_user', 2000))).toBe(false);
+  });
+});
+
+describe('headsBackForNewWork', () => {
+  const seen = (state: ActivityState, startedAtEpochMs: number | null = 1000): SeenActivity => ({ state, startedAtEpochMs });
+
+  it('a visitor heads back when it starts new work, as startsNewWork says', () => {
+    expect(headsBackForNewWork(seen('idle', null), seen('working'), true)).toBe(true);
+    expect(headsBackForNewWork(seen('working', 1000), seen('working', 1000), true)).toBe(false);
+  });
+
+  it('not on the first sight: a subagent just drawn walks in working, and a 「做完了！」 push may already have it on its way to the player', () => {
+    expect(headsBackForNewWork(undefined, seen('working'), true)).toBe(false);
+  });
+
+  it('never one on its way out: it has no seat to head back to', () => {
+    expect(headsBackForNewWork(seen('idle', null), seen('working', 2000), false)).toBe(false);
   });
 });

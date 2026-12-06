@@ -31,9 +31,9 @@ export interface Tile {
 }
 
 /**
- * A creature on screen, the same for as long as it is there: `model:<id>` for the five fixed creatures (the Sonnet
- * seat's keeps its key while it shows one subagent or another), `subagent:<agent_id>` for each subagent that gets its
- * own creature (M4 D6). The renderer keys visits, idle state and overlays by it.
+ * A creature on screen, its `instanceId`: `model:<id>` for the five fixed creatures (Melo is `model:sonnet`, Sonnet
+ * itself), `subagent:<agent_id>` for each subagent, which has its own creature (M4 D6). The renderer keys visits, idle
+ * state and overlays by it.
  */
 export type CreatureKey = `model:${ModelId}` | `subagent:${string}`;
 
@@ -235,6 +235,11 @@ export interface CreatureDump {
   instanceId: string;
   id: ModelId;
   tile: Tile;
+  /**
+   * Where it sits: a fixed creature's own seat; a subagent's guest seat or waiting tile (M4 D6), null once it got up to
+   * leave by a door.
+   */
+  seat: Tile | null;
   facing: Facing;
   state: AgentState;
   quotaColor: QuotaColor;
@@ -247,8 +252,11 @@ export interface CreatureDump {
   visit: VisitState;
   /** The speech bubble while it talks to the player. */
   speech: string | null;
-  /** The monitor on its desk, which stays there while the creature visits the player. */
-  monitorColor: MonitorColor;
+  /**
+   * The monitor on its desk, which stays there while the creature visits the player. Null: no monitor (a subagent on a
+   * waiting tile, or one leaving).
+   */
+  monitorColor: MonitorColor | null;
   /** What it does while idle (M4 D5); `none` while it works or visits the player. */
   idle: IdleMode;
 }
@@ -287,7 +295,10 @@ export interface CabinetViewDump {
 
 export interface OfficeStateDump {
   player: { tile: Tile; facing: Facing; moving: boolean; frame: number };
+  /** The five fixed creatures, then the subagents drawn, in arrival order. */
   creatures: CreatureDump[];
+  /** Live subagents not drawn: every guest seat and waiting tile is taken (M4 D6). */
+  offstageSubagents: number;
   /** How long a creature has nothing to do before it dozes or heads for the pantry; null: never (isolated by default). */
   idleThresholdMs: number | null;
   popup: PopupDump | null;

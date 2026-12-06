@@ -94,7 +94,19 @@ group('wait-state conditions', () => {
     }
   });
 
-  it.each(['state', '=idle', 'creature:bob.state=idle', 'creature:neon=idle', 'player..tile=1', 'player.tile x=1', 'popup.instance-id=x', 'player[0]=1'])('%j is a usage error', (text) => {
+  it("selects a subagent's own creature by its agent id, and creature:sonnet is always Melo (M4 D6)", () => {
+    const state = fresh();
+    const melo = state.creatures[4];
+    state.creatures.push({ ...melo, instanceId: 'subagent:agent-7', state: 'working', subagent: { agentId: 'agent-7', agentType: 'Explore', actualModel: null } });
+    expect(parseCondition('creature:subagent:agent-7.state=working')).toMatchObject({ creature: 'subagent:agent-7', path: ['state'] });
+    expect(test(state, 'creature:subagent:agent-7.state=working')).toBe(true);
+    expect(test(state, 'creature:subagent:agent-7.subagent.agentId=agent-7')).toBe(true);
+    expect(test(state, 'creature:sonnet.state=idle')).toBe(true);
+    expect(test(state, 'creature:sonnet.subagent=null')).toBe(true);
+    expect(valueAt(state, parseCondition('creature:subagent:agent-8.state=working'))).toBeUndefined();
+  });
+
+  it.each(['state', '=idle', 'creature:bob.state=idle', 'creature:neon=idle', 'creature:subagent:.state=idle', 'creature:subagent:a b.state=idle', 'creature:subagent:agent-7=working', 'player..tile=1', 'player.tile x=1', 'popup.instance-id=x', 'player[0]=1'])('%j is a usage error', (text) => {
     expect(() => parseCondition(text)).toThrow(UsageError);
   });
 });

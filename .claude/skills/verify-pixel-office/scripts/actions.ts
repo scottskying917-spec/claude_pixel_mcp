@@ -61,26 +61,37 @@ export function splitArgs(text: string): string[] {
 
 // ---- wait-state conditions ---------------------------------------------------------------------
 
-/** `<path>=<value>`, where the path starts at the state root or at one creature (`creature:<id>.`). */
+/**
+ * One creature, as `creature:<selector>.` names it: a model id for a fixed creature (`opus`; `sonnet` is Melo, Sonnet
+ * itself), or `subagent:<agentId>` for a subagent's own creature (M4 D6).
+ */
+export type CreatureSelector = ModelId | `subagent:${string}`;
+
+/** `<path>=<value>`, where the path starts at the state root or at one creature (`creature:<selector>.`). */
 export interface Condition {
   text: string;
-  creature: ModelId | null;
+  creature: CreatureSelector | null;
   path: string[];
   value: string;
 }
 
 const SEGMENT = /^([A-Za-z_]\w*|\d+)$/;
+const SUBAGENT = /^subagent:[\w-]+$/;
+
+/** The creature a selector names, by its instanceId, or undefined when it is not on screen. */
+export const creatureIn = (state: OfficeStateDump, selector: CreatureSelector) =>
+  state.creatures.find((c) => c.instanceId === (selector.startsWith('subagent:') ? selector : `model:${selector}`));
 
 export function parseCondition(text: string): Condition {
   const at = text.indexOf('=');
   if (at < 1) return usage(`wait-state needs <path>=<value>: ${text}`);
   let path = text.slice(0, at);
-  let creature: ModelId | null = null;
+  let creature: CreatureSelector | null = null;
   if (path.startsWith('creature:')) {
     const [id, ...rest] = path.slice('creature:'.length).split('.');
-    if (!MODEL_IDS.includes(id as ModelId)) usage(`wait-state: no creature ${id} (have: ${MODEL_IDS.join(', ')})`);
+    if (!MODEL_IDS.includes(id as ModelId) && !SUBAGENT.test(id)) usage(`wait-state: no creature ${id} (have: ${MODEL_IDS.join(', ')}, subagent:<agentId>)`);
     if (rest.length === 0) usage(`wait-state: name a field of creature ${id}, e.g. creature:${id}.state=idle`);
-    creature = id as ModelId;
+    creature = id as CreatureSelector;
     path = rest.join('.');
   }
   const segments = path.split('.');
@@ -90,7 +101,7 @@ export function parseCondition(text: string): Condition {
 
 /** What the condition's path holds in `state`, or undefined when the path does not exist. Own properties only. */
 export function valueAt(state: OfficeStateDump, c: Condition): unknown {
-  let node: unknown = c.creature === null ? state : state.creatures.find((x) => x.id === c.creature);
+  let node: unknown = c.creature === null ? state : creatureIn(state, c.creature);
   for (const key of c.path) {
     if (typeof node !== 'object' || node === null || !Object.hasOwn(node, key)) return undefined;
     node = (node as Record<string, unknown>)[key];

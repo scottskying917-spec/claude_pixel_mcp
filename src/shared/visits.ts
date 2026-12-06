@@ -126,7 +126,19 @@ export function sendHome(visits: Visits, id: string): void {
   else v.state = 'returning';
 }
 
-export const visitStateOf = (visits: Visits, id: string): VisitState => visits.get(id)?.state ?? 'seated';
+/**
+ * A creature walks to `home` from `from` with no call to the player (M4 D6): a subagent coming in at a door, moving up
+ * to a guest seat, or leaving. It stands where it is for a step's time first, so one coming in is seen on the door.
+ * One already on a visit keeps it, and ends it at `home` instead. `seat` is where it sits: its home, unless it walks out
+ * to a door, where `seat` is the spot it got up from, so `tickVisits` reports it gone once it gets there.
+ */
+export function walkTo(visits: Visits, id: string, from: Tile, home: Tile, nowMs: number, seat: Tile = home): void {
+  const v = visits.get(id);
+  if (v) Object.assign(v, { home: { ...home }, seat: { ...seat } });
+  else visits.set(id, { id, tier: 2, seat: { ...seat }, home: { ...home }, tile: { ...from }, facing: 'down', state: 'returning', calledAtMs: nowMs, nextStepAtMs: nowMs + STEP_MS, talkUntilMs: 0 });
+}
+
+export const visitStateOf =(visits: Visits, id: string): VisitState => visits.get(id)?.state ?? 'seated';
 
 function step(v: Visit, to: Tile, nowMs: number): void {
   v.facing = facingOf(v.tile, to);

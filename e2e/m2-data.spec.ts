@@ -24,10 +24,11 @@ function emit(args: string[], payload?: object): void {
   expect(r.status, r.stderr).toBe(0);
 }
 
-const creature = async (id: ModelId): Promise<CreatureDump> =>
-  (await page.evaluate(() => window.__pixelOffice.state())).creatures.find((c) => c.id === id)!;
+/** A fixed creature by its model, or a subagent's own creature (M4 D6) by its instanceId. */
+const creature = async (id: ModelId | `subagent:${string}`): Promise<CreatureDump> =>
+  (await page.evaluate(() => window.__pixelOffice.state())).creatures.find((c) => c.id === id || c.instanceId === id)!;
 /** Polls one creature's fields until they match. */
-const expectCreature = (id: ModelId, fields: Partial<CreatureDump>) => expect.poll(() => creature(id), { timeout: 10_000 }).toMatchObject(fields);
+const expectCreature = (id: ModelId | `subagent:${string}`, fields: Partial<CreatureDump>) => expect.poll(() => creature(id), { timeout: 10_000 }).toMatchObject(fields);
 
 test.beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'pixel-office-e2e-'));
@@ -76,12 +77,14 @@ test('M2-U2 the running office follows its data sources live', async () => {
     await expectCreature('opus', { state: 'delegating' });
   });
 
-  await test.step('a subagent sits in the Sonnet seat with its resolved model, then leaves', async () => {
+  await test.step('a subagent comes in as its own creature with its resolved model, then gets up to leave; Melo stays Sonnet itself', async () => {
     emit(['hook'], subagentStart('agent-e2e-1', 'Explore'));
-    await expectCreature('sonnet', { state: 'working', subagent: { agentId: 'agent-e2e-1', agentType: 'Explore', actualModel: null } });
+    await expectCreature('subagent:agent-e2e-1', { state: 'working', subagent: { agentId: 'agent-e2e-1', agentType: 'Explore', actualModel: null } });
     emit(['hook'], postToolUse('Agent', agentInput('Explore'), 'toolu_e2e_2', agentLaunched('agent-e2e-1', 'claude-sonnet-5')));
-    await expectCreature('sonnet', { subagent: { agentId: 'agent-e2e-1', agentType: 'Explore', actualModel: 'claude-sonnet-5' } });
+    await expectCreature('subagent:agent-e2e-1', { subagent: { agentId: 'agent-e2e-1', agentType: 'Explore', actualModel: 'claude-sonnet-5' } });
     emit(['hook'], subagentStop('agent-e2e-1', 'Explore'));
-    await expectCreature('sonnet', { state: 'idle', subagent: null });
+    // It got up to leave by the door, its work done; Melo never stood in for it.
+    await expectCreature('subagent:agent-e2e-1', { state: 'idle', seat: null });
+    await expectCreature('sonnet', { instanceId: 'model:sonnet', state: 'idle', subagent: null });
   });
 });

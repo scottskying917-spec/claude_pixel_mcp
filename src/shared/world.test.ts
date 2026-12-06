@@ -3,12 +3,13 @@ import { DEMO_HOME, permissionRequest, preToolUse, stop, subagentStart, subagent
 import { hookPayloadToPixelEvent } from './model-detector.ts';
 import { OFFICE_ROWS, parseOffice } from './office.ts';
 import type { QuotaInputs } from './quota-normalizer.ts';
-import { applyPixelEvent, buildOfficeSnapshot, createOfficeMachine, fixedInstanceId, setController, setQuotas } from './state-machine.ts';
+import { applyPixelEvent, buildOfficeSnapshot, createOfficeMachine, fixedInstanceId, setController, setQuotas, tickTimeouts } from './state-machine.ts';
+import { inspectPopup } from './proximity.ts';
 import { createIdle } from './idle.ts';
 import { STEP_MS } from './motion.ts';
 import { MODEL_IDS, type ModelId, type Tile } from './types.ts';
 import { callVisitor, type Visits } from './visits.ts';
-import { applySnapshot, createWorld, dumpState, isWalkable, stepTarget, tickCreatures, walkFrame, type World } from './world.ts';
+import { answerFindMe, applySnapshot, assignSpots, createWorld, dumpState, isWalkable, stepTarget, tickCreatures, walkFrame, type World } from './world.ts';
 
 const office = parseOffice(OFFICE_ROWS);
 const NO_QUOTA_INPUTS: QuotaInputs = { statusline: null, agyUsage: null, stateQuota: null };
@@ -44,13 +45,10 @@ describe('createWorld', () => {
     const state = dumpState(createWorld(office));
     expect(state.player).toEqual({ tile: find('@'), facing: 'down', moving: false, frame: 0 });
     const idle = { state: 'idle', quotaColor: 'gray', remainingPct: null, countdownSec: null, bubble: null, task: null, project: null, subagent: null, visit: 'seated', speech: null, monitorColor: 'off', idle: 'none' };
-    expect(state.creatures).toEqual([
-      { instanceId: 'model:opus', id: 'opus', tile: find('o'), facing: 'down', ...idle },
-      { instanceId: 'model:neon', id: 'neon', tile: find('n'), facing: 'down', ...idle },
-      { instanceId: 'model:hydrogen', id: 'hydrogen', tile: find('h'), facing: 'down', ...idle },
-      { instanceId: 'model:grok', id: 'grok', tile: find('g'), facing: 'down', ...idle },
-      { instanceId: 'model:sonnet', id: 'sonnet', tile: find('s'), facing: 'down', ...idle },
-    ]);
+    expect(state.creatures).toEqual(
+      (['opus', 'neon', 'hydrogen', 'grok', 'sonnet'] as const).map((id, i) => ({ instanceId: `model:${id}`, id, tile: find('onhgs'[i]), seat: find('onhgs'[i]), facing: 'down', ...idle })),
+    );
+    expect(state.offstageSubagents).toBe(0);
     expect(state.popup).toBeNull();
     expect(state.snapshotSeq).toBe(0);
     expect(state.controller).toBe('claude');
@@ -102,68 +100,49 @@ describe('applySnapshot', () => {
     const world = createWorld(office);
     world.creatures[0].facing = 'left';
     const machine = busyOffice();
-    applySnapshot(world, buildOfficeSnapshot(machine, T0 + 30_000));
+    applySnapshot(world, office, buildOfficeSnapshot(machine, T0 + 30_000));
     const dump = dumpState(world);
     expect(dump.snapshotSeq).toBe(machine.seq);
     expect(dump.creatures[0]).toMatchObject({ instanceId: 'model:opus', tile: find('o'), facing: 'left', state: 'waiting_user', bubble: '!', task: '等你核准' });
     expect(dump.creatures[3]).toMatchObject({ id: 'grok', state: 'exhausted', quotaColor: 'red', remainingPct: 0, countdownSec: 60 });
   });
 
-  it('seats the longest-running subagent at the Sonnet desk, and the idle Sonnet once all leave', () => {
+  it('keeps Melo at the Sonnet desk as Sonnet itself, and gives each subagent its own creature after the five, keyed subagent:<id>', () => {
     const world = createWorld(office);
     const machine = busyOffice();
-    applySnapshot(world, buildOfficeSnapshot(machine, T0 + 3_000));
-    expect(dumpState(world).creatures[4]).toMatchObject({
-      instanceId: 'subagent:agent-a1',
-      id: 'sonnet',
-      tile: find('s'),
-      state: 'working',
-      subagent: { agentId: 'agent-a1', agentType: 'Explore', actualModel: null },
-    });
-    applyPixelEvent(machine, hook(4, subagentStop('agent-a1', 'Explore')));
-    applySnapshot(world, buildOfficeSnapshot(machine, T0 + 5_000));
-    expect(dumpState(world).creatures[4].instanceId).toBe('subagent:agent-b2');
-    applyPixelEvent(machine, hook(6, subagentStop('agent-b2', 'Plan')));
-    applySnapshot(world, buildOfficeSnapshot(machine, T0 + 7_000));
-    expect(dumpState(world).creatures[4]).toMatchObject({ instanceId: 'model:sonnet', state: 'idle', subagent: null });
-    expect(world.creatures).toHaveLength(5);
+    applySnapshot(world, office, buildOfficeSnapshot(machine, T0 + 3_000));
+    tickCreatures(world, office, new Map(), T0 + 3_000, () => 0.9);
+    expect(world.creatures.map((c) => c.key)).toEqual(['model:opus', 'model:neon', 'model:hydrogen', 'model:grok', 'model:sonnet', 'subagent:agent-a1', 'subagent:agent-b2']);
+    expect(dumpState(world).creatures[4]).toMatchObject({ instanceId: 'model:sonnet', id: 'sonnet', tile: find('s'), seat: find('s'), state: 'idle', subagent: null });
+    expect(dumpState(world).creatures[5]).toMatchObject({ instanceId: 'subagent:agent-a1', id: 'sonnet', state: 'working', subagent: { agentId: 'agent-a1', agentType: 'Explore', actualModel: null } });
   });
 
-  it('keeps each creature keyed model:<id> while the Sonnet seat switches the subagent it shows', () => {
-    const world = createWorld(office);
-    const keys = () => world.creatures.map((c) => c.key);
-    const fixed = ['model:opus', 'model:neon', 'model:hydrogen', 'model:grok', 'model:sonnet'];
-    expect(keys()).toEqual(fixed);
-    const machine = busyOffice();
-    applySnapshot(world, buildOfficeSnapshot(machine, T0 + 3_000));
-    expect([world.creatures[4].instanceId, keys()]).toEqual(['subagent:agent-a1', fixed]);
-    applyPixelEvent(machine, hook(4, subagentStop('agent-a1', 'Explore')));
-    applySnapshot(world, buildOfficeSnapshot(machine, T0 + 5_000));
-    expect([world.creatures[4].instanceId, keys()]).toEqual(['subagent:agent-b2', fixed]);
-  });
-
-  it("lights each desk's monitor from the creature shown there: the tool, a subagent's own state, off when idle or exhausted", () => {
+  it("lights each desk's monitor from the creature there: the tool, a subagent's own state on its guest desk, off when idle or exhausted", () => {
     const world = createWorld(office);
     const machine = busyOffice();
     applyPixelEvent(machine, hook(3, preToolUse('Bash', { command: 'npx vitest run' }, 't1', { agent_id: 'agent-a1', agent_type: 'verifier' })));
-    applySnapshot(world, buildOfficeSnapshot(machine, T0 + 4_000));
-    // Opus waits on approval for a Bash call; the Sonnet desk shows the verifying subagent; Grok's quota is out.
-    expect(dumpState(world).creatures.map((c) => [c.id, c.monitorColor])).toEqual([
-      ['opus', 'orange'],
-      ['neon', 'off'],
-      ['hydrogen', 'off'],
-      ['grok', 'off'],
-      ['sonnet', 'green'],
+    applySnapshot(world, office, buildOfficeSnapshot(machine, T0 + 4_000));
+    tickCreatures(world, office, new Map(), T0 + 4_000, () => 0.9);
+    // Opus waits on approval for a Bash call; Melo has nothing to do; Grok's quota is out. The verifying subagent sits
+    // at the first guest desk, the other at the second.
+    expect(dumpState(world).creatures.map((c) => [c.instanceId, c.monitorColor])).toEqual([
+      ['model:opus', 'orange'],
+      ['model:neon', 'off'],
+      ['model:hydrogen', 'off'],
+      ['model:grok', 'off'],
+      ['model:sonnet', 'off'],
+      ['subagent:agent-a1', 'green'],
+      ['subagent:agent-b2', 'white'],
     ]);
   });
 
   it('keeps the monitor on the desk with its colour while the creature visits the player', () => {
     const world = createWorld(office);
     const machine = busyOffice();
-    applySnapshot(world, buildOfficeSnapshot(machine, T0 + 3_000));
+    applySnapshot(world, office, buildOfficeSnapshot(machine, T0 + 3_000));
     Object.assign(world.creatures[0], { tile: { x: 9, y: 10 }, visit: 'talking', speech: '找你！' });
     applyPixelEvent(machine, hook(4, permissionRequest('Bash', { command: 'rm -rf dist' })));
-    applySnapshot(world, buildOfficeSnapshot(machine, T0 + 5_000));
+    applySnapshot(world, office, buildOfficeSnapshot(machine, T0 + 5_000));
     expect(dumpState(world).creatures[0]).toMatchObject({ visit: 'talking', state: 'waiting_user', monitorColor: 'orange' });
   });
 
@@ -172,8 +151,8 @@ describe('applySnapshot', () => {
     const machine = busyOffice();
     const old = buildOfficeSnapshot(machine, T0 + 3_000);
     applyPixelEvent(machine, hook(4, stop()));
-    applySnapshot(world, buildOfficeSnapshot(machine, T0 + 5_000));
-    applySnapshot(world, old);
+    applySnapshot(world, office, buildOfficeSnapshot(machine, T0 + 5_000));
+    applySnapshot(world, office, old);
     expect(dumpState(world).creatures[0].state).toBe('idle');
   });
 
@@ -182,9 +161,9 @@ describe('applySnapshot', () => {
     const machine = createOfficeMachine();
     const old = buildOfficeSnapshot(machine, T0);
     setController(machine, 'agy:claude-opus-5-5-high', NO_QUOTA_INPUTS, T0);
-    applySnapshot(world, buildOfficeSnapshot(machine, T0 + 1_000));
+    applySnapshot(world, office, buildOfficeSnapshot(machine, T0 + 1_000));
     expect(dumpState(world).controller).toBe('agy:claude-opus-5-5-high');
-    applySnapshot(world, old);
+    applySnapshot(world, office, old);
     expect(dumpState(world).controller).toBe('agy:claude-opus-5-5-high');
   });
 });
@@ -365,5 +344,331 @@ describe('walkFrame', () => {
     expect(dumpState(world).player.frame).toBe(0);
     world.player.moving = true;
     expect(dumpState(world).player.frame).toBe(1);
+  });
+});
+
+describe('assignSpots', () => {
+  const [g1, g2, g3] = office.guestSeats;
+  const W = office.waitingTiles;
+
+  it('gives each newcomer the first free guest seat, left to right, then the first free waiting tile', () => {
+    expect(assignSpots([null, null, null, null], office)).toEqual([g1, g2, g3, W[0]]);
+  });
+
+  it('draws at most one per spot: past the eight, a subagent has none', () => {
+    expect(office.guestSeats.length + office.waitingTiles.length).toBe(8);
+    expect(assignSpots(Array(10).fill(null), office)).toEqual([g1, g2, g3, ...W, null, null]);
+  });
+
+  it('keeps everyone where they are; a freed guest seat goes to the one that has waited longest, its waiting tile to the next without a spot', () => {
+    expect(assignSpots([null, g1], office)).toEqual([g2, g1]);
+    expect(assignSpots([g1, g3, W[0], W[1], W[2], W[3], W[4], null, null], office)).toEqual([g1, g3, g2, W[1], W[2], W[3], W[4], W[0], null]);
+  });
+
+  it('never hands out a free spot someone still stands on', () => {
+    // a4 moves up to g1 but still stands on W[0]: the one offstage waits until a4 has stepped off.
+    expect(assignSpots([g2, g3, W[0], W[1], W[2], W[3], W[4], null], office, [W[0]])).toEqual([g2, g3, g1, W[1], W[2], W[3], W[4], null]);
+    // The player (or one queued to leave) stands on the free g1: the waiting line stays put for now.
+    expect(assignSpots([g2, g3, W[0], null], office, [g1])).toEqual([g2, g3, W[0], W[1]]);
+  });
+});
+
+describe('subagents come in at a door, sit on their own spot, and leave by a door (M4 D6)', () => {
+  const T0 = Date.parse('2026-12-06T10:00:00Z');
+  const RNG = () => 0.9;
+  const [g1, g2, g3] = office.guestSeats;
+  const W = office.waitingTiles;
+  const FIXED = MODEL_IDS.map(fixedInstanceId);
+  const same = (a: Tile, b: Tile) => a.x === b.x && a.y === b.y;
+  const nextTo = (a: Tile, b: Tile) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y) === 1;
+  const isDoor = (tile: Tile) => office.doors.some((d) => same(d, tile));
+  const hookAt = (ms: number, payload: Record<string, unknown>) => hookPayloadToPixelEvent(payload, new Date(ms), DEMO_HOME)!;
+  const key = (agentId: string) => `subagent:${agentId}`;
+  const sub = (world: World, agentId: string) => world.creatures.find((c) => c.key === key(agentId));
+  const done = (agentId: string) => ({ instanceId: key(agentId), tier: 2 as const, reason: 'subagent_done' as const });
+
+  /** An office with these subagents started at `ms`, the first snapshot applied, and one tick. */
+  function office0(agentIds: string[], ms = T0) {
+    const machine = createOfficeMachine();
+    for (const id of agentIds) applyPixelEvent(machine, hookAt(ms, subagentStart(id, 'Explore')));
+    const world = createWorld(office);
+    const visits: Visits = new Map();
+    applySnapshot(world, office, buildOfficeSnapshot(machine, ms));
+    tickCreatures(world, office, visits, ms, RNG);
+    return { machine, world, visits };
+  }
+  function start(o: ReturnType<typeof office0>, agentIds: string[], ms: number) {
+    for (const id of agentIds) applyPixelEvent(o.machine, hookAt(ms, subagentStart(id, 'Explore')));
+    applySnapshot(o.world, office, buildOfficeSnapshot(o.machine, ms));
+  }
+  function stopped(o: ReturnType<typeof office0>, agentId: string, ms: number) {
+    applyPixelEvent(o.machine, hookAt(ms, subagentStop(agentId, 'Explore')));
+  }
+  /** Ticks every STEP_MS, checks nobody ever stands on the player, and records each tick's creatures. */
+  function run(o: ReturnType<typeof office0>, fromMs: number, toMs: number, trace: ReturnType<typeof dumpState>[] = []) {
+    for (let ms = fromMs; ms <= toMs; ms += STEP_MS) {
+      tickCreatures(o.world, office, o.visits, ms, RNG);
+      const dump = dumpState(o.world);
+      for (const c of dump.creatures) expect(same(c.tile, dump.player.tile), `${c.instanceId} on the player at ${ms}`).toBe(false);
+      trace.push(dump);
+    }
+    return trace;
+  }
+  /** What `agentId` did, tick by tick, repeats dropped: `visit@x,y`, or `gone`. */
+  const pathOf = (trace: ReturnType<typeof dumpState>[], agentId: string) =>
+    trace
+      .map((s) => s.creatures.find((c) => c.instanceId === key(agentId)))
+      .map((c) => (c ? `${c.visit}@${c.tile.x},${c.tile.y}` : 'gone'))
+      .filter((p, i, all) => i === 0 || p !== all[i - 1]);
+
+  it('the first snapshot: subagents already running sit on their spots at once, with no walk', () => {
+    const { world, visits } = office0(['a1', 'a2']);
+    expect(world.creatures.map((c) => c.key)).toEqual([...FIXED, key('a1'), key('a2')]);
+    expect(sub(world, 'a1')).toMatchObject({ tile: g1, seat: g1, visit: 'seated', id: 'sonnet', state: 'working' });
+    expect(sub(world, 'a2')).toMatchObject({ tile: g2, seat: g2, visit: 'seated' });
+    expect(visits.size).toBe(0);
+  });
+
+  it('a later one appears on a door, stands there a moment, and walks to the first free spot: guest seats, then a waiting tile', () => {
+    const o = office0(['a1', 'a2']);
+    start(o, ['a3', 'a4'], T0 + 1_000);
+    tickCreatures(o.world, office, o.visits, T0 + 1_000, RNG);
+    for (const [id, spot] of [['a3', g3], ['a4', W[0]]] as const) {
+      expect(sub(o.world, id), id).toMatchObject({ seat: spot, visit: 'returning' });
+      expect(isDoor(sub(o.world, id)!.tile), `${id} on a door`).toBe(true);
+    }
+    run(o, T0 + 1_000 + STEP_MS, T0 + 1_000 + 40 * STEP_MS);
+    expect(sub(o.world, 'a3')).toMatchObject({ tile: g3, visit: 'seated' });
+    expect(sub(o.world, 'a4')).toMatchObject({ tile: W[0], visit: 'seated' });
+    expect(o.world.creatures.map((c) => c.key)).toEqual([...FIXED, key('a1'), key('a2'), key('a3'), key('a4')]);
+    expect(o.world.creatures[4]).toMatchObject({ key: 'model:sonnet', tile: office.seats.sonnet, state: 'idle', subagent: null });
+  });
+
+  it('draws at most eight; the rest are kept, counted in the dump, and walk in from a door once a spot frees up', () => {
+    const ids = Array.from({ length: 10 }, (_, i) => `a${i + 1}`);
+    const o = office0(ids);
+    expect(o.world.creatures.map((c) => c.key)).toEqual([...FIXED, ...ids.slice(0, 8).map(key)]);
+    expect(dumpState(o.world).offstageSubagents).toBe(2);
+    // a1 leaves its guest seat: a4, first in the waiting line, moves up to it; a9 takes a4's waiting tile.
+    stopped(o, 'a1', T0 + 1_000);
+    applySnapshot(o.world, office, buildOfficeSnapshot(o.machine, T0 + 1_000));
+    const trace = run(o, T0 + 1_000, T0 + 1_000 + 60 * STEP_MS);
+    expect(sub(o.world, 'a1')).toBeUndefined();
+    expect(sub(o.world, 'a4')).toMatchObject({ seat: g1, tile: g1, visit: 'seated' });
+    expect(sub(o.world, 'a9')).toMatchObject({ seat: W[0], tile: W[0], visit: 'seated' });
+    // a9 waits offstage until a4 has stepped off W[0], then appears on a door.
+    expect(pathOf(trace, 'a9').find((p) => p !== 'gone')).toMatch(/^returning@(9|10),13$/);
+    expect(dumpState(o.world).offstageSubagents).toBe(1);
+    expect(o.world.creatures.map((c) => c.key)).toEqual([...FIXED, ...['a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8', 'a9'].map(key)]);
+  });
+
+  for (const order of ['the find-me push first', 'the snapshot first'] as const) {
+    it(`finishing, ${order}: it walks to the player, reports, walks to a door and is removed; its seat is free at once`, () => {
+      const o = office0(['a1', 'a2', 'a3', 'a4']);
+      const trace: ReturnType<typeof dumpState>[] = [];
+      stopped(o, 'a1', T0 + 1_000);
+      const dropped = () => applySnapshot(o.world, office, buildOfficeSnapshot(o.machine, T0 + 1_000));
+      if (order === 'the snapshot first') {
+        dropped();
+        run(o, T0 + 1_000, T0 + 1_000 + 2 * STEP_MS, trace);
+      }
+      answerFindMe(o.world, office, o.visits, done('a1'), T0 + 1_000 + 2 * STEP_MS);
+      expect(sub(o.world, 'a1')!.seat).toBeNull();
+      if (order === 'the find-me push first') dropped();
+      run(o, T0 + 1_000 + 3 * STEP_MS, T0 + 1_000 + 120 * STEP_MS, trace);
+      const path = pathOf(trace, 'a1');
+      expect(path.at(-1)).toBe('gone');
+      const talked = path.findIndex((p) => p.startsWith('talking@'));
+      expect(talked, path.join(' ')).toBeGreaterThan(0);
+      const talkingAt = trace.find((s) => s.creatures.some((c) => c.instanceId === key('a1') && c.visit === 'talking'))!;
+      expect(nextTo(talkingAt.creatures.find((c) => c.instanceId === key('a1'))!.tile, talkingAt.player.tile)).toBe(true);
+      // Never removed while visiting: the last place it stood is a door, reached walking out.
+      expect(path.at(-2)).toMatch(/^returning@(9|10),13$/);
+      // It never sits back on its guest seat; a4 moved up to it.
+      expect(path.slice(talked).some((p) => p === `seated@${g1.x},${g1.y}`)).toBe(false);
+      expect(sub(o.world, 'a4')).toMatchObject({ seat: g1, tile: g1 });
+      expect(o.world.creatures.some((c) => c.key === key('a1'))).toBe(false);
+    });
+  }
+
+  it('a dropped subagent shows nothing more to do: idle, no task, no tool, no monitor', () => {
+    const o = office0(['a1']);
+    stopped(o, 'a1', T0 + 1_000);
+    applySnapshot(o.world, office, buildOfficeSnapshot(o.machine, T0 + 1_000));
+    expect(sub(o.world, 'a1')).toMatchObject({ state: 'idle', activityState: 'idle', task: null, toolName: null, seat: null, monitorColor: null });
+  });
+
+  it('ending by timeout, with no find-me push: it walks straight to a door and is removed, never visiting the player', () => {
+    const o = office0(['a1']);
+    tickTimeouts(o.machine, T0 + 700_000);
+    applySnapshot(o.world, office, buildOfficeSnapshot(o.machine, T0 + 700_000));
+    const path = pathOf(run(o, T0 + 700_000, T0 + 700_000 + 60 * STEP_MS), 'a1');
+    expect(path.at(-1)).toBe('gone');
+    expect(path.some((p) => p.startsWith('going@') || p.startsWith('talking@') || p.startsWith('queued@'))).toBe(false);
+    expect(path.at(-2)).toMatch(/^returning@(9|10),13$/);
+  });
+
+  it('a Tier 1 call walks the subagent itself, which goes back to its own spot; finishing while out sends it out by a door', () => {
+    const back = office0(['a1', 'a2']);
+    answerFindMe(back.world, office, back.visits, { instanceId: key('a2'), tier: 1, reason: 'waiting_user' }, T0);
+    expect([...back.visits.keys()]).toEqual([key('a2')]);
+    const round = pathOf(run(back, T0, T0 + 120 * STEP_MS), 'a2');
+    expect(round.some((p) => p.startsWith('talking@'))).toBe(true);
+    expect(round.at(-1)).toBe(`seated@${g2.x},${g2.y}`);
+
+    const out = office0(['a1', 'a2']);
+    answerFindMe(out.world, office, out.visits, { instanceId: key('a2'), tier: 1, reason: 'waiting_user' }, T0);
+    const trace = run(out, T0, T0 + 4 * STEP_MS);
+    stopped(out, 'a2', T0 + 5 * STEP_MS);
+    answerFindMe(out.world, office, out.visits, done('a2'), T0 + 5 * STEP_MS);
+    applySnapshot(out.world, office, buildOfficeSnapshot(out.machine, T0 + 5 * STEP_MS));
+    const path = pathOf(run(out, T0 + 5 * STEP_MS, T0 + 150 * STEP_MS, trace), 'a2');
+    expect(path.at(-1)).toBe('gone');
+    expect(path.at(-2)).toMatch(/@(9|10),13$/);
+    const talked = path.findIndex((p) => p.startsWith('talking@'));
+    expect(path.slice(talked).some((p) => p === `seated@${g2.x},${g2.y}`)).toBe(false);
+  });
+
+  it('a subagent not drawn (past the eight spots) does not walk for a find-me push, and leaves the count when it ends', () => {
+    const ids = Array.from({ length: 9 }, (_, i) => `a${i + 1}`);
+    const o = office0(ids);
+    answerFindMe(o.world, office, o.visits, done('a9'), T0 + 1_000);
+    expect(o.visits.size).toBe(0);
+    stopped(o, 'a9', T0 + 1_000);
+    applySnapshot(o.world, office, buildOfficeSnapshot(o.machine, T0 + 1_000));
+    expect(dumpState(o.world).offstageSubagents).toBe(0);
+  });
+
+  it('blocks the player while it sits on a guest seat or a waiting tile, never while it walks', () => {
+    const o = office0(['a1', 'a2', 'a3', 'a4']);
+    const world = o.world;
+    world.player.tile = { x: g1.x + 1, y: g1.y };
+    expect(stepTarget(office, world, 'left')).toBeNull();
+    world.player.tile = { x: W[0].x, y: W[0].y + 1 };
+    expect(stepTarget(office, world, 'up')).toBeNull();
+    start(o, ['a5'], T0 + 1_000);
+    world.player.tile = { x: 9, y: 11 };
+    tickCreatures(world, office, o.visits, T0 + 1_000, RNG);
+    run(o, T0 + 1_000 + STEP_MS, T0 + 1_000 + 3 * STEP_MS);
+    const walking = sub(world, 'a5')!;
+    expect(walking.visit).toBe('returning');
+    const sides = [[{ x: -1, y: 0 }, 'right'], [{ x: 1, y: 0 }, 'left'], [{ x: 0, y: 1 }, 'up'], [{ x: 0, y: -1 }, 'down']] as const;
+    const beside = (d: Tile) => ({ x: walking.tile.x + d.x, y: walking.tile.y + d.y });
+    const [d, facing] = sides.find(([side]) => isWalkable(office, beside(side), []))!;
+    world.player.tile = beside(d);
+    expect(stepTarget(office, world, facing)).toEqual(walking.tile);
+  });
+
+  it("lights its guest desk's monitor by its own tool; a waiting one has none; Melo keeps its own", () => {
+    const o = office0(['a1', 'a2', 'a3', 'a4']);
+    applyPixelEvent(o.machine, hookAt(T0 + 1_000, preToolUse('Bash', { command: 'ls' }, 't1', { agent_id: 'a1', agent_type: 'Explore' })));
+    applyPixelEvent(o.machine, hookAt(T0 + 1_000, preToolUse('Edit', { file_path: 'a.ts' }, 't2', { agent_id: 'a4', agent_type: 'Explore' })));
+    applySnapshot(o.world, office, buildOfficeSnapshot(o.machine, T0 + 1_000));
+    expect(sub(o.world, 'a1')!.monitorColor).toBe('orange');
+    expect(sub(o.world, 'a4')).toMatchObject({ tile: W[0], monitorColor: null, toolName: 'Edit' });
+    expect(o.world.creatures[4]).toMatchObject({ key: 'model:sonnet', monitorColor: 'off' });
+  });
+
+  it("the card for a subagent shows its own task, history and project, never Melo's", () => {
+    const o = office0(['a0']);
+    stopped(o, 'a0', T0 + 500);
+    start(o, ['a1'], T0 + 1_000);
+    run(o, T0 + 1_000, T0 + 1_000 + 40 * STEP_MS);
+    expect(o.world.creatures[4].history).toHaveLength(1);
+    const a1 = sub(o.world, 'a1')!;
+    // a0 still stood on g1 as a1 came in, so a1 took the next empty guest seat.
+    expect(a1.tile).toEqual(g2);
+    // In front of the guest desk, facing it.
+    Object.assign(o.world.player, { tile: { x: g2.x, y: g2.y + 2 }, facing: 'up' });
+    const card = inspectPopup(office, o.world, T0 + 2_000)!;
+    expect(card).toMatchObject({ instanceId: key('a1'), task: a1.task, history: [], subagent: { agentId: 'a1' } });
+  });
+
+  it('never comes in or goes out through the door the player stands on: it takes the other one', () => {
+    const [left, right] = office.doors;
+    const o = office0(['a1', 'a2']);
+    // g3's nearest door is the right one, and the player stands on it.
+    o.world.player.tile = { ...right };
+    start(o, ['a3'], T0 + 1_000);
+    const trace = run(o, T0 + 1_000, T0 + 1_000 + 40 * STEP_MS);
+    expect(pathOf(trace, 'a3')[0]).toBe(`returning@${left.x},${left.y}`);
+    expect(sub(o.world, 'a3')).toMatchObject({ tile: g3, visit: 'seated' });
+    // a1 on g1 would leave by the left door, and the player now stands there.
+    o.world.player.tile = { ...left };
+    stopped(o, 'a1', T0 + 20_000);
+    answerFindMe(o.world, office, o.visits, done('a1'), T0 + 20_000);
+    applySnapshot(o.world, office, buildOfficeSnapshot(o.machine, T0 + 20_000));
+    const out = pathOf(run(o, T0 + 20_000, T0 + 20_000 + 150 * STEP_MS), 'a1');
+    expect(out.at(-1)).toBe('gone');
+    expect(out.at(-2)).toBe(`returning@${right.x},${right.y}`);
+  });
+
+  it('on the door for its last step it is still walking out: it blocks no one', () => {
+    const o = office0(['a1']);
+    tickTimeouts(o.machine, T0 + 700_000);
+    applySnapshot(o.world, office, buildOfficeSnapshot(o.machine, T0 + 700_000));
+    let ms = T0 + 700_000;
+    for (; ms < T0 + 700_000 + 80 * STEP_MS && sub(o.world, 'a1')!.leftAtMs === null; ms += STEP_MS) tickCreatures(o.world, office, o.visits, ms, RNG);
+    const a1 = sub(o.world, 'a1')!;
+    expect(isDoor(a1.tile)).toBe(true);
+    expect(dumpState(o.world).creatures.find((c) => c.instanceId === key('a1'))!.visit).toBe('returning');
+    o.world.player.tile = { x: a1.tile.x, y: a1.tile.y - 1 };
+    expect(stepTarget(office, o.world, 'down')).toEqual(a1.tile);
+  });
+
+  it('resumed under its id while it walks out, it stays: it takes a free spot again and is never removed', () => {
+    for (const late of [false, true]) {
+      const o = office0(['a1']);
+      stopped(o, 'a1', T0 + 1_000);
+      answerFindMe(o.world, office, o.visits, done('a1'), T0 + 1_000);
+      applySnapshot(o.world, office, buildOfficeSnapshot(o.machine, T0 + 1_000));
+      // Early: on its way to the player. Late: on the door, its last step under way.
+      let ms = T0 + 1_000;
+      const trace = run(o, ms, (ms += 10 * STEP_MS));
+      while (late && sub(o.world, 'a1')!.leftAtMs === null) run(o, (ms += STEP_MS), ms, trace);
+      expect(sub(o.world, 'a1')!.seat).toBeNull();
+      start(o, ['a1'], ms);
+      run(o, ms + STEP_MS, ms + 150 * STEP_MS, trace);
+      expect(pathOf(trace, 'a1'), `late: ${late}`).not.toContain('gone');
+      expect(sub(o.world, 'a1'), `late: ${late}`).toMatchObject({ seat: g1, tile: g1, visit: 'seated', state: 'working' });
+    }
+  });
+
+  it('dumps where each creature sits and how many subagents are not drawn', () => {
+    const o = office0(Array.from({ length: 9 }, (_, i) => `a${i + 1}`));
+    const dump = dumpState(o.world);
+    expect(dump.creatures.find((c) => c.instanceId === key('a4'))!.seat).toEqual(W[0]);
+    expect(dump.creatures[0].seat).toEqual(office.seats.opus);
+    expect(dump.offstageSubagents).toBe(1);
+  });
+});
+
+describe('answerFindMe for the fixed creatures', () => {
+  const call = (instanceId: string, tier: 1 | 2 = 1) => ({ instanceId, tier, reason: 'notify' as const });
+
+  it('walks the creature the call names, keyed by its instanceId, from its own seat and back to it', () => {
+    const world = createWorld(office);
+    const visits: Visits = new Map();
+    answerFindMe(world, office, visits, call('model:opus'), 0);
+    answerFindMe(world, office, visits, call('model:grok', 2), 0);
+    expect([...visits.keys()]).toEqual(['model:opus', 'model:grok']);
+    expect(visits.get('model:opus')).toMatchObject({ tier: 1, seat: office.seats.opus, tile: office.seats.opus, home: office.seats.opus, state: 'queued' });
+    expect(visits.get('model:grok')).toMatchObject({ tier: 2, seat: office.seats.grok, home: office.seats.grok });
+  });
+
+  it('starts where the creature stands: one in the pantry walks to the player from there, and its way back ends at its seat', () => {
+    const world = createWorld(office);
+    const pantry = office.pantry[0];
+    world.creatures[0].tile = { ...pantry };
+    const visits: Visits = new Map();
+    answerFindMe(world, office, visits, call('model:opus'), 0);
+    expect(visits.get('model:opus')).toMatchObject({ state: 'going', tile: pantry, seat: office.seats.opus, home: office.seats.opus });
+  });
+
+  it("a subagent's call walks that subagent, never Melo", () => {
+    const world = createWorld(office);
+    const visits: Visits = new Map();
+    answerFindMe(world, office, visits, { instanceId: 'subagent:not-here', tier: 2, reason: 'subagent_done' }, 0);
+    expect(visits.size).toBe(0);
   });
 });

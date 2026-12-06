@@ -1,6 +1,6 @@
 import { blocksPlayer, tickIdle, type Idle } from './idle.ts';
 import { monitorColorOf } from './monitor.ts';
-import { stepTile } from './motion.ts';
+import { STEP_MS, stepTile } from './motion.ts';
 import { tileAt, type Office } from './office.ts';
 import { buildOfficeSnapshot, createOfficeMachine, fixedInstanceId } from './state-machine.ts';
 import {
@@ -11,6 +11,7 @@ import {
   type CreatureKey,
   type CreatureSnapshot,
   type Facing,
+  type FindMeCall,
   type IdleMode,
   type LogViewDump,
   type ModelMenuDump,
@@ -22,22 +23,52 @@ import {
   type Tile,
   type VisitState,
 } from './types.ts';
-import { tickVisits, type Visits } from './visits.ts';
+import { callVisitor, tickVisits, walkTo, type Visits } from './visits.ts';
 
 export const WALK_SEQUENCE = [0, 1, 0, 2] as const;
 export const WALK_FPS = 8;
 
 /**
- * What the state machine says about a creature, plus its stable key, where the renderer has it, how its visit to the
- * player goes, what it does while idle, and the colour of the monitor on its desk. A snapshot never changes `key`,
- * while the Sonnet seat's `instanceId` follows the subagent it shows.
+ * What the state machine says about a creature, plus its key (its `instanceId`), where it sits and where the renderer
+ * has it, how its visit to the player goes, what it does while idle, and the colour of the monitor on its desk.
  */
-export type Creature = CreatureSnapshot & { key: CreatureKey; tile: Tile; facing: Facing; visit: VisitState; idle: IdleMode; speech: string | null; monitorColor: MonitorColor };
+export type Creature = CreatureSnapshot & {
+  key: CreatureKey;
+  /**
+   * A fixed creature's own seat; a subagent's spot, a guest seat or a waiting tile (M4 D6). Null once a subagent got up
+   * to leave (it walks to a door, and is removed there), and for a resumed one until it has a spot again.
+   */
+  seat: Tile | null;
+  tile: Tile;
+  facing: Facing;
+  visit: VisitState;
+  idle: IdleMode;
+  speech: string | null;
+  /** Null: no monitor, for a subagent on a waiting tile or leaving. */
+  monitorColor: MonitorColor | null;
+  /**
+   * Why a subagent is on its way out: its 「做完了！」 push came (`done`), or the snapshot dropped it (`dropped`). One the
+   * snapshot names again after dropping it was resumed under its id: it stays, and takes a spot again. Null for a fixed
+   * creature and a subagent that stays.
+   */
+  leaving: 'done' | 'dropped' | null;
+  /** When a leaving subagent stepped onto the door: it is removed a step's time later, once that step is drawn. */
+  leftAtMs: number | null;
+};
+
+/** A live subagent with no spot (every guest seat and waiting tile is taken): kept, not drawn, until one frees up. */
+export interface Offstage {
+  snapshot: CreatureSnapshot;
+  /** False only for one in the first snapshot applied: it sits straight down on its spot, as it was already there. */
+  walksIn: boolean;
+}
 
 export interface World {
   player: { tile: Tile; facing: Facing; moving: boolean; walkMs: number };
-  /** One per seat, in MODEL_IDS order. */
+  /** The five fixed creatures in MODEL_IDS order, then the subagents drawn, in arrival order. */
   creatures: Creature[];
+  /** Live subagents not drawn, in arrival order. */
+  offstage: Offstage[];
   /** The fixed creatures' idle walks (M4 D5); null until the window is ready. */
   idle: Idle | null;
   popup: PopupDump | null;
@@ -55,7 +86,11 @@ export function createWorld(office: Office): World {
   const empty = buildOfficeSnapshot(createOfficeMachine(), 0);
   return {
     player: { tile: { ...office.spawn }, facing: 'down', moving: false, walkMs: 0 },
-    creatures: empty.creatures.map((c) => ({ ...c, key: fixedInstanceId(c.id), tile: { ...office.seats[c.id] }, facing: 'down', visit: 'seated', idle: 'none', speech: null, monitorColor: monitorColorOf(c.state, c.toolName) })),
+    creatures: empty.creatures.map((c) => {
+      const seat = office.seats[c.id];
+      return { ...c, key: fixedInstanceId(c.id), seat: { ...seat }, tile: { ...seat }, facing: 'down', visit: 'seated', idle: 'none', speech: null, monitorColor: monitorColorOf(c.state, c.toolName), leaving: null, leftAtMs: null };
+    }),
+    offstage: [],
     idle: null,
     popup: null,
     snapshotSeq: 0,
@@ -68,21 +103,137 @@ export function createWorld(office: Office): World {
   };
 }
 
+const same = (a: Tile, b: Tile) => a.x === b.x && a.y === b.y;
+const isSubagent = (c: Pick<Creature, 'key'>) => c.key.startsWith('subagent:');
+const isDoor = (office: Office, tile: Tile) => office.doors.some((d) => same(d, tile));
+const distance = (a: Tile, b: Tile) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+/** The door nearest `tile` that the player is not standing on: nobody comes in on top of the player, or waits to go out. */
+const nearestDoor = (office: Office, tile: Tile, player: Tile) => {
+  const free = office.doors.filter((d) => !same(d, player));
+  return (free.length > 0 ? free : office.doors).reduce((best, d) => (distance(d, tile) < distance(best, tile) ? d : best));
+};
+
+/** The monitor on the desk in front of its seat: a waiting tile has no desk, and one leaving has no seat. */
+const monitorOf = (office: Office, c: Creature): MonitorColor | null =>
+  c.seat && tileAt(office, stepTile(c.seat, 'down'))?.kind === 'desk' ? monitorColorOf(c.state, c.toolName) : null;
+
+/** What a subagent the snapshot dropped shows while it walks out: it has nothing more to do. */
+const FINISHED = { state: 'idle', activityState: 'idle', task: null, toolName: null, bubble: null, startedAtEpochMs: null } as const;
+
 /**
- * Copies a snapshot onto the seats, keeping each creature's tile and facing, and lights each desk's monitor from it.
- * The Sonnet seat shows the longest-running live subagent, or the idle Sonnet when there is none; M4 gives every
- * subagent its own creature. A snapshot older than the one applied is ignored.
+ * Copies a snapshot onto the creatures and lights each desk's monitor from it. Melo is Sonnet itself and never stands
+ * in for a subagent (M4 D6): each subagent copies its own. One the snapshot dropped (finished, or timed out) gets up to
+ * leave; one it names again after that was resumed and stays; one it names for the first time waits offstage until
+ * `tickCreatures` gives it a spot. A snapshot older than the one applied is ignored.
  */
-export function applySnapshot(world: World, snapshot: OfficeSnapshot): void {
+export function applySnapshot(world: World, office: Office, snapshot: OfficeSnapshot): void {
   if (snapshot.seq < world.snapshotSeq) return;
-  const byInstance = new Map(snapshot.creatures.map((c) => [c.instanceId, c]));
-  const subagent = snapshot.creatures.find((c) => c.subagent !== null);
-  for (const creature of world.creatures) {
-    const shown = (creature.id === 'sonnet' && subagent) || byInstance.get(fixedInstanceId(creature.id));
-    if (shown) Object.assign(creature, shown, { monitorColor: monitorColorOf(shown.state, shown.toolName) });
+  // The subagents of the first snapshot were there before the window opened, so they do not walk in.
+  const walksIn = world.snapshotSeq > 0;
+  const live = new Map(snapshot.creatures.map((c) => [c.instanceId, c]));
+  for (const c of world.creatures) {
+    const own = live.get(c.key);
+    if (own) {
+      // Dropped, then named again: resumed under its id (SubagentStart after SubagentStop) while it walked out.
+      if (c.leaving === 'dropped') Object.assign(c, { leaving: null, leftAtMs: null });
+      Object.assign(c, own);
+    } else if (isSubagent(c)) Object.assign(c, FINISHED, { seat: null, leaving: 'dropped' });
+    c.monitorColor = monitorOf(office, c);
   }
+  const drawn = new Set<string>(world.creatures.map((c) => c.key));
+  const waiting = new Map(world.offstage.map((o) => [o.snapshot.instanceId, o.walksIn]));
+  world.offstage = snapshot.creatures.filter((c) => c.subagent !== null && !drawn.has(c.instanceId)).map((c) => ({ snapshot: c, walksIn: waiting.get(c.instanceId) ?? walksIn }));
   world.controller = snapshot.controller;
   world.snapshotSeq = snapshot.seq;
+}
+
+/**
+ * Each subagent's spot, given where each sits now (null: none yet), in arrival order. One on a guest seat keeps it; a
+ * free guest seat, left to right, goes to the first without one, so the one that has waited longest moves up; then one
+ * on a waiting tile keeps it, and a free waiting tile goes to the next without a spot. Past that, null: not drawn. A
+ * free spot someone still stands on (`occupied`: the player, one moving up, one queued to leave) is not handed out yet.
+ */
+export function assignSpots(spots: readonly (Tile | null)[], office: Office, occupied: readonly Tile[] = []): (Tile | null)[] {
+  const on = (list: readonly Tile[], tile: Tile | null) => tile !== null && list.some((t) => same(t, tile));
+  const out = spots.map((tile) => (on(office.guestSeats, tile) ? tile : null));
+  const fill = (list: readonly Tile[]) => {
+    for (const tile of list) {
+      const i = out.indexOf(null);
+      if (i >= 0 && !on(out.filter((t) => t !== null), tile) && !on(occupied, tile)) out[i] = tile;
+    }
+  };
+  fill(office.guestSeats);
+  spots.forEach((tile, i) => {
+    if (out[i] === null && on(office.waitingTiles, tile)) out[i] = tile;
+  });
+  fill(office.waitingTiles);
+  return out;
+}
+
+/**
+ * Brings the subagents up to date, the same however often it runs: each staying one on its spot (walking over when it
+ * moves up), a newcomer drawn on a door walking in (or straight on its spot from the first snapshot), and each one
+ * leaving on its way to a door.
+ */
+function settleSubagents(world: World, office: Office, visits: Visits, nowMs: number): void {
+  const player = world.player.tile;
+  const subagents = world.creatures.filter(isSubagent);
+  const staying = subagents.filter((c) => c.leaving === null);
+  const occupied = [player, ...subagents.map((c) => c.tile)];
+  const spots = assignSpots([...staying.map((c) => c.seat), ...world.offstage.map(() => null)], office, occupied);
+  staying.forEach((c, i) => {
+    // A subagent with a spot keeps it or moves up to a guest seat; a resumed one takes a free one again.
+    const spot = spots[i];
+    if (spot === null) {
+      // Resumed with every spot taken: it goes on out, and comes back in from the offstage line.
+      c.leaving = 'dropped';
+      return;
+    }
+    if (c.seat !== null && same(spot, c.seat)) return;
+    c.seat = { ...spot };
+    c.monitorColor = monitorOf(office, c);
+    walkTo(visits, c.key, c.tile, spot, nowMs);
+  });
+  world.offstage = world.offstage.filter((o, i) => {
+    const spot = spots[staying.length + i];
+    if (!spot) {
+      o.walksIn = true;
+      return true;
+    }
+    const door = nearestDoor(office, spot, player);
+    const c: Creature = { ...o.snapshot, key: o.snapshot.instanceId as CreatureKey, seat: { ...spot }, tile: { ...(o.walksIn ? door : spot) }, facing: 'down', visit: 'seated', idle: 'none', speech: null, monitorColor: null, leaving: null, leftAtMs: null };
+    c.monitorColor = monitorOf(office, c);
+    if (o.walksIn) walkTo(visits, c.key, door, spot, nowMs);
+    world.creatures.push(c);
+    return false;
+  });
+  for (const c of world.creatures) {
+    if (c.leaving === null || c.leftAtMs !== null) continue;
+    c.seat = null;
+    c.monitorColor = null;
+    // Leaving: a visit under way ends at a door, and one with none walks from its spot to the nearest.
+    const visit = visits.get(c.key);
+    if (visit && isDoor(office, visit.home)) continue;
+    // Already on a door with no walk left (resumed there, then sent on out): it has left.
+    if (!visit && isDoor(office, c.tile)) c.leftAtMs = nowMs;
+    else walkTo(visits, c.key, c.tile, nearestDoor(office, visit?.tile ?? c.tile, player), nowMs, visit?.seat ?? c.tile);
+  }
+}
+
+/**
+ * A 「AI 找我」 push: the creature it names walks over to the player from where it stands, and back to its seat. A
+ * finished subagent leaves by a door instead, and its spot is free from now on. A creature not drawn stays put.
+ */
+export function answerFindMe(world: World, office: Office, visits: Visits, call: Pick<FindMeCall, 'instanceId' | 'tier' | 'reason'>, nowMs: number): void {
+  const c = world.creatures.find((x) => x.key === call.instanceId);
+  if (!c || c.leftAtMs !== null) return;
+  const leaves = call.reason === 'subagent_done';
+  callVisitor(visits, { id: c.key, tier: call.tier, seat: c.seat ?? c.tile, from: c.tile, ...(leaves && { home: nearestDoor(office, c.tile, world.player.tile) }) }, nowMs);
+  if (!leaves) return;
+  c.seat = null;
+  c.monitorColor = null;
+  // A dropped one stays `dropped`, so the snapshot that names it again can still tell it was resumed.
+  c.leaving ??= 'done';
 }
 
 /** Inside the map, not solid, and nobody standing there. */
@@ -91,7 +242,10 @@ export function isWalkable(office: Office, tile: Tile, occupied: readonly Tile[]
   return def !== undefined && !def.solid && !occupied.some((o) => o.x === tile.x && o.y === tile.y);
 }
 
-/** Where the creatures that block the player stand: only those on their own seat, per `blocksPlayer`. */
+/**
+ * Where the creatures that block the player stand: only those still on their own spot, per `blocksPlayer`. A subagent
+ * walking in, moving up or out never blocks; one sits on a guest seat or a waiting tile as a fixed creature sits.
+ */
 const seatedTiles = (creatures: readonly Pick<Creature, 'visit' | 'idle' | 'tile'>[]): Tile[] => creatures.filter((c) => blocksPlayer(c.visit, c.idle)).map((c) => c.tile);
 
 /** Where the player lands when stepping toward `facing`, or null when blocked (then the player only turns). */
@@ -101,18 +255,20 @@ export function stepTarget(office: Office, world: World, facing: Facing): Tile |
 }
 
 /**
- * Moves the visits, then the idle walks, on by a tick and a step at most, and puts each creature where they have it:
- * a visit wins, then its idle state, then its seat facing down. Visitors and idle walkers avoid only the creatures that
- * sit, as the player does.
+ * Settles the subagents, moves the visits, then the idle walks, on by a tick and a step at most, and puts each creature
+ * where they have it: a visit wins, then its idle state, then its seat facing down. Visitors and idle walkers avoid
+ * only the creatures that sit, as the player does. A subagent that has walked out of the door is removed.
  */
 export function tickCreatures(world: World, office: Office, visits: Visits, nowMs: number, rng: () => number): void {
+  settleSubagents(world, office, visits, nowMs);
   const place = () => {
     for (const c of world.creatures) {
       const visit = visits.get(c.key);
       const idle = world.idle?.creatures.get(c.key);
-      c.tile = { ...(visit?.tile ?? idle?.tile ?? office.seats[c.id]) };
-      c.facing = visit?.facing ?? idle?.facing ?? 'down';
-      c.visit = visit?.state ?? 'seated';
+      c.tile = { ...(visit?.tile ?? idle?.tile ?? c.seat ?? c.tile) };
+      c.facing = visit?.facing ?? idle?.facing ?? (c.seat ? 'down' : c.facing);
+      // On the door for its last step, a leaving subagent is still walking out: it blocks no one.
+      c.visit = visit?.state ?? (c.leftAtMs !== null ? 'returning' : 'seated');
       c.idle = visit ? 'none' : (idle?.mode ?? 'none');
     }
   };
@@ -120,13 +276,20 @@ export function tickCreatures(world: World, office: Office, visits: Visits, nowM
   place();
   // Among visitors M3's rule holds: `tickVisits` itself avoids one queued at its seat.
   const sitting = world.creatures.filter((c) => !visits.has(c.key));
-  tickVisits(visits, { office, player: world.player.tile, seated: seatedTiles(sitting) }, nowMs);
+  const walking = new Map(visits);
+  // A leaving subagent's walk ends on the door: it stands there for its last step, then goes.
+  for (const id of tickVisits(visits, { office, player: world.player.tile, seated: seatedTiles(sitting) }, nowMs)) {
+    const c = world.creatures.find((x) => x.key === id);
+    const v = walking.get(id)!;
+    if (c?.leaving) Object.assign(c, { tile: { ...v.tile }, facing: v.facing, leftAtMs: nowMs });
+  }
   if (world.idle) {
     place();
     const inputs = new Map(world.creatures.map((c) => [c.key, { state: c.state, visiting: visits.has(c.key) }]));
     tickIdle(world.idle, inputs, { office, player: world.player.tile, seated: seatedTiles(world.creatures) }, nowMs, rng);
   }
   place();
+  world.creatures = world.creatures.filter((c) => c.leftAtMs === null || nowMs < c.leftAtMs + STEP_MS);
 }
 
 /** Sheet column while walking. Starts on step_a so a single tap shows a step. */
@@ -143,6 +306,7 @@ export function dumpState(world: World): OfficeStateDump {
       instanceId: c.instanceId,
       id: c.id,
       tile: { ...c.tile },
+      seat: c.seat && { ...c.seat },
       facing: c.facing,
       state: c.state,
       quotaColor: QUOTA_COLOR[c.quota.status],
@@ -157,6 +321,7 @@ export function dumpState(world: World): OfficeStateDump {
       monitorColor: c.monitorColor,
       idle: c.idle,
     })),
+    offstageSubagents: world.offstage.length,
     idleThresholdMs: world.idle && Number.isFinite(world.idle.thresholdMs) ? world.idle.thresholdMs : null,
     popup: world.popup && {
       ...world.popup,

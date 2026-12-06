@@ -32,9 +32,10 @@ function hook(stdin: string, env = hookEnv({ PIXEL_OFFICE_DATA_DIR: dataDir })) 
 const events = (path = join(dataDir, 'events.jsonl')): PixelEvent[] =>
   readFileSync(path, 'utf8').split('\n').filter(Boolean).map(parsePixelEvent);
 
-const creature = async (id: ModelId): Promise<CreatureDump> =>
-  (await page.evaluate(() => window.__pixelOffice.state())).creatures.find((c) => c.id === id)!;
-const expectCreature = (id: ModelId, fields: Partial<CreatureDump>) => expect.poll(() => creature(id), { timeout: 10_000 }).toMatchObject(fields);
+/** A fixed creature by its model, or a subagent's own creature (M4 D6) by its instanceId. */
+const creature = async (id: ModelId | `subagent:${string}`): Promise<CreatureDump> =>
+  (await page.evaluate(() => window.__pixelOffice.state())).creatures.find((c) => c.id === id || c.instanceId === id)!;
+const expectCreature = (id: ModelId | `subagent:${string}`, fields: Partial<CreatureDump>) => expect.poll(() => creature(id), { timeout: 10_000 }).toMatchObject(fields);
 
 test.beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'pixel-office-e2e-'));
@@ -104,11 +105,13 @@ test('M2-U3 the printed snippet, spawned as Claude Code spawns an exec-form hook
     expect(b, b.stderr).toMatchObject({ status: 0, stdout: '', stderr: '' });
   };
   run(subagentStart('agent-hook-1', 'Explore'));
-  await expectCreature('sonnet', { state: 'working', subagent: { agentId: 'agent-hook-1', agentType: 'Explore', actualModel: null } });
+  await expectCreature('subagent:agent-hook-1', { state: 'working', subagent: { agentId: 'agent-hook-1', agentType: 'Explore', actualModel: null } });
   const finished = subagentStop('agent-hook-1', 'Explore');
   expect(JSON.stringify(finished)).toContain(FAKE_KEY); // in last_assistant_message, which must not reach the file
   run(finished);
-  await expectCreature('sonnet', { state: 'idle', subagent: null });
+  // It got up to leave by the door, its work done; Melo never stood in for it.
+  await expectCreature('subagent:agent-hook-1', { state: 'idle', seat: null });
+  await expectCreature('sonnet', { instanceId: 'model:sonnet', state: 'idle', subagent: null });
   expect(readFileSync(join(dataDir, 'events.jsonl'), 'utf8')).not.toContain(FAKE_KEY);
 });
 

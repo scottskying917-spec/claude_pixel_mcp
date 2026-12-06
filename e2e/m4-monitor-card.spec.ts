@@ -64,7 +64,8 @@ async function open(): Promise<void> {
 
 const state = (): Promise<OfficeStateDump> => page.evaluate(() => window.__pixelOffice.state());
 const creature = async (id: ModelId): Promise<CreatureDump> => (await state()).creatures.find((c) => c.id === id)!;
-const monitors = async () => Object.fromEntries((await state()).creatures.map((c) => [c.id, c.monitorColor]));
+/** Each creature's monitor: a fixed one by its model, a subagent (M4 D6) by its instanceId. */
+const monitors = async () => Object.fromEntries((await state()).creatures.map((c) => [c.subagent ? c.instanceId : c.id, c.monitorColor]));
 const shot = (name: string, clip?: typeof DESKS_CLOSEUP) => page.screenshot({ path: join(SHOTS, `${name}.png`), clip });
 const card = () => page.locator('#inspect-popup');
 const cardLines = () => card().locator('div').allTextContents();
@@ -85,13 +86,17 @@ async function pixelAt(x: number, y: number): Promise<number> {
   return (r << 16) | (g << 8) | b;
 }
 
-/** The middle of the screen of the monitor on `id`'s desk, the tile below its seat. */
-const screenOf = (id: ModelId) => ({ x: (office.seats[id].x * TILE_SIZE + 7) * ZOOM + 1, y: ((office.seats[id].y + 1) * TILE_SIZE + 11) * ZOOM + 1 });
+/** The middle of the screen of the monitor on the desk below `seat`. */
+const screenOf = (seat: Tile) => ({ x: (seat.x * TILE_SIZE + 7) * ZOOM + 1, y: ((seat.y + 1) * TILE_SIZE + 11) * ZOOM + 1 });
 
-/** Waits until `id`'s monitor is `color` in the dump and on screen, at its desk. */
-async function expectMonitor(id: ModelId, color: MonitorColor): Promise<void> {
-  await expect.poll(async () => (await creature(id)).monitorColor, { message: `${id}'s monitor` }).toBe(color);
-  const at = screenOf(id);
+/**
+ * Waits until `id`'s monitor is `color` in the dump and on screen, at its desk: a fixed creature's own, or the guest
+ * desk a subagent sits at (M4 D6).
+ */
+async function expectMonitor(id: ModelId | `subagent:${string}`, color: MonitorColor): Promise<void> {
+  const find = async () => (await state()).creatures.find((c) => c.id === id || c.instanceId === id)!;
+  await expect.poll(async () => (await find()).monitorColor, { message: `${id}'s monitor` }).toBe(color);
+  const at = screenOf((await find()).seat!);
   await expect.poll(() => pixelAt(at.x, at.y), { message: `${id}'s screen pixel` }).toBe(MONITOR_SCREEN[color]);
 }
 
@@ -199,9 +204,11 @@ test('M4-U1 each desk monitor glows by what its creature does, and stays on the 
     const verifier = { agent_id: 'agent-m4-verify', agent_type: 'verifier' };
     hook(subagentStart(verifier.agent_id, verifier.agent_type));
     hook(preToolUse('Bash', { command: 'npx vitest run' }, 'toolu_m4_verify', verifier));
-    await expect.poll(async () => (await creature('sonnet')).state).toBe('verifying');
-    await expectMonitor('sonnet', 'green');
-    expect(await monitors()).toEqual({ opus: 'purple', neon: 'white', hydrogen: 'off', grok: 'off', sonnet: 'green' });
+    // The verifier is its own creature on the first guest seat (M4 D6); Melo, Sonnet itself, stays off.
+    const subagent = `subagent:${verifier.agent_id}` as const;
+    await expect.poll(async () => (await state()).creatures.find((c) => c.instanceId === subagent), { timeout: 10_000 }).toMatchObject({ state: 'verifying', visit: 'seated', tile: office.guestSeats[0] });
+    await expectMonitor(subagent, 'green');
+    expect(await monitors()).toEqual({ opus: 'purple', neon: 'white', hydrogen: 'off', grok: 'off', sonnet: 'off', [subagent]: 'green' });
     await shot('06-purple-white-green', DESKS_CLOSEUP);
   });
 

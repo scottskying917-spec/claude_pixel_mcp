@@ -42,8 +42,9 @@ function emit(args: string[], payload?: object): void {
 }
 
 const state = (): Promise<OfficeStateDump> => page.evaluate(() => window.__pixelOffice.state());
-const creature = async (id: ModelId): Promise<CreatureDump> => (await state()).creatures.find((c) => c.id === id)!;
-const expectCreature = (id: ModelId, fields: Partial<CreatureDump>) => expect.poll(() => creature(id), { timeout: 10_000 }).toMatchObject(fields);
+/** A fixed creature by its model, or a subagent's own creature (M4 D6) by its instanceId. */
+const creature = async (id: ModelId | `subagent:${string}`): Promise<CreatureDump> => (await state()).creatures.find((c) => c.id === id || c.instanceId === id)!;
+const expectCreature = (id: ModelId | `subagent:${string}`, fields: Partial<CreatureDump>) => expect.poll(() => creature(id), { timeout: 10_000 }).toMatchObject(fields);
 const shot = (name: string) => page.screenshot({ path: join(SHOTS, `${name}.png`) });
 const popup = () => page.locator('#inspect-popup');
 /** The card's lines as drawn, one div each. */
@@ -169,12 +170,11 @@ test('M2-U4 the office shows quota, state cues and the inspect card', async () =
   await test.step("a subagent's card names the model it really runs and the task it was given", async () => {
     emit(['hook'], subagentStart('agent-visuals-1', 'Explore'));
     emit(['hook'], postToolUse('Agent', agentInput('Explore'), 'toolu_visuals_2', agentLaunched('agent-visuals-1', 'claude-sonnet-5')));
-    await expectCreature('sonnet', { state: 'working', subagent: { agentId: 'agent-visuals-1', agentType: 'Explore', actualModel: 'claude-sonnet-5' } });
-    // Below the guest desks on row 8 (M4 D4), then up the clear column left of Sonnet's.
+    // It walks in at the door to the first guest seat, its own creature (M4 D6); the player looks across that desk.
+    const guestSeat = office.guestSeats[0];
+    await expectCreature('subagent:agent-visuals-1', { state: 'working', visit: 'seated', tile: guestSeat, subagent: { agentId: 'agent-visuals-1', agentType: 'Explore', actualModel: 'claude-sonnet-5' } });
     await walkTo({ x: inFrontOf('neon').x, y: inFrontOf('neon').y + 3 });
-    await walkTo({ x: inFrontOf('sonnet').x - 1, y: inFrontOf('neon').y + 3 });
-    await walkTo({ x: inFrontOf('sonnet').x - 1, y: inFrontOf('sonnet').y });
-    await walkTo(inFrontOf('sonnet'));
+    await walkTo({ x: guestSeat.x, y: guestSeat.y + 2 });
     await expect.poll(async () => (await state()).popup?.subagent, { timeout: 5_000 }).toEqual({ agentId: 'agent-visuals-1', agentType: 'Explore', actualModel: 'claude-sonnet-5' });
     await expect(popup()).toContainText('Melo · claude-sonnet-5 · Explore');
     expect(await cardLines()).toEqual(['Melo · claude-sonnet-5 · Explore', '工作中', AGENT_DESCRIPTION, '專案：demo-office', expect.stringMatching(/^已跑 /), '額度 ?']);

@@ -2,11 +2,11 @@ import * as Phaser from 'phaser';
 import { idleSettings } from '../shared/idle-settings.ts';
 import { OFFICE_ROWS, parseOffice } from '../shared/office.ts';
 import type { FindMeEvent, ModelId } from '../shared/types.ts';
-import { callVisitor, type Visits } from '../shared/visits.ts';
-import { applySnapshot, createWorld, dumpState } from '../shared/world.ts';
+import type { Visits } from '../shared/visits.ts';
+import { answerFindMe, applySnapshot, createWorld, dumpState } from '../shared/world.ts';
 import { FileCabinet, cabinetLines } from './file-cabinet.ts';
 import { FindMeLogView, logLines } from './find-me-log-view.ts';
-import { BANNER_MS, countFindMe, visitCall } from './find-me.ts';
+import { BANNER_MS, countFindMe } from './find-me.ts';
 import { InspectPopup } from './inspect-popup.ts';
 import { ModelSwitchMenu, renderLines, renderMenu } from './model-switch-menu.ts';
 import { OfficeScene } from './office-scene.ts';
@@ -21,8 +21,8 @@ const names = new Map<string, string>();
 const nameOf = (id: ModelId) => names.get(`creature_${id}`) ?? id;
 
 // Subscribe before asking, so a push that lands meanwhile is not missed; an older snapshot is ignored.
-window.pixelApi.onSnapshot((snapshot) => applySnapshot(world, snapshot));
-void window.pixelApi.getSnapshot().then((snapshot) => applySnapshot(world, snapshot));
+window.pixelApi.onSnapshot((snapshot) => applySnapshot(world, office, snapshot));
+void window.pixelApi.getSnapshot().then((snapshot) => applySnapshot(world, office, snapshot));
 
 const menuEl = document.getElementById('model-switch-menu')!;
 const menu: ModelSwitchMenu = new ModelSwitchMenu(window.pixelApi, (state) => {
@@ -67,10 +67,11 @@ function playSound(): void {
   );
 }
 
-// 「AI 找我」: the creature walks over and the log window gains a row; a Tier 1 call also gets the banner and the sound.
+// 「AI 找我」: the creature walks over (a finished subagent then leaves by a door) and the log window gains a row; a
+// Tier 1 call also gets the banner and the sound.
 window.pixelApi.onFindMe((event) => {
   const { toast, ...entry } = event;
-  callVisitor(visits, visitCall(event, office, world.creatures), Date.now());
+  answerFindMe(world, office, visits, event, Date.now());
   world.notifications = countFindMe(world.notifications, event);
   log.add(entry);
   if (!toast) return;

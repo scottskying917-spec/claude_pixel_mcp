@@ -10,7 +10,7 @@ This directory is the maintained source for verifying what a Pixel Office user c
 - The running office reads that data as old. Opus and Sonnet start gray, because the statusline's `updated_at` is 2026-12-04. Neon and Hydrogen start gray too, because the office dates agy data by the file's mtime, which the copy keeps from the checkout (a checkout under 5 minutes old shows them yellow at 8%). Grok starts normal with no percentage, because its `STATE.md` reset has passed. Every creature starts idle, because the replayed work timed out. M2 journeys write fresh data with `emit:` first.
 - The office opens with the player on `{x:9,y:11}` facing down, and the creatures at opus `{5,4}`, neon `{8,4}`, hydrogen `{11,4}`, grok `{14,4}`, sonnet `{17,4}`, each with a desk one tile below. The model switch terminal stands on `{12,12}`, the file icon `f` on `{15,1}`, and the cabinet on `{16,1}` and `{17,1}`.
 - Claude Code is the controller, and there is no `controller.json` yet. The fixture's `agy-models.txt` lists Gemini models and six `claude-*` models, and the menu shows only the `claude-*` ones. The fixture's agy Claude group has only 1970 resets, so under an agy controller Opus starts gray.
-- The cast, by creature id: opus is Koru (an owl), neon is Prizu (a red snake), hydrogen is Piko (a droplet), grok is Zixi (a star), sonnet is Melo (a bunny, one per subagent), and the player is Shiro.
+- The cast, by creature id: opus is Koru (an owl), neon is Prizu (a red snake), hydrogen is Piko (a droplet), grok is Zixi (a star), sonnet is Melo (a bunny; each subagent is drawn as another Melo, M4 D6), and the player is Shiro.
 
 ## Driving conventions
 

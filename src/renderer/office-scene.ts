@@ -11,7 +11,7 @@ import { showFrame, tileToPixel } from './actor.ts';
 import { CreatureOverlay, drawMonitor } from './creature-overlay.ts';
 import { opensCabinet, type FileCabinet } from './file-cabinet.ts';
 import { opensLog, type FindMeLogView } from './find-me-log-view.ts';
-import { speechOf, startsNewWork, type SeenActivity } from './find-me.ts';
+import { headsBackForNewWork, speechOf, type SeenActivity } from './find-me.ts';
 import type { InspectPopup } from './inspect-popup.ts';
 import { parseManifest } from '../shared/manifest.ts';
 import { opensMenu, type KeyInput, type ModelSwitchMenu } from './model-switch-menu.ts';
@@ -86,7 +86,7 @@ export class OfficeScene extends Phaser.Scene {
   private readonly speechLayer: HTMLElement;
   /** Each creature's activity on the last frame, to see new work begin (D5: new work calls a visitor back). */
   private readonly activity = new Map<CreatureKey, SeenActivity>();
-  /** One per `world.creatures` entry. */
+  /** One per `world.creatures` entry: a subagent's comes and goes with it. */
   private readonly overlays = new Map<CreatureKey, CreatureOverlay>();
   /** Arrow keys currently down, most recent last. */
   private held: Facing[] = [];
@@ -129,12 +129,13 @@ export class OfficeScene extends Phaser.Scene {
 
   create(): void {
     this.createFloor();
-    // The guest desks' monitors stay dark while nobody sits there (M4 D2), at the depth of the desk's front edge.
+    // The guest desks' monitors stay dark while nobody sits there (M4 D2), just under the depth of the desk's front edge,
+    // where a subagent sitting there draws its own: equal depths would leave the order to the display list's history.
     for (const seat of this.office.guestSeats) {
       const { x, y } = tileToPixel(seat);
-      drawMonitor(this.add.graphics().setDepth(y + TILE_SIZE), 'off', x, y);
+      drawMonitor(this.add.graphics().setDepth(y + TILE_SIZE - 1), 'off', x, y);
     }
-    for (const c of this.world.creatures) this.overlays.set(c.key, new CreatureOverlay(this, this.addActor(`creature_${c.id}`, c.tile, c.facing), c.tile, this.speechLayer));
+    this.matchOverlays();
     this.player = this.addActor('player', this.world.player.tile, this.world.player.facing);
 
     const keyboard = this.input.keyboard!;
@@ -212,11 +213,29 @@ export class OfficeScene extends Phaser.Scene {
     const { world, visits } = this;
     for (const c of world.creatures) {
       const now: SeenActivity = { state: c.activityState, startedAtEpochMs: c.startedAtEpochMs };
-      if (startsNewWork(this.activity.get(c.key), now)) sendHome(visits, c.key);
+      if (headsBackForNewWork(this.activity.get(c.key), now, c.leaving === null)) sendHome(visits, c.key);
       this.activity.set(c.key, now);
     }
     tickCreatures(world, this.office, visits, Date.now(), this.rng);
+    this.matchOverlays();
     for (const c of world.creatures) c.speech = speechOf(visits.get(c.key));
+  }
+
+  /**
+   * A subagent that came in gets its sprite where the world put it, Sonnet's look; one that walked out of the door is
+   * taken off the screen, its last step already drawn, and the scene forgets what it saw of it.
+   */
+  private matchOverlays(): void {
+    const drawn = new Set(this.world.creatures.map((c) => c.key));
+    for (const [key, overlay] of this.overlays) {
+      if (drawn.has(key)) continue;
+      overlay.destroy();
+      this.overlays.delete(key);
+      this.activity.delete(key);
+    }
+    for (const c of this.world.creatures) {
+      if (!this.overlays.has(c.key)) this.overlays.set(c.key, new CreatureOverlay(this, this.addActor(`creature_${c.id}`, c.tile, c.facing), c.tile, this.speechLayer));
+    }
   }
 
   /** Draws what the world says, and opens the inspect card next to a busy creature unless a window is open. */

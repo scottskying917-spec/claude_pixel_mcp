@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { OFFICE_ROWS, parseOffice, tileAt } from './office.ts';
 import type { ModelId, Tile } from './types.ts';
-import { VISIT_GIVE_UP_MS, VISIT_TALK_MS, callVisitor, findPath, sendHome, tickVisits, visitStateOf, type VisitScene, type Visits } from './visits.ts';
+import { VISIT_GIVE_UP_MS, VISIT_TALK_MS, callVisitor, findPath, sendHome, tickVisits, visitStateOf, walkTo, type VisitScene, type Visits } from './visits.ts';
 import { STEP_MS } from './motion.ts';
 
 const office = parseOffice(OFFICE_ROWS);
@@ -367,5 +367,67 @@ describe('a visit that ends at a door (M4: a subagent that leaves)', () => {
     sendHome(sent, 'subagent:a2');
     expect(sent.get('subagent:a2')).toMatchObject({ state: 'returning', tile: guestSeat });
     expect(leaving(sent, blocked, 0, 20 * STEP_MS).map(([id]) => id)).toEqual(['subagent:a2']);
+  });
+});
+
+describe('a walk with no call to the player (M4 D6: a subagent coming in, moving up, or leaving)', () => {
+  const door = office.doors[0];
+  const guestSeat = office.guestSeats[0];
+
+  it("stands on the door a step's time, walks to its home and stays there, never talking and never reported gone", () => {
+    const visits: Visits = new Map();
+    const s = scene(t(9, 11), seatedBut());
+    walkTo(visits, 'subagent:a1', door, guestSeat, 0);
+    expect(visits.get('subagent:a1')).toMatchObject({ state: 'returning', tile: door, home: guestSeat });
+    // It stands on the door for a step's time first, so one coming in is seen there.
+    tickVisits(visits, s, STEP_MS - 1);
+    expect(visits.get('subagent:a1')!.tile).toEqual(door);
+    for (let ms = STEP_MS; ms <= 40 * STEP_MS; ms += STEP_MS) {
+      expect(tickVisits(visits, s, ms)).toEqual([]);
+      expect(visits.get('subagent:a1')?.state ?? 'seated', `at ${ms}`).not.toBe('talking');
+    }
+    expect(visits.has('subagent:a1')).toBe(false);
+  });
+
+  it('a creature already on a visit keeps it and ends it at the new home: one called while walking in sits down where it was going', () => {
+    const visits: Visits = new Map();
+    const s = scene(t(9, 8), seatedBut());
+    callVisitor(visits, { id: 'subagent:a1', tier: 1, seat: office.waitingTiles[0] }, 0);
+    walkTo(visits, 'subagent:a1', t(1, 1), guestSeat, 0);
+    expect(visits.get('subagent:a1')).toMatchObject({ state: 'queued', tile: office.waitingTiles[0], seat: guestSeat, home: guestSeat });
+    run(visits, s, 0, 10 * STEP_MS);
+    const v = visits.get('subagent:a1')!;
+    expect(v.state).toBe('talking');
+    // It moved up, it did not leave: never reported gone.
+    for (let ms = v.talkUntilMs; ms <= v.talkUntilMs + 30 * STEP_MS; ms += STEP_MS) expect(tickVisits(visits, s, ms)).toEqual([]);
+    expect(visits.has('subagent:a1')).toBe(false);
+    expect(v.tile).toEqual(guestSeat);
+  });
+
+  it('one walking from its spot out to a door is reported gone on the tick it gets there; sent out while on a visit, it keeps that seat', () => {
+    const s = scene(t(9, 11), seatedBut());
+    const left = (visits: Visits) => {
+      const gone: string[] = [];
+      for (let ms = STEP_MS; ms <= 80 * STEP_MS; ms += STEP_MS) gone.push(...tickVisits(visits, s, ms));
+      return gone;
+    };
+    const walking: Visits = new Map();
+    walkTo(walking, 'subagent:a1', guestSeat, door, 0, guestSeat);
+    expect(walking.get('subagent:a1')).toMatchObject({ seat: guestSeat, home: door });
+    expect(left(walking)).toEqual(['subagent:a1']);
+    const visiting: Visits = new Map();
+    callVisitor(visiting, { id: 'subagent:a1', tier: 1, seat: guestSeat }, 0);
+    walkTo(visiting, 'subagent:a1', guestSeat, door, 0, guestSeat);
+    expect(visiting.get('subagent:a1')).toMatchObject({ seat: guestSeat, home: door });
+    expect(left(visiting)).toEqual(['subagent:a1']);
+  });
+
+  it('never sits on the player: it waits while the player stands on its home, and sits once the player steps off', () => {
+    const visits: Visits = new Map();
+    walkTo(visits, 'subagent:a1', door, guestSeat, 0);
+    run(visits, scene(guestSeat, seatedBut()), 0, 40 * STEP_MS);
+    expect(visits.get('subagent:a1')).toMatchObject({ state: 'returning' });
+    run(visits, scene(t(9, 11), seatedBut()), 41 * STEP_MS, 80 * STEP_MS);
+    expect(visits.has('subagent:a1')).toBe(false);
   });
 });

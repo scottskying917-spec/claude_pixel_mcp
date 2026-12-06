@@ -1,6 +1,6 @@
 # AI 找我 (find me)
 
-When an AI needs the user, it gets up and walks over. Tier 1 calls (Opus finished a whole task, anyone waiting on the user, Opus's quota running out) walk the creature next to the player, where it says 「找你！」, and add a Windows toast, a banner at the bottom right of the window and a short sound. Tier 2 calls (a Neon, Hydrogen or Grok call that finished, a subagent that stopped) walk over and say 「做完了！」, with no toast, banner or sound. Every call adds a row to the log window by the file icon `f`, in plain words: who, the project folder, and what happened. The log never holds a command, a path or a key. After a 5 s talk the creature walks back to its seat.
+When an AI needs the user, it gets up and walks over. Tier 1 calls (Opus finished a whole task, anyone waiting on the user, Opus's quota running out) walk the creature next to the player, where it says 「找你！」, and add a Windows toast, a banner at the bottom right of the window and a short sound. Tier 2 calls (a Neon, Hydrogen or Grok call that finished, a subagent that stopped) walk over and say 「做完了！」, with no toast, banner or sound. A subagent walks over itself, never Melo, and then leaves by the door (M4 D6). Every call adds a row to the log window by the file icon `f`, in plain words: who, the project folder, and what happened. The log never holds a command, a path or a key. After a 5 s talk the creature walks back to its seat.
 
 ## Sub-features
 
