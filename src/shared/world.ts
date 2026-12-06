@@ -45,8 +45,13 @@ export type Creature = CreatureSnapshot & {
   visit: VisitState;
   idle: IdleMode;
   speech: string | null;
-  /** Null: no monitor, for a subagent on a waiting tile or leaving. */
+  /** Null: no monitor, for a subagent on a waiting tile, not yet at its spot, or leaving. */
   monitorColor: MonitorColor | null;
+  /**
+   * Whether it has sat on its spot since it was given it. A subagent walking in or moving up has not: its guest desk
+   * stays dark until it sits there (M4 D2). Always true for a fixed creature.
+   */
+  atSpot: boolean;
   /**
    * Why a subagent is on its way out: its 「做完了！」 push came (`done`), or the snapshot dropped it (`dropped`). One the
    * snapshot names again after dropping it was resumed under its id: it stays, and takes a spot again. Null for a fixed
@@ -91,7 +96,7 @@ export function createWorld(office: Office): World {
     player: { tile: { ...office.spawn }, facing: 'down', moving: false, walkMs: 0 },
     creatures: empty.creatures.map((c) => {
       const seat = office.seats[c.id];
-      return { ...c, key: fixedInstanceId(c.id), seat: { ...seat }, tile: { ...seat }, facing: 'down', visit: 'seated', idle: 'none', speech: null, monitorColor: monitorColorOf(c.state, c.toolName), leaving: null, leftAtMs: null };
+      return { ...c, key: fixedInstanceId(c.id), seat: { ...seat }, tile: { ...seat }, facing: 'down', visit: 'seated', idle: 'none', speech: null, monitorColor: monitorColorOf(c.state, c.toolName), atSpot: true, leaving: null, leftAtMs: null };
     }),
     offstage: [],
     projects: [],
@@ -117,9 +122,12 @@ const nearestDoor = (office: Office, tile: Tile, player: Tile) => {
   return (free.length > 0 ? free : office.doors).reduce((best, d) => (distance(d, tile) < distance(best, tile) ? d : best));
 };
 
-/** The monitor on the desk in front of its seat: a waiting tile has no desk, and one leaving has no seat. */
+/**
+ * The monitor on the desk in front of its seat, once it has sat there: a waiting tile has no desk, one leaving has no
+ * seat, and a guest desk is dark while its subagent walks to it.
+ */
 const monitorOf = (office: Office, c: Creature): MonitorColor | null =>
-  c.seat && tileAt(office, stepTile(c.seat, 'down'))?.kind === 'desk' ? monitorColorOf(c.state, c.toolName) : null;
+  c.seat && c.atSpot && tileAt(office, stepTile(c.seat, 'down'))?.kind === 'desk' ? monitorColorOf(c.state, c.toolName) : null;
 
 /** What a subagent the snapshot dropped shows while it walks out: it has nothing more to do. */
 const FINISHED = { state: 'idle', activityState: 'idle', task: null, toolName: null, bubble: null, startedAtEpochMs: null } as const;
@@ -196,6 +204,7 @@ function settleSubagents(world: World, office: Office, visits: Visits, nowMs: nu
     }
     if (c.seat !== null && same(spot, c.seat)) return;
     c.seat = { ...spot };
+    c.atSpot = false;
     c.monitorColor = monitorOf(office, c);
     walkTo(visits, c.key, c.tile, spot, nowMs);
   });
@@ -206,7 +215,7 @@ function settleSubagents(world: World, office: Office, visits: Visits, nowMs: nu
       return true;
     }
     const door = nearestDoor(office, spot, player);
-    const c: Creature = { ...o.snapshot, key: o.snapshot.instanceId as CreatureKey, seat: { ...spot }, tile: { ...(o.walksIn ? door : spot) }, facing: 'down', visit: 'seated', idle: 'none', speech: null, monitorColor: null, leaving: null, leftAtMs: null };
+    const c: Creature = { ...o.snapshot, key: o.snapshot.instanceId as CreatureKey, seat: { ...spot }, tile: { ...(o.walksIn ? door : spot) }, facing: 'down', visit: 'seated', idle: 'none', speech: null, monitorColor: null, atSpot: !o.walksIn, leaving: null, leftAtMs: null };
     c.monitorColor = monitorOf(office, c);
     if (o.walksIn) walkTo(visits, c.key, door, spot, nowMs);
     world.creatures.push(c);
@@ -275,6 +284,11 @@ export function tickCreatures(world: World, office: Office, visits: Visits, nowM
       // On the door for its last step, a leaving subagent is still walking out: it blocks no one.
       c.visit = visit?.state ?? (c.leftAtMs !== null ? 'returning' : 'seated');
       c.idle = visit ? 'none' : (idle?.mode ?? 'none');
+      // Sat down on its spot at last: its guest desk lights up.
+      if (!c.atSpot && !visit && c.seat && same(c.tile, c.seat)) {
+        c.atSpot = true;
+        c.monitorColor = monitorOf(office, c);
+      }
     }
   };
   // A call that landed since the last frame has its visit already: place first, so it no longer counts as seated.

@@ -2,6 +2,7 @@
  * The driver's action language, kept free of Playwright so it can be unit tested: the `--do` splitter, the action
  * parser, the `wait-state:` condition, two tile helpers, and the named hook payloads that `emit-hook:` pipes to `emit.ts hook`.
  */
+import { inflateSync } from 'node:zlib';
 import {
   FAKE_KEY,
   GROK_COMMAND,
@@ -174,6 +175,11 @@ export type Action =
   | { kind: 'focus'; target: 'other' | 'office' }
   | { kind: 'emit'; args: string[] }
   | { kind: 'emit-hook'; name: HookName }
+  /**
+   * For journeys only, which `--do` has no syntax for: a hook payload the journey builds (a subagent's own tool call, a
+   * session's cwd), piped to `emit.ts hook` like `emit-hook`. `ts` backdates the line.
+   */
+  | { kind: 'hook'; label: string; payload: object; ts?: string }
   | { kind: 'wait-state'; condition: Condition; timeoutMs: number };
 
 export function parseAction(token: string): Action {
@@ -207,6 +213,38 @@ export const parseActions = (text: string): Action[] => splitArgs(text).map(pars
 export function describe(a: Action): string {
   if (a.kind === 'emit') return `emit:${a.args.map((w) => (/[\s"']/.test(w) || w === '' ? JSON.stringify(w) : w)).join(' ')}`;
   if (a.kind === 'emit-hook') return `emit-hook:${a.name}`;
+  if (a.kind === 'hook') return `hook:${a.label}${a.ts ? ` --ts ${a.ts}` : ''}`;
   if (a.kind === 'wait-state') return `wait-state:${a.condition.text}`;
   return [a.kind, 'key' in a ? a.key : '', 'ms' in a ? a.ms : '', 'label' in a ? a.label : '', 'target' in a ? a.target : ''].filter((x) => x !== '').join(':');
+}
+
+// ---- Setup options -----------------------------------------------------------------------------
+
+/**
+ * `--idle-ms <ms>` and `--idle-seed <n>` as the app's env (M4 D5): a run idles only when it asks to, and only that
+ * run's app gets the variables. The app ignores a bad value, so the driver refuses one instead: a threshold is a whole
+ * number of ms of at least 1, a seed a whole number, and a seed alone would do nothing.
+ */
+export function idleEnv(ms: string | undefined, seed: string | undefined): Record<string, string> {
+  if (ms === undefined) return seed === undefined ? {} : usage('--idle-seed needs --idle-ms: without a threshold the office never idles');
+  if (!/^[1-9]\d*$/.test(ms) || !Number.isSafeInteger(Number(ms))) usage(`--idle-ms needs a whole number of ms, at least 1: ${ms}`);
+  if (seed !== undefined && (!/^\d+$/.test(seed) || !Number.isSafeInteger(Number(seed)))) usage(`--idle-seed needs a whole number: ${seed}`);
+  return { PIXEL_OFFICE_IDLE_MS: ms, ...(seed !== undefined && { PIXEL_OFFICE_IDLE_SEED: seed }) };
+}
+
+// ---- Screen pixels -----------------------------------------------------------------------------
+
+/**
+ * The RGB of a one-pixel PNG, as `0xRRGGBB`, from a screenshot clipped to one CSS pixel. A single row has no row
+ * above and no pixel to the left, so every filter leaves its bytes as they are: the first three after the filter byte.
+ */
+export function onePixelRgb(png: Buffer): number {
+  const data: Buffer[] = [];
+  for (let at = 8; at + 8 <= png.length; ) {
+    const length = png.readUInt32BE(at);
+    if (png.toString('ascii', at + 4, at + 8) === 'IDAT') data.push(png.subarray(at + 8, at + 8 + length));
+    at += 12 + length;
+  }
+  const [, r, g, b] = inflateSync(Buffer.concat(data));
+  return (r << 16) | (g << 8) | b;
 }

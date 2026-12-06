@@ -1,11 +1,11 @@
 ---
 name: verify-pixel-office
-description: Drive the real Pixel Office Electron app (the Phaser pixel window with its live quota colors, creature activity, inspect card, model switch menu, 「AI 找我」 visits and log, and file cabinet, the --launch launcher, and the --doctor and --dump-state CLI modes) in an isolated data dir and capture proof under test-results/verify/. Use to prove a change to the office works the way a user sees it, before calling it done, or when something about a running instance looks off.
+description: Drive the real Pixel Office Electron app (the Phaser pixel window with its live quota colors, creature activity, desk monitors, inspect card, idle creatures, subagents at the door, project HUD and tags, model switch menu, 「AI 找我」 visits and log, and file cabinet, the --launch launcher, and the --doctor and --dump-state CLI modes) in an isolated data dir and capture proof under test-results/verify/. Use to prove a change to the office works the way a user sees it, before calling it done, or when something about a running instance looks off.
 ---
 
 # Verify Pixel Office
 
-Pixel Office is an Electron 45 desktop app. Its main surface is one 960x672 window where a Phaser 4 scene draws an office. The human player walks with the arrow keys, and five creatures (opus, neon, hydrogen, grok, sonnet) sit at their desks. Each creature shows its model's quota and what Claude Code is doing, read live from the data dir, and walking up to a busy one opens an inspect card. When an AI needs the user or finishes a call, it walks over to the player and talks (「AI 找我」), with a banner, a toast and a sound for the calls that need the user, and a log window by the file icon lists every call. The file cabinet opens a read-only view of the `CLAUDE.md` files and skills. A terminal on the floor, or the `M` key, opens the model switch menu, which starts Claude Code or an agy model in a new terminal and moves Opus's quota source with it. Secondary surfaces are the launcher (`electron . --launch --project <dir>`, which opens Claude Code in a terminal and then the office) and two one-shot CLI modes, `--doctor` and `--dump-state [--out <file>]`.
+Pixel Office is an Electron 45 desktop app. Its main surface is one 960x672 window where a Phaser 4 scene draws an office. The human player walks with the arrow keys, and five creatures (opus, neon, hydrogen, grok, sonnet) sit at their desks. Each creature shows its model's quota and what Claude Code is doing, read live from the data dir, and walking up to a busy one opens an inspect card. When an AI needs the user or finishes a call, it walks over to the player and talks (「AI 找我」), with a banner, a toast and a sound for the calls that need the user, and a log window by the file icon lists every call. The file cabinet opens a read-only view of the `CLAUDE.md` files and skills. A terminal on the floor, or the `M` key, opens the model switch menu, which starts Claude Code or an agy model in a new terminal and moves Opus's quota source with it. Since M4 each desk's monitor glows by what its creature does, idle creatures doze or walk to the pantry (in a verify run only with `--idle-ms`), each subagent walks in at a door to a guest seat and leaves the same way, and a HUD at the top lists the projects that have sessions in the office. Secondary surfaces are the launcher (`electron . --launch --project <dir>`, which opens Claude Code in a terminal and then the office) and two one-shot CLI modes, `--doctor` and `--dump-state [--out <file>]`.
 
 Every command below runs from the repo root. The one helper, `scripts/drive.ts`, does launch, doctor, drive, evidence and cleanup in a single run. Read `features/README.md` for what to drive, then the matching feature file for the recipe.
 
@@ -53,6 +53,8 @@ Setup options run before the app starts:
 | `--mkdir <name>` | Creates `{tmp}/<name>`, a project folder for `--launch --project`. |
 | `--set <file>=<text>` | Overwrites a file in the data dir, for example to corrupt it. |
 | `--emit "<args>"` | Runs `node scripts/emit.ts <args>` against the data dir. It can repeat. The value splits like a shell, so quote a value with spaces inside it. |
+| `--idle-ms <ms>` | Sets `PIXEL_OFFICE_IDLE_MS` for this run's app only, so idle creatures doze or walk to the pantry after `ms` with nothing to do. A whole number, at least 1. Without it a run never idles, and every window run checks that `idleThresholdMs` is what it asked for (null without the option). |
+| `--idle-seed <n>` | Sets `PIXEL_OFFICE_IDLE_SEED`, which fixes the doze-or-pantry rolls. Needs `--idle-ms`. |
 | `--missing-data-dir` | Points `PIXEL_OFFICE_DATA_DIR` at a folder that does not exist. |
 | `--name <label>` | Sets the evidence dir suffix. The default is the journey name or the mode. |
 
@@ -88,7 +90,13 @@ Two harnesses, one per surface.
 
   In PowerShell 7 and Git Bash, put single quotes around a `--do` value that holds double quotes, as in the Launch example.
 
-  Journeys are named, scripted checks (`--journey <name>`): `player-move`, `quota-red`, `live-activity`, `inspect-card`, `model-switch`, `find-me` and `file-cabinet`. Each has a feature file under `features/`. `model-switch` needs a bound project: `--mkdir "switch project; demo" -- --project "{tmp}/switch project; demo"`.
+  Journeys are named, scripted checks (`--journey <name>`): `player-move`, `quota-red`, `live-activity`, `inspect-card`, `model-switch`, `find-me`, `file-cabinet`, and M4's `desk-monitor`, `idle`, `subagents` and `multi-project`. Each has a feature file under `features/`. Three need more on the command line, and stop with the command to use without it:
+
+  | Journey | Run it as |
+  |---|---|
+  | `model-switch` | `--journey model-switch --mkdir "switch project; demo" -- --project "{tmp}/switch project; demo"` |
+  | `idle` | `--journey idle --idle-ms 1500 --idle-seed 6` |
+  | `multi-project` | `--journey multi-project -- --project "{tmp}/data/alpha"` (the journey makes `alpha` and `beta` in the data dir) |
 
 - **The one-shot CLI (`cli`).** It runs `electron . <args>` once, the way a terminal would, waits for it to exit (60 s cap), and records the exit code, stdout and stderr. `--expect-code N` makes the driver exit 1 on a mismatch. Prefer `--out {evidence}/<file>` for `--dump-state` and `--doctor`, because Electron's stdout in a real PowerShell console has not been measured.
 
@@ -145,8 +153,8 @@ node .claude/skills/verify-pixel-office/scripts/drive.ts cli [setup] [--expect-c
 node .claude/skills/verify-pixel-office/scripts/drive.ts cleanup
 ```
 
-Run it with no arguments for the usage text. `scripts/actions.ts` holds the parts with no Playwright: the shell-like splitter, the action parser, the `wait-state:` condition, the tile helpers `nextTo` and `facingTo`, and the named hook payloads. `scripts/actions.test.ts` tests them, and `npm test` runs it.
+Run it with no arguments for the usage text. `scripts/actions.ts` holds the parts with no Playwright: the shell-like splitter, the action parser, the `wait-state:` condition, the tile helpers `nextTo` and `facingTo`, the named hook payloads, `idleEnv` (the `--idle-ms` and `--idle-seed` checks), and `onePixelRgb` (a screen pixel from a one-pixel screenshot). `scripts/actions.test.ts` tests them, and `npm test` runs it.
 
-To add a journey, write an async function next to `playerMove` that takes its steps from `stepsFor(s)` (`press`, `shot`, `snapshot`, `wait`, `emit`, `emitHook`, `waitState`, `walkTo`; `shot` takes an optional page clip for close-ups) and records results with `check`, then register it in `JOURNEYS`. Then point its feature file at it. A new hook payload goes in `HOOK_PAYLOADS`, built from the measured shapes in `fixtures/hook-payloads.ts`.
+To add a journey, write an async function next to `playerMove` that takes its steps from `stepsFor(s)` (`press`, `shot`, `snapshot`, `wait`, `emit`, `emitHook`, `hook`, `waitState`, `walkTo`; `shot` takes an optional page clip for close-ups) and records results with `check`, then register it in `JOURNEYS`. Then point its feature file at it. A new hook payload for `--do` goes in `HOOK_PAYLOADS`, built from the measured shapes in `fixtures/hook-payloads.ts`. A journey that needs a payload `--do` cannot name (a subagent's own tool call, a session's `cwd`, a backdated line) builds it with those same helpers and sends it with `hook(label, payload, ts?)`, which pipes it through `emit.ts hook` like `emit-hook:`. The M4 journeys share `glows` (a monitor colour in the dump and on screen), `zzzOver`, `startTrace`/`readTrace`/`pathOf` (a page-side trace every 50 ms, for steps too short to poll) and `quiet` (the toast and sound guards).
 
 Keep the map honest as the app changes with `/pstack:maintain-verification-skill`.

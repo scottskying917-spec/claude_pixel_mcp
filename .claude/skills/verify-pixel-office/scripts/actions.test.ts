@@ -1,3 +1,4 @@
+import { deflateSync } from 'node:zlib';
 import { describe as group, expect, it } from 'vitest';
 import { DEMO_HOME, FAKE_KEY, GROK_COMMAND, KEYED_DESCRIPTION_SHOWN } from '../../../../fixtures/hook-payloads.ts';
 import { formatFindMeLine } from '../../../../src/shared/find-me-log.ts';
@@ -6,7 +7,7 @@ import { OFFICE_ROWS, parseOffice } from '../../../../src/shared/office.ts';
 import { applyPixelEvent, createOfficeMachine, drainCalls } from '../../../../src/shared/state-machine.ts';
 import type { OfficeStateDump } from '../../../../src/shared/types.ts';
 import { createWorld, dumpState } from '../../../../src/shared/world.ts';
-import { AGY_DESCRIPTION, GROK_DESCRIPTION, HOOK_PAYLOADS, UsageError, WAIT_STATE_MS, completeJsonLines, facingTo, holds, nextTo, parseAction, parseActions, parseCondition, splitArgs, valueAt } from './actions.ts';
+import { AGY_DESCRIPTION, GROK_DESCRIPTION, HOOK_PAYLOADS, UsageError, WAIT_STATE_MS, completeJsonLines, describe, facingTo, holds, idleEnv, nextTo, onePixelRgb, parseAction, parseActions, parseCondition, splitArgs, valueAt } from './actions.ts';
 
 group('splitArgs', () => {
   it.each([
@@ -190,5 +191,64 @@ group('completeJsonLines', () => {
 
   it('accepts CRLF endings and skips blank lines', () => {
     expect(completeJsonLines('{"n":1}\r\n\n{"n":2}\r\n')).toEqual([{ n: 1 }, { n: 2 }]);
+  });
+});
+
+group('hook (journeys only)', () => {
+  it('has no --do syntax: a journey builds the payload', () => {
+    expect(() => parseAction('hook:subagent-start')).toThrow(UsageError);
+  });
+
+  it('describes itself by its label, with the backdated time when there is one', () => {
+    expect(describe({ kind: 'hook', label: 'agent-2 Edit', payload: {} })).toBe('hook:agent-2 Edit');
+    expect(describe({ kind: 'hook', label: 'start', payload: {}, ts: '2026-12-06T00:00:00.000Z' })).toBe('hook:start --ts 2026-12-06T00:00:00.000Z');
+  });
+});
+
+group('idleEnv', () => {
+  it('sets nothing without --idle-ms, so the app never idles', () => {
+    expect(idleEnv(undefined, undefined)).toEqual({});
+  });
+
+  it('passes a threshold, and a seed with it', () => {
+    expect(idleEnv('1500', undefined)).toEqual({ PIXEL_OFFICE_IDLE_MS: '1500' });
+    expect(idleEnv('1500', '6')).toEqual({ PIXEL_OFFICE_IDLE_MS: '1500', PIXEL_OFFICE_IDLE_SEED: '6' });
+    expect(idleEnv('1', '0')).toEqual({ PIXEL_OFFICE_IDLE_MS: '1', PIXEL_OFFICE_IDLE_SEED: '0' });
+  });
+
+  it.each([
+    ['0', undefined],
+    ['-5', undefined],
+    ['1.5', undefined],
+    ['1e3', undefined],
+    ['', undefined],
+    ['99999999999999999999', undefined],
+    ['1500', 'six'],
+    ['1500', '-1'],
+    [undefined, '6'],
+  ])('refuses --idle-ms %j with --idle-seed %j, which the app would ignore', (ms, seed) => {
+    expect(() => idleEnv(ms, seed)).toThrow(UsageError);
+  });
+});
+
+group('onePixelRgb', () => {
+  /** A 1x1 PNG of `bytes` after the filter byte, with the CRCs left at zero: the reader never checks them. */
+  const png = (filter: number, bytes: number[], colorType = 6) => {
+    const chunk = (type: string, data: Buffer) => {
+      const head = Buffer.alloc(8);
+      head.writeUInt32BE(data.length, 0);
+      head.write(type, 4, 'ascii');
+      return Buffer.concat([head, data, Buffer.alloc(4)]);
+    };
+    const ihdr = Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, colorType, 0, 0, 0]);
+    return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(Buffer.from([filter, ...bytes]))), chunk('IEND', Buffer.alloc(0))]);
+  };
+
+  it.each([0, 1, 2, 3, 4])('reads the RGB of an RGBA pixel under filter %i', (filter) => {
+    expect(onePixelRgb(png(filter, [0xff, 0xa9, 0x4d, 0xff]))).toBe(0xffa94d);
+  });
+
+  it('reads an RGB pixel too', () => {
+    expect(onePixelRgb(png(0, [0x3b, 0x3a, 0x4a], 2))).toBe(0x3b3a4a);
   });
 });

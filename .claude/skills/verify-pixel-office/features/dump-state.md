@@ -4,7 +4,7 @@
 
 ## Sub-features
 
-- `dump-office` holds the player and all five creatures, as `window.__pixelOffice.state()` shows them.
+- `dump-office` holds the player, the five creatures and any subagent drawn, as `window.__pixelOffice.state()` shows them.
 - `dump-meta` holds `mode` and `dataDir`, with the home dir shown as `~`.
 - `dump-out` writes the same JSON to a file.
 - `dump-find-me` holds the 「AI 找我」 fields (M3): `notifications`, `banner`, `logView`, and each creature's `visit` and `speech`.
@@ -19,7 +19,7 @@
 | `player` | `{ tile, facing, moving, frame }`. |
 | `creatures` | The five fixed creatures in `MODEL_IDS` order, then one per subagent drawn, in arrival order (M4 D6): `{ instanceId, id, tile, seat, facing, state, quotaColor, remainingPct, countdownSec, bubble, task, project, subagent, visit, speech, monitorColor, idle }`. Melo (`model:sonnet`) is Sonnet itself and never stands in for a subagent; each subagent is `subagent:<agentId>` with `id` `sonnet`. `tile` follows a visitor or an idle walker as it walks; `monitorColor` stays with the desk (M4 D2). Select one in `wait-state:` with `creature:<model id>.` or `creature:subagent:<agentId>.`. |
 | `creatures[].seat` | Where it sits: a fixed creature's own seat; a subagent's spot, the first free guest seat left to right, else the first free waiting tile (a spot someone still stands on is not free yet); null once a subagent gets up to leave by a door, and for one resumed under its id while it walked out until it has a spot again. A subagent walking in from a door, moving up to a freed guest seat, or walking out, its last step on the door included, shows `visit` `returning`. It comes in and goes out by the door the player is not standing on. |
-| `creatures[].monitorColor` | The monitor on its desk. Null for a subagent on a waiting tile (no desk) or leaving. |
+| `creatures[].monitorColor` | The monitor on its desk. Null for a subagent on a waiting tile (no desk), one still walking to its guest seat (the desk stays dark until it sits), or one leaving. |
 | `projects` | What the HUD at the top lists (M4 D7): `[{ name, sessions, grokExhausted }]`, the project the office was opened for (`--project`) first, even with `sessions` 0, then each active session's project in the order first seen, once per name. `name` is a folder name only (home folded to `~`, masked like any shown text), never a path, a cwd or STATE.md text. A session ends at its `SessionEnd` or 30 minutes after its last event. `grokExhausted` is true when the project's own `.ai/STATE.md` 額度 block says Grok is out; the Grok creature reads every watched project's lines together. While two or more projects have a session, each busy creature with a project carries a short tag of it right of its head (DOM `#label-layer .project-label`, not in the dump). |
 | `offstageSubagents` | Live subagents not drawn: at most 8 are drawn, one per guest seat (3) and waiting tile (5). One gets a spot, walking in from a door, when one frees up. |
 | `creatures[].visit` | `seated`, `going` (walking to the player), `talking` (next to the player for 5 s), `returning` (walking back), or `queued` (waiting on its seat for a free tile next to the player). |
@@ -44,7 +44,7 @@ Preconditions:
 
 - The baseline from the README holds.
 
-- **Dump to a file.** Run `D cli --name dump-state --expect-code 0 -- --dump-state --out "{evidence}/dump.json"`. It shows exit code 0. `dump.json` has `mode` `isolated`, a `dataDir` under `~\...\pixel-office-verify-*\data`, the player `{ tile: {x:9,y:11}, facing: "down", moving: false, frame: 0 }`, and five creatures at the seats listed in the README, each `visit` `seated`, `idle` `none` and `speech` null. `idleThresholdMs` is null: a verify run never idles. `notifications` is `{ tier1: 0, tier2: 0, toast: 0, sound: 0 }`, and `banner`, `logView` and `cabinet` are null.
+- **Dump to a file.** Run `D cli --name dump-state --expect-code 0 -- --dump-state --out "{evidence}/dump.json"`. It shows exit code 0. `dump.json` has `mode` `isolated`, a `dataDir` under `~\...\pixel-office-verify-*\data`, the player `{ tile: {x:9,y:11}, facing: "down", moving: false, frame: 0 }`, and five creatures at the seats listed in the README, each `visit` `seated`, `idle` `none` and `speech` null. `idleThresholdMs` is null: a verify run never idles unless it passes `--idle-ms`. `notifications` is `{ tier1: 0, tier2: 0, toast: 0, sound: 0 }`, and `banner`, `logView` and `cabinet` are null.
 - **Proof.** Use `dump.json` and `cli.json` in the evidence dir.
 
 ## Gotchas

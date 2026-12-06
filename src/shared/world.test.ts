@@ -584,6 +584,40 @@ describe('subagents come in at a door, sit on their own spot, and leave by a doo
     expect(o.world.creatures[4]).toMatchObject({ key: 'model:sonnet', monitorColor: 'off' });
   });
 
+  it('a guest desk stays dark until its subagent sits there: walking in from a door, and moving up from a waiting tile (D2)', () => {
+    const tool = (agentId: string, name: string, input: Record<string, unknown>, ms: number) =>
+      applyPixelEvent(o.machine, hookAt(ms, preToolUse(name, input, `t-${agentId}`, { agent_id: agentId, agent_type: 'Explore' })));
+    const o = office0(['a1', 'a2']);
+    start(o, ['a3'], T0 + 1_000);
+    tool('a3', 'Bash', { command: 'ls' }, T0 + 1_000);
+    applySnapshot(o.world, office, buildOfficeSnapshot(o.machine, T0 + 1_000));
+    tickCreatures(o.world, office, o.visits, T0 + 1_000, RNG);
+    expect(sub(o.world, 'a3')).toMatchObject({ seat: g3, visit: 'returning', monitorColor: null });
+    const walkingIn = run(o, T0 + 1_000 + STEP_MS, T0 + 1_000 + 40 * STEP_MS);
+    for (const s of walkingIn) {
+      const a3 = s.creatures.find((c) => c.instanceId === key('a3'))!;
+      expect(a3.monitorColor, `a3 at ${a3.tile.x},${a3.tile.y}`).toBe(same(a3.tile, g3) && a3.visit === 'seated' ? 'orange' : null);
+    }
+    expect(sub(o.world, 'a3')).toMatchObject({ tile: g3, visit: 'seated', monitorColor: 'orange' });
+
+    // a4 waits on W[0] with its Edit; a1 leaves g1, so a4 moves up to it, and g1 stays dark until it sits.
+    const t = T0 + 1_000 + 41 * STEP_MS;
+    start(o, ['a4'], t);
+    tool('a4', 'Edit', { file_path: 'a.ts' }, t);
+    applySnapshot(o.world, office, buildOfficeSnapshot(o.machine, t));
+    run(o, t, t + 40 * STEP_MS);
+    expect(sub(o.world, 'a4')).toMatchObject({ tile: W[0], monitorColor: null });
+    const u = t + 41 * STEP_MS;
+    stopped(o, 'a1', u);
+    applySnapshot(o.world, office, buildOfficeSnapshot(o.machine, u));
+    const movingUp = run(o, u, u + 40 * STEP_MS);
+    for (const s of movingUp) {
+      const a4 = s.creatures.find((c) => c.instanceId === key('a4'))!;
+      expect(a4.monitorColor, `a4 at ${a4.tile.x},${a4.tile.y}`).toBe(same(a4.tile, g1) && a4.visit === 'seated' ? 'blue' : null);
+    }
+    expect(sub(o.world, 'a4')).toMatchObject({ tile: g1, seat: g1, visit: 'seated', monitorColor: 'blue' });
+  });
+
   it("the card for a subagent shows its own task, history and project, never Melo's", () => {
     const o = office0(['a0']);
     stopped(o, 'a0', T0 + 500);
