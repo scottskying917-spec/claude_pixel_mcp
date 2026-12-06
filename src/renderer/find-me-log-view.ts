@@ -5,6 +5,7 @@
  */
 import type { FindMeEntry, LogViewDump, ModelId } from '../shared/types.ts';
 import { hasModifier, isConfirm, type KeyInput } from './model-switch-menu.ts';
+import { formatClock } from './visuals.ts';
 
 export type LogApi = Pick<Window['pixelApi'], 'listFindMe'>;
 export type LogAction = 'up' | 'down' | 'close';
@@ -129,13 +130,6 @@ export class FindMeLogView {
   }
 }
 
-const pad = (n: number) => String(n).padStart(2, '0');
-
-/** `HH:mm` on the local clock. */
-export function formatClock(iso: string): string {
-  const d = new Date(iso);
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
 
 export interface LogLine {
   role: 'title' | 'info' | 'row' | 'selected' | 'error' | 'hint';

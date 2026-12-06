@@ -4,7 +4,7 @@
  * `redactText` on the way in and again on the way out.
  */
 import { FormatError, isIsoDate, parseJsonObject } from './formats.ts';
-import { redactHome, redactText } from './redact.ts';
+import { folderName, redactText } from './redact.ts';
 import { FIND_ME_REASONS, MODEL_IDS, type FindMeCall, type FindMeEntry, type FindMeReason, type ModelId } from './types.ts';
 
 /** Past this many lines the log is rewritten with only its newest `FIND_ME_LOG_KEEP`. */
@@ -12,13 +12,6 @@ export const FIND_ME_LOG_MAX_LINES = 400;
 export const FIND_ME_LOG_KEEP = 200;
 /** How many calls the log window lists. */
 export const FIND_ME_LIST_MAX = 100;
-
-/**
- * A folder name only: the last part of a path, read after folding the home dir (so the home folder itself is `~`,
- * never its account name), and masked like any shown text.
- */
-const folderName = (project: string | null, homeDir: string) =>
-  project === null ? null : redactText(redactHome(project, homeDir).split(/[\\/]/).filter(Boolean).at(-1) ?? '', homeDir) || null;
 
 /** The entry built field by field, so anything else on `call` stays behind. */
 const entryOf = (call: FindMeCall, homeDir: string): FindMeEntry => ({
@@ -29,7 +22,7 @@ const entryOf = (call: FindMeCall, homeDir: string): FindMeEntry => ({
   instanceId: call.instanceId,
   tier: call.tier,
   reason: call.reason,
-  project: folderName(call.project, homeDir),
+  project: call.project === null ? null : folderName(call.project, homeDir),
   summary: redactText(call.summary, homeDir),
 });
 

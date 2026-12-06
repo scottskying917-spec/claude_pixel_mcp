@@ -5,8 +5,28 @@
 import type { PixelEvent } from './formats.ts';
 import type { AgentState, CabinetTab, FindMeTier } from './types.ts';
 
+/** The tools the office tells apart, by what they do. The card's phrase and the desk monitor's colour both read this one table. */
+export const TOOL_GROUPS = {
+  read: ['Read', 'NotebookRead'],
+  search: ['Grep', 'Glob', 'LS'],
+  edit: ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'],
+  shell: ['Bash', 'PowerShell'],
+  web: ['WebFetch', 'WebSearch'],
+  agent: ['Agent', 'Task'],
+  ask: ['AskUserQuestion'],
+} as const satisfies Record<string, readonly string[]>;
+export type ToolGroup = keyof typeof TOOL_GROUPS;
+
+/** A Map, never an object literal: a tool named `constructor` must not find a prototype key. */
+const GROUP_OF: ReadonlyMap<string, ToolGroup> = new Map(
+  (Object.entries(TOOL_GROUPS) as [ToolGroup, readonly string[]][]).flatMap(([group, tools]) => tools.map((tool) => [tool, group] as const)),
+);
+
+/** The group of a known tool; null for any other tool, or none. */
+export const toolGroupOf = (tool: string | null): ToolGroup | null => (tool !== null && GROUP_OF.get(tool)) || null;
+
 /** Tools whose `tool_input.description` is the caller's own plain words for the call, shown before any phrase. */
-export const DESCRIPTION_TOOLS: ReadonlySet<string> = new Set(['Bash', 'PowerShell', 'Agent', 'Task']);
+export const DESCRIPTION_TOOLS: ReadonlySet<string> = new Set([...TOOL_GROUPS.shell, ...TOOL_GROUPS.agent]);
 
 export const APPROVAL_PHRASE = '等你核准';
 export const SUBAGENT_STARTED = '子代理開始工作';
@@ -38,17 +58,17 @@ export const CABINET_TEXT = {
   failedHint: 'Esc 關閉',
 } as const;
 
-/** Maps, never object literals: a tool named `constructor` must not find a prototype key. */
-const TOOL_PHRASES: ReadonlyMap<string, string> = new Map([
-  ...['Read', 'NotebookRead'].map((t) => [t, '讀檔案'] as const),
-  ...['Grep', 'Glob', 'LS'].map((t) => [t, '搜尋程式碼'] as const),
-  ...['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].map((t) => [t, '修改檔案'] as const),
-  ...['Bash', 'PowerShell'].map((t) => [t, '執行指令'] as const),
-  ...['WebFetch', 'WebSearch'].map((t) => [t, '查資料'] as const),
-  ...['Agent', 'Task'].map((t) => [t, '指派子代理'] as const),
-  ['AskUserQuestion', REPLY],
-]);
+const TOOL_PHRASES: Readonly<Record<ToolGroup, string>> = {
+  read: '讀檔案',
+  search: '搜尋程式碼',
+  edit: '修改檔案',
+  shell: '執行指令',
+  web: '查資料',
+  agent: '指派子代理',
+  ask: REPLY,
+};
 
+/** Maps, never object literals: a notification or event named `constructor` must not find a prototype key. */
 const NOTIFICATION_PHRASES: ReadonlyMap<string, string> = new Map([
   ['idle_prompt', REPLY],
   ['permission_prompt', APPROVAL_PHRASE],
@@ -78,7 +98,8 @@ export type PhraseFields = Pick<PixelEvent, 'event' | 'tool_name' | 'notificatio
 
 function toolPhrase(tool: string | null, isVerify: boolean | null): string {
   if (tool === 'Skill') return isVerify ? '執行驗證' : '執行技能';
-  return (tool !== null && TOOL_PHRASES.get(tool)) || '使用工具';
+  const group = toolGroupOf(tool);
+  return group === null ? '使用工具' : TOOL_PHRASES[group];
 }
 
 /** The fixed phrase for an event. Unknown tools, notifications and events get a generic phrase, never their name. */

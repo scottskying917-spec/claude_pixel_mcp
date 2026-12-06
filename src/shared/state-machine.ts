@@ -50,6 +50,8 @@ export interface Activity {
   sessionId: string | null;
   /** Plain text for the card. */
   task: string;
+  /** The tool this creature called last in this activity, for its desk monitor (M4 D2); null before its first. */
+  toolName: string | null;
 }
 
 export interface CreatureRuntime {
@@ -172,8 +174,13 @@ function descriptionOf(e: PixelEvent): string | null {
   return task === plainPhrase(e) ? null : task;
 }
 
-function busy(c: CreatureRuntime, state: BusyState, e: PixelEvent, atMs: number, timeoutMs: number, task = taskOf(e)): void {
-  c.activity = { state, startedAtMs: atMs, deadlineMs: atMs + timeoutMs, sessionId: e.session_id, task };
+/**
+ * `c` is busy from `e` on. `e`'s tool is `c`'s only when `c` made the call: a delegate or a subagent that another
+ * caller's event puts to work keeps its own tool. An event that names no tool keeps the last one.
+ */
+function busy(c: CreatureRuntime, state: BusyState, e: PixelEvent, atMs: number, timeoutMs: number, { task = taskOf(e), calledTool = true } = {}): void {
+  const toolName = (calledTool ? e.tool_name : null) ?? c.activity?.toolName ?? null;
+  c.activity = { state, startedAtMs: atMs, deadlineMs: atMs + timeoutMs, sessionId: e.session_id, task, toolName };
   c.project = e.project ?? c.project;
 }
 
@@ -310,7 +317,7 @@ function onPreToolUse(m: OfficeMachine, e: PixelEvent, atMs: number): void {
   let state: BusyState;
   let timeoutMs: number;
   if (delegate) {
-    busy(fixed(m, delegate), 'working', e, atMs, TIMEOUT_MS.work[delegate]);
+    busy(fixed(m, delegate), 'working', e, atMs, TIMEOUT_MS.work[delegate], { calledTool: false });
     state = 'delegating';
     timeoutMs = e.run_in_background ? TIMEOUT_MS.backgroundDelegating : TIMEOUT_MS.work[delegate];
   } else if (AGENT_TOOLS.has(tool)) {
@@ -337,7 +344,7 @@ function onPostToolUse(m: OfficeMachine, e: PixelEvent, atMs: number): void {
       outputPath: e.background_output_path,
     });
     const target = fixed(m, delegate);
-    if (!target.activity) busy(target, 'working', e, atMs, TIMEOUT_MS.work[delegate]);
+    if (!target.activity) busy(target, 'working', e, atMs, TIMEOUT_MS.work[delegate], { calledTool: false });
     target.activity!.deadlineMs = Math.max(target.activity!.deadlineMs, deadlineMs);
     return; // The caller keeps delegating until its next tool or its short timeout.
   }
@@ -350,7 +357,7 @@ function onPostToolUse(m: OfficeMachine, e: PixelEvent, atMs: number): void {
     sub.subagent!.actualModel = e.resolved_model ?? sub.subagent!.actualModel;
     sub.description = descriptionOf(e) ?? sub.description;
     const task = sub.description ?? SUBAGENT_STARTED;
-    if (!sub.activity) busy(sub, restingState(sub), e, atMs, TIMEOUT_MS.work.sonnet, task);
+    if (!sub.activity) busy(sub, restingState(sub), e, atMs, TIMEOUT_MS.work.sonnet, { task, calledTool: false });
     else if (sub.activity.task === SUBAGENT_STARTED) sub.activity.task = task;
   }
   if (!heldByOtherSession(caller, e)) busy(caller, restingState(caller), e, atMs, TIMEOUT_MS.work[caller.id]);
@@ -386,7 +393,7 @@ function onSubagentStart(m: OfficeMachine, e: PixelEvent, atMs: number): void {
   if (!e.subagent) return;
   m.stoppedSubagents.delete(e.subagent.agent_id);
   const sub = subagentCreature(m, e.subagent);
-  busy(sub, restingState(sub), e, atMs, TIMEOUT_MS.work.sonnet, sub.description ?? SUBAGENT_STARTED);
+  busy(sub, restingState(sub), e, atMs, TIMEOUT_MS.work.sonnet, { task: sub.description ?? SUBAGENT_STARTED });
 }
 
 function onSubagentStop(m: OfficeMachine, e: PixelEvent, atMs: number): void {
@@ -485,6 +492,7 @@ function snapshotOf(c: CreatureRuntime, quota: NormalizedQuota, nowMs: number): 
     bubble: state === 'waiting_user' ? '!' : null,
     project: c.project,
     task: c.activity?.task ?? null,
+    toolName: c.activity?.toolName ?? null,
     startedAtEpochMs: c.activity?.startedAtMs ?? null,
     history: [...c.history],
     subagent: c.subagent && { ...c.subagent },

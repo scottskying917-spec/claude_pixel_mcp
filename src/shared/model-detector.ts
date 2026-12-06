@@ -3,8 +3,8 @@
  * who does the work, whether a command verifies, and whether a delegate hit its rate limit.
  */
 import type { PixelEvent } from './formats.ts';
-import { APPROVAL_PHRASE, DESCRIPTION_TOOLS, plainPhrase } from './plain-text.ts';
-import { redactHome, redactText } from './redact.ts';
+import { APPROVAL_PHRASE, DESCRIPTION_TOOLS, TOOL_GROUPS, plainPhrase } from './plain-text.ts';
+import { folderName, redactHome, redactText } from './redact.ts';
 import { isPrintFlag, program, simpleCommands, type ShellWord } from './shell.ts';
 import type { DelegateModel, ModelId } from './types.ts';
 
@@ -12,9 +12,9 @@ type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
 
-export const BASH_TOOLS: ReadonlySet<string> = new Set(['Bash', 'PowerShell']);
+export const BASH_TOOLS: ReadonlySet<string> = new Set(TOOL_GROUPS.shell);
 /** `Task` is the Agent tool's old name. */
-export const AGENT_TOOLS: ReadonlySet<string> = new Set(['Agent', 'Task']);
+export const AGENT_TOOLS: ReadonlySet<string> = new Set(TOOL_GROUPS.agent);
 /** The events whose tool input may carry the caller's description; any other event shows its fixed phrase. */
 const TOOL_EVENTS: ReadonlySet<string> = new Set(['PreToolUse', 'PostToolUse', 'PermissionRequest']);
 
@@ -98,10 +98,6 @@ function plainSummary(event: string, toolName: string | null, input: Json, respo
   return event === 'PermissionRequest' ? redactText(`${APPROVAL_PHRASE}：${shown}`, homeDir) : shown;
 }
 
-/** The last folder of `cwd`, read after folding the home dir, so the home folder itself shows as `~`. */
-function projectName(cwd: string, homeDir: string): string {
-  return redactHome(cwd, homeDir).split(/[\\/]+/).filter(Boolean).at(-1) ?? cwd;
-}
 
 /**
  * One raw hook payload (parsed stdin JSON) to one redacted `events.jsonl` line, or null when it is not a hook payload.
@@ -138,7 +134,7 @@ export function hookPayloadToPixelEvent(raw: unknown, now: Date, homeDir: string
     source: 'hook',
     event,
     session_id: str(raw.session_id),
-    project: cwd && projectName(cwd, homeDir),
+    project: cwd && folderName(cwd, homeDir),
     cwd,
     tool_name: toolName,
     tool_use_id: str(raw.tool_use_id),

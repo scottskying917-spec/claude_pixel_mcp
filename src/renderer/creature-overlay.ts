@@ -1,14 +1,15 @@
 /**
  * One creature on screen: its sprite, which walks from tile to tile on a visit to the player, and the status drawn
- * around it. The quota bar and the `AGY` badge stay on its desk; the tint, the cue over its head and the speech bubble
- * go with it. Every glyph is a tiny bitmap drawn pixel by pixel, so it stays crisp at any zoom. The speech bubble is a
- * DOM element over the canvas instead: Chinese needs more pixels than the canvas has.
+ * around it. The quota bar, the `AGY` badge and the monitor stay on its desk; the tint, the cue over its head and the
+ * speech bubble go with it. Every glyph is a tiny bitmap drawn pixel by pixel, so it stays crisp at any zoom. The speech
+ * bubble is a DOM element over the canvas instead: Chinese needs more pixels than the canvas has.
  */
 import * as Phaser from 'phaser';
-import { QUOTA_COLOR, type Tile } from '../shared/types.ts';
+import { TILE_SIZE } from '../shared/office.ts';
+import { QUOTA_COLOR, type MonitorColor, type Tile } from '../shared/types.ts';
 import { STEP_MS, walkFrame, type Creature } from '../shared/world.ts';
 import { showFrame, tileToPixel } from './actor.ts';
-import { QUOTA_TINT, STATE_CUE, formatDuration, quotaBar, type CreatureBadge, type Cue } from './visuals.ts';
+import { MONITOR_SCREEN, QUOTA_TINT, STATE_CUE, formatDuration, quotaBar, type CreatureBadge, type Cue } from './visuals.ts';
 
 type Bitmap = readonly string[];
 
@@ -107,6 +108,17 @@ function drawBitmap(g: Phaser.GameObjects.Graphics, bitmap: Bitmap, x: number, y
   });
 }
 
+/**
+ * The monitor on the desk's lower half, `x` its center and `deskTop` the desk's top edge: a 10x6 frame around an 8x4
+ * screen on a short stand, clear of the quota bar and the `?` above it. A lit screen glows one pixel past its frame.
+ */
+function drawMonitor(g: Phaser.GameObjects.Graphics, color: MonitorColor, x: number, deskTop: number): void {
+  const screen = MONITOR_SCREEN[color];
+  if (color !== 'off') g.fillStyle(screen, 0.4).fillRect(x - 6, deskTop + 8, 12, 8);
+  g.fillStyle(PALETTE.k).fillRect(x - 5, deskTop + 9, 10, 6).fillRect(x - 1, deskTop + 15, 2, 1);
+  g.fillStyle(screen).fillRect(x - 4, deskTop + 10, 8, 4);
+}
+
 const textWidth = (text: string) => [...text].reduce((w, ch) => w + FONT[ch][0].length + 1, -1);
 
 /** `text` on a dark plate, top left at (x, y). */
@@ -127,6 +139,9 @@ export class CreatureOverlay {
   private readonly baseY: number;
   /** The quota bar and the AGY badge, which stay on the desk. */
   private readonly desk: Phaser.GameObjects.Graphics;
+  /** The monitor on the desk, redrawn only when its colour changes. */
+  private readonly monitor: Phaser.GameObjects.Graphics;
+  private monitorShown: MonitorColor | null = null;
   /** What goes with the creature: icons, countdown and the `!` bubble. */
   private readonly head: Phaser.GameObjects.Container;
   /** Icons and countdown, redrawn when what they show changes. */
@@ -151,6 +166,8 @@ export class CreatureOverlay {
     this.seatX = Math.round(sprite.x);
     this.baseY = sprite.y;
     this.desk = scene.add.graphics().setDepth(DEPTH);
+    // At the depth of the desk's front edge: a sprite standing in front of the desk covers it, as it covers the desk.
+    this.monitor = scene.add.graphics().setDepth(this.baseY + TILE_SIZE);
     this.marks = scene.add.graphics();
     this.bubble = scene.add.graphics().setVisible(false);
     drawBitmap(this.bubble, ICON.bubble, this.seatX + 1, this.baseY - sprite.height - ICON.bubble.length);
@@ -168,6 +185,10 @@ export class CreatureOverlay {
     const home = creature.visit === 'seated' && this.step === null;
     this.head.setPosition(this.sprite.x - this.seatX, home ? 0 : this.sprite.y - this.baseY);
     this.placeSpeech(creature.speech);
+    if (creature.monitorColor !== this.monitorShown) {
+      this.monitorShown = creature.monitorColor;
+      drawMonitor(this.monitor.clear(), creature.monitorColor, this.seatX, this.baseY);
+    }
 
     const cue = STATE_CUE[creature.state];
     const color = QUOTA_COLOR[creature.quota.status];

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEMO_HOME, permissionRequest, stop, subagentStart, subagentStop } from '../../fixtures/hook-payloads.ts';
+import { DEMO_HOME, permissionRequest, preToolUse, stop, subagentStart, subagentStop } from '../../fixtures/hook-payloads.ts';
 import { hookPayloadToPixelEvent } from './model-detector.ts';
 import { OFFICE_ROWS, parseOffice } from './office.ts';
 import type { QuotaInputs } from './quota-normalizer.ts';
@@ -40,7 +40,7 @@ describe('createWorld', () => {
   it('puts the player at spawn and the five creatures at their seats, idle, seated and facing down', () => {
     const state = dumpState(createWorld(office));
     expect(state.player).toEqual({ tile: find('@'), facing: 'down', moving: false, frame: 0 });
-    const idle = { state: 'idle', quotaColor: 'gray', remainingPct: null, countdownSec: null, bubble: null, task: null, project: null, subagent: null, visit: 'seated', speech: null };
+    const idle = { state: 'idle', quotaColor: 'gray', remainingPct: null, countdownSec: null, bubble: null, task: null, project: null, subagent: null, visit: 'seated', speech: null, monitorColor: 'off' };
     expect(state.creatures).toEqual([
       { instanceId: 'model:opus', id: 'opus', tile: find('o'), facing: 'down', ...idle },
       { instanceId: 'model:neon', id: 'neon', tile: find('n'), facing: 'down', ...idle },
@@ -75,6 +75,26 @@ describe('applySnapshot', () => {
     return machine;
   }
 
+  it('dumps a copy of the card, so changing a dump cannot change the world', () => {
+    const world = createWorld(office);
+    world.popup = {
+      instanceId: 'subagent:agent-1',
+      id: 'sonnet',
+      state: 'working',
+      task: '審查解析器',
+      elapsedSec: null,
+      remainingPct: null,
+      subagent: { agentId: 'agent-1', agentType: 'code-reviewer', actualModel: null },
+      project: null,
+      history: [{ ts: '2026-12-04T00:50:00Z', summary: 'kept', outcome: 'done' }],
+    };
+    const dump = dumpState(world);
+    dump.popup!.history[0].summary = 'changed';
+    dump.popup!.subagent!.agentId = 'changed';
+    expect(world.popup.history[0].summary).toBe('kept');
+    expect(world.popup.subagent!.agentId).toBe('agent-1');
+  });
+
   it('copies state onto the seats and keeps tiles and facing', () => {
     const world = createWorld(office);
     world.creatures[0].facing = 'left';
@@ -104,6 +124,31 @@ describe('applySnapshot', () => {
     applySnapshot(world, buildOfficeSnapshot(machine, T0 + 7_000));
     expect(dumpState(world).creatures[4]).toMatchObject({ instanceId: 'model:sonnet', state: 'idle', subagent: null });
     expect(world.creatures).toHaveLength(5);
+  });
+
+  it("lights each desk's monitor from the creature shown there: the tool, a subagent's own state, off when idle or exhausted", () => {
+    const world = createWorld(office);
+    const machine = busyOffice();
+    applyPixelEvent(machine, hook(3, preToolUse('Bash', { command: 'npx vitest run' }, 't1', { agent_id: 'agent-a1', agent_type: 'verifier' })));
+    applySnapshot(world, buildOfficeSnapshot(machine, T0 + 4_000));
+    // Opus waits on approval for a Bash call; the Sonnet desk shows the verifying subagent; Grok's quota is out.
+    expect(dumpState(world).creatures.map((c) => [c.id, c.monitorColor])).toEqual([
+      ['opus', 'orange'],
+      ['neon', 'off'],
+      ['hydrogen', 'off'],
+      ['grok', 'off'],
+      ['sonnet', 'green'],
+    ]);
+  });
+
+  it('keeps the monitor on the desk with its colour while the creature visits the player', () => {
+    const world = createWorld(office);
+    const machine = busyOffice();
+    applySnapshot(world, buildOfficeSnapshot(machine, T0 + 3_000));
+    Object.assign(world.creatures[0], { tile: { x: 9, y: 10 }, visit: 'talking', speech: '找你！' });
+    applyPixelEvent(machine, hook(4, permissionRequest('Bash', { command: 'rm -rf dist' })));
+    applySnapshot(world, buildOfficeSnapshot(machine, T0 + 5_000));
+    expect(dumpState(world).creatures[0]).toMatchObject({ visit: 'talking', state: 'waiting_user', monitorColor: 'orange' });
   });
 
   it('ignores a snapshot older than the one shown', () => {

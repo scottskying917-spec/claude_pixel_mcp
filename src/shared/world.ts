@@ -1,3 +1,4 @@
+import { monitorColorOf } from './monitor.ts';
 import { tileAt, type Office } from './office.ts';
 import { buildOfficeSnapshot, createOfficeMachine, fixedInstanceId } from './state-machine.ts';
 import {
@@ -9,6 +10,7 @@ import {
   type Facing,
   type LogViewDump,
   type ModelMenuDump,
+  type MonitorColor,
   type NotifyCounters,
   type OfficeSnapshot,
   type OfficeStateDump,
@@ -28,8 +30,11 @@ const DELTA: Readonly<Record<Facing, Tile>> = {
   up: { x: 0, y: -1 },
 };
 
-/** What the state machine says about a creature, plus where the renderer has it and how its visit to the player goes. */
-export type Creature = CreatureSnapshot & { tile: Tile; facing: Facing; visit: VisitState; speech: string | null };
+/**
+ * What the state machine says about a creature, plus where the renderer has it, how its visit to the player goes, and
+ * the colour of the monitor on its desk.
+ */
+export type Creature = CreatureSnapshot & { tile: Tile; facing: Facing; visit: VisitState; speech: string | null; monitorColor: MonitorColor };
 
 export interface World {
   player: { tile: Tile; facing: Facing; moving: boolean; walkMs: number };
@@ -50,7 +55,7 @@ export function createWorld(office: Office): World {
   const empty = buildOfficeSnapshot(createOfficeMachine(), 0);
   return {
     player: { tile: { ...office.spawn }, facing: 'down', moving: false, walkMs: 0 },
-    creatures: empty.creatures.map((c) => ({ ...c, tile: { ...office.seats[c.id] }, facing: 'down', visit: 'seated', speech: null })),
+    creatures: empty.creatures.map((c) => ({ ...c, tile: { ...office.seats[c.id] }, facing: 'down', visit: 'seated', speech: null, monitorColor: monitorColorOf(c.state, c.toolName) })),
     popup: null,
     snapshotSeq: 0,
     controller: empty.controller,
@@ -63,9 +68,9 @@ export function createWorld(office: Office): World {
 }
 
 /**
- * Copies a snapshot onto the seats, keeping each creature's tile and facing. The Sonnet seat shows the
- * longest-running live subagent, or the idle Sonnet when there is none; M4 gives every subagent its own creature.
- * A snapshot older than the one applied is ignored.
+ * Copies a snapshot onto the seats, keeping each creature's tile and facing, and lights each desk's monitor from it.
+ * The Sonnet seat shows the longest-running live subagent, or the idle Sonnet when there is none; M4 gives every
+ * subagent its own creature. A snapshot older than the one applied is ignored.
  */
 export function applySnapshot(world: World, snapshot: OfficeSnapshot): void {
   if (snapshot.seq < world.snapshotSeq) return;
@@ -73,7 +78,7 @@ export function applySnapshot(world: World, snapshot: OfficeSnapshot): void {
   const subagent = snapshot.creatures.find((c) => c.subagent !== null);
   for (const creature of world.creatures) {
     const shown = (creature.id === 'sonnet' && subagent) || byInstance.get(fixedInstanceId(creature.id));
-    if (shown) Object.assign(creature, shown);
+    if (shown) Object.assign(creature, shown, { monitorColor: monitorColorOf(shown.state, shown.toolName) });
   }
   world.controller = snapshot.controller;
   world.snapshotSeq = snapshot.seq;
@@ -124,8 +129,13 @@ export function dumpState(world: World): OfficeStateDump {
       subagent: c.subagent && { ...c.subagent },
       visit: c.visit,
       speech: c.speech,
+      monitorColor: c.monitorColor,
     })),
-    popup: world.popup && { ...world.popup },
+    popup: world.popup && {
+      ...world.popup,
+      subagent: world.popup.subagent && { ...world.popup.subagent },
+      history: world.popup.history.map((entry) => ({ ...entry })),
+    },
     snapshotSeq: world.snapshotSeq,
     controller: world.controller,
     modelMenu: world.modelMenu && { ...world.modelMenu, options: [...world.modelMenu.options] },

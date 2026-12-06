@@ -1,5 +1,5 @@
 /** What the office draws for each piece of state: pure tables and formatters, so tests can pin them down. */
-import type { AgentState, ControllerId, ModelId, PopupDump, QuotaColor, TaskHistoryEntry } from '../shared/types.ts';
+import type { AgentState, ControllerId, ModelId, MonitorColor, PopupDump, QuotaColor, TaskHistoryEntry } from '../shared/types.ts';
 
 /** The one visible cue per shown state. `exhausted` already wins over the activity in `state`. */
 export type Cue = 'none' | 'bounce' | 'handoff' | 'check' | 'bubble' | 'countdown';
@@ -51,6 +51,17 @@ export function quotaBar(color: QuotaColor, remainingPct: number | null): QuotaB
   return { kind: 'level', fill: Math.min(1, Math.max(0, remainingPct / 100)), color: BAR_COLOR[color] };
 }
 
+/** The screen of the monitor on each desk; `off` is a dark screen, never a missing monitor. */
+export const MONITOR_SCREEN: Readonly<Record<MonitorColor, number>> = {
+  off: 0x3b3a4a,
+  blue: 0x4d9be6,
+  orange: 0xffa94d,
+  cyan: 0x5ee8f0,
+  purple: 0xb07cff,
+  green: 0x5fd068,
+  white: 0xfffaf0,
+};
+
 /** The mark beside a creature's quota bar: `agy` on Opus while an agy model has taken over, so its bar reads agy's quota. */
 export type CreatureBadge = 'agy' | null;
 
@@ -72,17 +83,35 @@ function formatPct(pct: number | null): string {
   return pct > 0 && pct < 1 ? '<1%' : `${Math.round(pct)}%`;
 }
 
-/** The inspect card, one line each. Plain text: the DOM sets it with `textContent`, so nothing is escaped here. */
+/** How many results the card lists under 「更早」, after the newest on the 「上次」 line: five in all. */
+const EARLIER_SHOWN = 4;
+
+/** `HH:mm` on the local clock: the card's history rows and the 「AI 找我」 log. */
+export function formatClock(iso: string): string {
+  const at = new Date(iso);
+  return `${pad(at.getHours())}:${pad(at.getMinutes())}`;
+}
+
+const result = (entry: TaskHistoryEntry) => `${OUTCOME_LABEL[entry.outcome]} · ${entry.summary}`;
+
+/**
+ * The inspect card, one line each; the task stays on `lines[2]`. Plain text: the DOM sets it with `textContent`, so
+ * nothing is escaped here.
+ */
 export function popupLines(popup: PopupDump, name: string): string[] {
   const who = popup.subagent ? [popup.subagent.actualModel ?? 'model pending', popup.subagent.agentType ?? 'subagent'] : [popup.id];
-  const { lastResult } = popup;
+  const [newest, ...older] = popup.history;
+  const earlier = older.slice(0, EARLIER_SHOWN);
   const lines = [
     [name, ...who].join(' · '),
     STATE_LABEL[popup.state],
     popup.task,
+    popup.project === null ? null : `專案：${popup.project}`,
     popup.elapsedSec === null ? null : `已跑 ${formatDuration(popup.elapsedSec)}`,
     `額度 ${formatPct(popup.remainingPct)}`,
-    lastResult && `上次 ${OUTCOME_LABEL[lastResult.outcome]} · ${lastResult.summary}`,
+    newest === undefined ? null : `上次 ${result(newest)}`,
+    earlier.length === 0 ? null : '更早',
+    ...earlier.map((entry) => `${formatClock(entry.ts)} ${result(entry)}`),
   ];
   return lines.filter((line): line is string => line !== null);
 }

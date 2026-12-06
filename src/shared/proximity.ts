@@ -49,7 +49,8 @@ export function inspectPopup(office: Office, world: World, nowMs: number): Popup
     elapsedSec: c.startedAtEpochMs === null ? null : Math.max(0, Math.floor((nowMs - c.startedAtEpochMs) / 1000)),
     remainingPct: c.quota.remainingPct,
     subagent: c.subagent && { ...c.subagent },
-    lastResult: c.history.at(-1) ?? null,
+    project: c.project,
+    history: c.history.toReversed().map((entry) => ({ ...entry })),
   };
 }
 

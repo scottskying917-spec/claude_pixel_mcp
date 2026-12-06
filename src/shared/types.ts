@@ -14,6 +14,10 @@ export type AgentState = (typeof AGENT_STATES)[number];
 /** What a creature is doing, before an exhausted quota overrides it. */
 export type ActivityState = Exclude<AgentState, 'exhausted'>;
 
+/** The glow of the monitor on a creature's desk (M4 D2): `off` is dark, `white` is on with no tool group's colour. */
+export const MONITOR_COLORS = ['off', 'blue', 'orange', 'cyan', 'purple', 'green', 'white'] as const;
+export type MonitorColor = (typeof MONITOR_COLORS)[number];
+
 export interface Tile {
   x: number;
   y: number;
@@ -178,6 +182,8 @@ export interface CreatureSnapshot {
   project: string | null;
   /** What the creature is doing, in plain text (null when idle). Never a command or tool input. */
   task: string | null;
+  /** The tool it called last in its current work, for its desk monitor; null when idle or before its first tool. */
+  toolName: string | null;
   startedAtEpochMs: number | null;
   /** Oldest first, at most 5. */
   history: TaskHistoryEntry[];
@@ -205,8 +211,10 @@ export interface PopupDump {
   elapsedSec: number | null;
   remainingPct: number | null;
   subagent: SubagentInfo | null;
-  /** The newest history entry. */
-  lastResult: TaskHistoryEntry | null;
+  /** The folder's name only; null when the creature has no project. */
+  project: string | null;
+  /** Newest first, at most 5: the newest is the card's 「上次」 line, the rest its 「更早」 rows. */
+  history: TaskHistoryEntry[];
 }
 
 export interface CreatureDump {
@@ -225,6 +233,8 @@ export interface CreatureDump {
   visit: VisitState;
   /** The speech bubble while it talks to the player. */
   speech: string | null;
+  /** The monitor on its desk, which stays there while the creature visits the player. */
+  monitorColor: MonitorColor;
 }
 
 /** How many calls reached the player this run, and how many made a toast or a sound. */

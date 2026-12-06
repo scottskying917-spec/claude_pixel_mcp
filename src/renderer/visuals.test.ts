@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { PopupDump } from '../shared/types.ts';
-import { STATE_CUE, STATE_LABEL, creatureBadge, formatDuration, popupLines, quotaBar } from './visuals.ts';
+import { DEMO_HOME, FAKE_KEY, GROK_COMMAND, bashOutput, permissionRequest, postToolUse, preToolUse, stop } from '../../fixtures/hook-payloads.ts';
+import { hookPayloadToPixelEvent } from '../shared/model-detector.ts';
+import { applyPixelEvent, buildOfficeSnapshot, createOfficeMachine } from '../shared/state-machine.ts';
+import { MONITOR_COLORS, type PopupDump, type TaskHistoryEntry } from '../shared/types.ts';
+import { MONITOR_SCREEN, STATE_CUE, STATE_LABEL, creatureBadge, formatDuration, popupLines, quotaBar } from './visuals.ts';
 
 describe('STATE_CUE', () => {
   it('gives each busy state its own cue, idle none, and exhausted the countdown', () => {
@@ -55,7 +58,8 @@ describe('popupLines', () => {
     elapsedSec: 65,
     remainingPct: 7.6,
     subagent: null,
-    lastResult: null,
+    project: null,
+    history: [],
   };
 
   it('shows name and model, the state and the task in plain Chinese, elapsed time and quota', () => {
@@ -72,7 +76,7 @@ describe('popupLines', () => {
       elapsedSec: null,
       remainingPct: null,
       subagent: { agentId: 'agent-1', agentType: 'code-reviewer', actualModel: 'claude-sonnet-5' },
-      lastResult: { ts: '2026-12-04T00:55:00Z', summary: '搜尋 hook 用法', outcome: 'timed_out' },
+      history: [{ ts: '2026-12-04T00:55:00Z', summary: '搜尋 hook 用法', outcome: 'timed_out' }],
     };
     expect(popupLines(melo, 'Melo')).toEqual([
       'Melo · claude-sonnet-5 · code-reviewer',
@@ -85,7 +89,7 @@ describe('popupLines', () => {
   });
 
   it('shows the task as it is, never as a shell prompt', () => {
-    const lines = popupLines({ ...neon, task: '執行指令', lastResult: { ts: '2026-12-04T00:55:00Z', summary: '執行指令', outcome: 'done' } }, 'Koru');
+    const lines = popupLines({ ...neon, task: '執行指令', history: [{ ts: '2026-12-04T00:55:00Z', summary: '執行指令', outcome: 'done' }] }, 'Koru');
     expect(lines[2]).toBe('執行指令');
     expect(lines.at(-1)).toBe('上次 完成 · 執行指令');
     expect(lines.some((l) => l.startsWith('$ '))).toBe(false);
@@ -98,10 +102,81 @@ describe('popupLines', () => {
     expect(quota(1.4)).toBe('額度 1%');
   });
 
+  /** A history entry at local `hour:minute` on 2026-12-04, as the state machine stores it (ISO, UTC). */
+  const entry = (hour: number, minute: number, summary: string, outcome: TaskHistoryEntry['outcome'] = 'done'): TaskHistoryEntry => ({
+    ts: new Date(2026, 11, 4, hour, minute).toISOString(),
+    summary,
+    outcome,
+  });
+  const five = [entry(10, 5, '第五件'), entry(9, 40, '第四件', 'timed_out'), entry(9, 3, '第三件', 'rate_limited'), entry(8, 0, '第二件'), entry(0, 9, '第一件')];
+
+  it('keeps the task on lines[2] and puts the project right after it, or no project line without one', () => {
+    const lines = popupLines({ ...neon, project: 'demo-office', history: five }, 'Prizu');
+    expect(lines.slice(0, 4)).toEqual(['Prizu · neon', '工作中', 'Neon：審查卡片白話計畫', '專案：demo-office']);
+    expect(popupLines({ ...neon, history: five }, 'Prizu')[2]).toBe('Neon：審查卡片白話計畫');
+    expect(popupLines({ ...neon, history: five }, 'Prizu').some((l) => l.startsWith('專案'))).toBe(false);
+  });
+
+  it('shows the newest result as 上次 and up to four earlier ones under 更早, local HH:mm, five at most and none twice', () => {
+    expect(popupLines({ ...neon, project: 'demo-office', history: five }, 'Prizu')).toEqual([
+      'Prizu · neon',
+      '工作中',
+      'Neon：審查卡片白話計畫',
+      '專案：demo-office',
+      '已跑 00:01:05',
+      '額度 8%',
+      '上次 完成 · 第五件',
+      '更早',
+      '09:40 逾時 · 第四件',
+      '09:03 額度不足 · 第三件',
+      '08:00 完成 · 第二件',
+      '00:09 完成 · 第一件',
+    ]);
+    // A sixth entry never shows: five in all.
+    const six = popupLines({ ...neon, history: [...five, entry(23, 59, '太舊了')] }, 'Prizu');
+    expect(six.filter((l) => /^\d\d:\d\d /.test(l))).toHaveLength(4);
+    expect(six.join('\n')).not.toContain('太舊了');
+  });
+
+  it('has no 更早 section with one result or none', () => {
+    expect(popupLines({ ...neon, history: [entry(23, 59, '只有一件')] }, 'Prizu').slice(-2)).toEqual(['額度 8%', '上次 完成 · 只有一件']);
+    expect(popupLines(neon, 'Prizu')).not.toContain('更早');
+  });
+
+  it('never shows a command or a key, from the task to the oldest result', () => {
+    const m = createOfficeMachine();
+    const T0 = Date.parse('2026-12-04T01:00:00Z');
+    const feed = (sec: number, payload: Record<string, unknown>) => applyPixelEvent(m, hookPayloadToPixelEvent(payload, new Date(T0 + sec * 1000), DEMO_HOME)!);
+    const grok = { command: GROK_COMMAND };
+    for (let i = 0; i < 6; i++) {
+      feed(i * 10, preToolUse('Bash', grok, `t${i}`));
+      feed(i * 10 + 5, postToolUse('Bash', grok, `t${i}`, bashOutput('people like it')));
+    }
+    feed(70, preToolUse('Bash', grok, 't7'));
+    feed(80, permissionRequest('Bash', { command: `rm -rf build --token ${FAKE_KEY}` }));
+    feed(90, stop());
+    const creatures = buildOfficeSnapshot(m, T0 + 91_000).creatures;
+    for (const c of creatures.filter((c) => c.history.length > 0)) {
+      const lines = popupLines({ ...neon, id: c.id, task: c.task ?? '等你核准', project: c.project, history: c.history.toReversed() }, c.id);
+      expect(lines.filter((l) => /^(上次|\d\d:\d\d) /.test(l))).toHaveLength(Math.min(5, c.history.length));
+      expect(lines.join('\n')).not.toMatch(/grok -p|rm -rf|--api-key|--token|sk-test|Bash|^\$ /m);
+    }
+    expect(creatures.find((c) => c.id === 'grok')!.history).toHaveLength(5);
+  });
+
   it('keeps markup as literal text', () => {
     const lines = popupLines({ ...neon, task: '<script>alert(1)</script> & <b>x</b>' }, '<img src=x onerror=alert(1)>');
     expect(lines[0]).toBe('<img src=x onerror=alert(1)> · neon');
     expect(lines[2]).toBe('<script>alert(1)</script> & <b>x</b>');
+  });
+});
+
+describe('MONITOR_SCREEN', () => {
+  it('draws every monitor colour as its own screen colour, and off as the darkest', () => {
+    const screens = MONITOR_COLORS.map((c) => MONITOR_SCREEN[c]);
+    expect(new Set(screens).size).toBe(MONITOR_COLORS.length);
+    const light = (rgb: number) => ((rgb >> 16) & 0xff) + ((rgb >> 8) & 0xff) + (rgb & 0xff);
+    for (const c of MONITOR_COLORS.filter((c) => c !== 'off')) expect(light(MONITOR_SCREEN[c])).toBeGreaterThan(light(MONITOR_SCREEN.off) * 2);
   });
 });
 

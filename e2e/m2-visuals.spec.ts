@@ -141,6 +141,7 @@ test('M2-U4 the office shows quota, state cues and the inspect card', async () =
       'Prizu · neon',
       '工作中',
       KEYED_DESCRIPTION_SHOWN,
+      '專案：demo-office', // M4 D3: the project after the task
       expect.stringMatching(/^已跑 \d\d:\d\d:\d\d$/),
       '額度 50%',
       '上次 逾時 · Neon：審查卡片白話計畫', // the fixture's agy call, timed out on replay
@@ -173,7 +174,7 @@ test('M2-U4 the office shows quota, state cues and the inspect card', async () =
     await walkTo(inFrontOf('sonnet'));
     await expect.poll(async () => (await state()).popup?.subagent, { timeout: 5_000 }).toEqual({ agentId: 'agent-visuals-1', agentType: 'Explore', actualModel: 'claude-sonnet-5' });
     await expect(popup()).toContainText('Melo · claude-sonnet-5 · Explore');
-    expect(await cardLines()).toEqual(['Melo · claude-sonnet-5 · Explore', '工作中', AGENT_DESCRIPTION, expect.stringMatching(/^已跑 /), '額度 ?']);
+    expect(await cardLines()).toEqual(['Melo · claude-sonnet-5 · Explore', '工作中', AGENT_DESCRIPTION, '專案：demo-office', expect.stringMatching(/^已跑 /), '額度 ?']);
     await shot('08-melo-card');
   });
 });

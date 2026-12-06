@@ -65,11 +65,12 @@ describe('inspectPopup', () => {
   const T0 = Date.parse('2026-12-04T01:00:00Z');
   const front = { x: seat.sonnet.x, y: seat.sonnet.y + 2 };
 
-  it('describes the busy creature in front of the player, with its elapsed time, quota and newest result', () => {
+  it('describes the busy creature in front of the player, with its elapsed time, quota, project and history newest first', () => {
     const world = standAt(front, 'up', { sonnet: 'verifying' });
     Object.assign(world.creatures.find((c) => c.id === 'sonnet')!, {
       instanceId: 'subagent:agent-1',
       task: '審查解析器',
+      project: 'demo-office',
       startedAtEpochMs: T0,
       quota: { status: 'low', remainingPct: 7.5, bottleneckWindow: '5h', resetsAtEpochMs: null },
       history: [
@@ -86,13 +87,34 @@ describe('inspectPopup', () => {
       elapsedSec: 65,
       remainingPct: 7.5,
       subagent: { agentId: 'agent-1', agentType: 'code-reviewer', actualModel: 'claude-sonnet-5' },
-      lastResult: { ts: '2026-12-04T00:55:00Z', summary: 'newest', outcome: 'timed_out' },
+      project: 'demo-office',
+      history: [
+        { ts: '2026-12-04T00:55:00Z', summary: 'newest', outcome: 'timed_out' },
+        { ts: '2026-12-04T00:50:00Z', summary: 'older', outcome: 'done' },
+      ],
     });
   });
 
-  it('is null away from busy creatures, and has no elapsed time or result before any', () => {
+  it('copies the history, so changing a card cannot change the creature', () => {
+    const world = standAt(front, 'up', { sonnet: 'working' });
+    const creature = world.creatures.find((c) => c.id === 'sonnet')!;
+    Object.assign(creature, { history: [{ ts: '2026-12-04T00:50:00Z', summary: 'kept', outcome: 'done' }] });
+    const popup = inspectPopup(office, world, T0)!;
+    popup.history[0].summary = 'changed';
+    expect(creature.history[0].summary).toBe('kept');
+  });
+
+  it('is null away from busy creatures, and has no elapsed time, project or history before any', () => {
     expect(inspectPopup(office, standAt(front, 'up', {}), T0)).toBeNull();
-    expect(inspectPopup(office, standAt(front, 'up', { sonnet: 'working' }), T0)).toMatchObject({ elapsedSec: null, lastResult: null });
+    expect(inspectPopup(office, standAt(front, 'up', { sonnet: 'working' }), T0)).toMatchObject({ elapsedSec: null, project: null, history: [] });
+  });
+
+  it('hands over a copy: the card cannot change the creature it describes', () => {
+    const world = standAt(front, 'up', { sonnet: 'working' });
+    const sonnet = world.creatures.find((c) => c.id === 'sonnet')!;
+    sonnet.history = [{ ts: '2026-12-04T00:55:00Z', summary: 'only', outcome: 'done' }];
+    inspectPopup(office, world, T0)!.history.pop();
+    expect(sonnet.history).toHaveLength(1);
   });
 });
 

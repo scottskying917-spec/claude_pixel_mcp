@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FindMeEntry, ModelId } from '../shared/types.ts';
-import { FindMeLogView, LOG_ROWS, formatClock, logKeyAction, logLines, opensLog, type LogApi, type LogState } from './find-me-log-view.ts';
+import { FindMeLogView, LOG_ROWS, logKeyAction, logLines, opensLog, type LogApi, type LogState } from './find-me-log-view.ts';
+import { formatClock } from './visuals.ts';
 import type { KeyInput } from './model-switch-menu.ts';
 
 const key = (k: string, extra: Partial<KeyInput> = {}): KeyInput => ({ key: k, code: '', repeat: false, ctrlKey: false, altKey: false, metaKey: false, ...extra });

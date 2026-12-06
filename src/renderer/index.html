@@ -10,18 +10,19 @@
       /* The inspect card: see-through, never focused or clicked, so arrow keys keep walking the player. */
       #inspect-popup {
         position: absolute;
-        max-width: 300px;
+        max-width: 360px;
         padding: 6px 10px;
         background: rgba(20, 18, 30, 0.78);
         border: 2px solid #f4ecd8;
         color: #f4ecd8;
         font: 13px/1.45 Consolas, "Microsoft JhengHei", ui-monospace, monospace;
-        white-space: pre-wrap;
-        overflow-wrap: anywhere;
+        white-space: pre;
         pointer-events: none;
         user-select: none;
       }
       #inspect-popup[hidden] { display: none; }
+      /* One screen line each, however long: a long one ends in an ellipsis, so the card keeps its height on screen. */
+      #inspect-popup > div { overflow: hidden; text-overflow: ellipsis; }
       #inspect-popup > :first-child { color: #ffe066; }
       /* The model switch menu: see-through over the empty floor, never focused, so the scene's keydown keeps every key. */
       #model-switch-menu {

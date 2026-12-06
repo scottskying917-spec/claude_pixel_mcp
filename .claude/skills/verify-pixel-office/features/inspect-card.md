@@ -1,6 +1,6 @@
 # Inspect card
 
-Walk up to a busy creature and a semi-transparent card opens under the tile in front of its desk. It shows the creature's name and model, its state, what it is doing in plain Traditional Chinese, the time it has run, its quota, and its last result. The task line is the call's own `description` (Bash, PowerShell, Agent, Task), sanitized and cut to 40 characters, or a fixed phrase per tool or event. It never shows a command, tool input or raw event name. Idle creatures open no card, and walking away closes it. The card never takes focus, so the arrow keys keep working.
+Walk up to a busy creature and a semi-transparent card opens under the tile in front of its desk. It shows the creature's name and model, its state, what it is doing in plain Traditional Chinese, its project, the time it has run, its quota, its last result on the 「上次」 line, and up to 4 earlier results under 「更早」 as `HH:mm 結果 · 摘要`: five results at most, with no repeats. The task line is the call's own `description` (Bash, PowerShell, Agent, Task), sanitized and cut to 40 characters, or a fixed phrase per tool or event. It never shows a command, tool input or raw event name. Idle creatures open no card, and walking away closes it. The card never takes focus, so the arrow keys keep working.
 
 ## Sub-features
 
@@ -22,7 +22,7 @@ Preconditions:
 - **Whole feature.** Run `D app --journey inspect-card`. It prints a `PASS` line per sub-feature and `RESULT PASS`.
 - **Busy Neon.** `emit-hook:agy-neon-key` sends a `PreToolUse(Bash)` payload whose command is `GEMINI_API_KEY=<fake key> agy -p "review the diff" --model gemini-4-neon-high` and whose description is `<b>M2.6</b> 用 <fake key> 跑單元測試`. Neon's `task` reads `<b>M2.6</b> 用 [REDACTED] 跑單元測試`, and the state holds nothing of the command.
 - **Idle Hydrogen.** The player walks right to `x:11`, then up to `{11,6}`, with real arrow-key taps. `state().popup` is null and `#inspect-popup` is hidden. See `NN-idle-no-card.png`.
-- **Open.** The player walks left to `{8,6}`. `popup.instanceId` is `model:neon`, the card is shown, and its line divs equal `popupLines(popup, "Prizu")`: `Prizu · neon`, `工作中`, `<b>M2.6</b> 用 [REDACTED] 跑單元測試`, `已跑 HH:MM:SS`, `額度 ?`, and `上次 逾時 · Neon：審查卡片白話計畫`. See `NN-neon-card.png`.
+- **Open.** The player walks left to `{8,6}`. `popup.instanceId` is `model:neon`, the card is shown, and its line divs equal `popupLines(popup, "Prizu")`: `Prizu · neon`, `工作中`, `<b>M2.6</b> 用 [REDACTED] 跑單元測試`, `專案：demo-office`, `已跑 HH:MM:SS`, `額度 ?`, and `上次 逾時 · Neon：審查卡片白話計畫`. See `NN-neon-card.png`.
 - **Close.** Two taps down to `{8,8}`. `popup` is null and the card is hidden. See `NN-card-closed.png`.
 - **By hand.** Run `D app --do "emit-hook:agy-neon-key wait-state:creature:neon.state=working press:ArrowLeft hold:ArrowUp:1500 wait-state:popup.instanceId=model:neon shot:card"`. One tap left reaches `x:8`, and the held key walks up until the desk stops the player on `{8,6}`.
 - **Proof.** Use `result.json` (the card lines and `state().popup` from one read), `steps.jsonl` (every key with the player before and after), and the three PNGs.

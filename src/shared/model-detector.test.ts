@@ -189,6 +189,12 @@ describe('hookPayloadToPixelEvent', () => {
     expect(toEvent({ ...sessionStart(), cwd: DEMO_HOME })!.project).toBe('~');
   });
 
+  it('masks a project folder name like any shown text', () => {
+    const project = toEvent({ ...sessionStart(), cwd: `${DEMO_HOME}/work/${FAKE_KEY}` })!.project;
+    expect(project).toBeTruthy();
+    expect(project).not.toContain(FAKE_KEY);
+  });
+
   it('returns null for anything that is not a hook payload', () => {
     for (const raw of [null, 'PreToolUse', [], {}, { hook_event_name: '' }]) expect(toEvent(raw)).toBeNull();
   });

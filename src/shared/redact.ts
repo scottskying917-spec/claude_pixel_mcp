@@ -92,3 +92,10 @@ export function redactText(text: string, homeDir: string, maxChars = SUMMARY_MAX
   const chars = [...redactHome(redactSecrets(plain), homeDir).replace(/\s+/g, ' ').trim()];
   return chars.length <= maxChars ? chars.join('') : `${chars.slice(0, maxChars - 1).join('')}…`;
 }
+
+/**
+ * A folder name only: the last part of a path, read after folding the home dir (so the home folder itself is `~`,
+ * never its account name), and masked like any shown text. Null when nothing visible is left.
+ */
+export const folderName = (path: string, homeDir: string): string | null =>
+  redactText(redactHome(path, homeDir).split(/[\\/]/).filter(Boolean).at(-1) ?? '', homeDir) || null;

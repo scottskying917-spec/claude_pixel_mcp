@@ -17,7 +17,7 @@
 | Field | Holds |
 |---|---|
 | `player` | `{ tile, facing, moving, frame }`. |
-| `creatures` | One per seat, five in `MODEL_IDS` order; the Sonnet seat shows the longest-running live subagent (M4 gives each subagent its own creature): `{ instanceId, id, tile, facing, state, quotaColor, remainingPct, countdownSec, bubble, task, project, subagent, visit, speech }`. `tile` follows a visitor as it walks. |
+| `creatures` | One per seat, five in `MODEL_IDS` order; the Sonnet seat shows the longest-running live subagent (M4 gives each subagent its own creature): `{ instanceId, id, tile, facing, state, quotaColor, remainingPct, countdownSec, bubble, task, project, subagent, visit, speech, monitorColor }`. `tile` follows a visitor as it walks; `monitorColor` stays with the desk (M4 D2). |
 | `creatures[].visit` | `seated`, `going` (walking to the player), `talking` (next to the player for 5 s), `returning` (walking back), or `queued` (waiting on its seat for a free tile next to the player). |
 | `creatures[].speech` | The bubble text while it talks: `找你！` for Tier 1, `做完了！` for Tier 2. Null otherwise. |
 | `popup` | The open inspect card, or null. |

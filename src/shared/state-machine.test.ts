@@ -965,3 +965,60 @@ describe('AI 找我: who comes to find the player (D2)', () => {
     });
   });
 });
+
+describe('the tool on the desk monitor (M4 D2)', () => {
+  it('takes the tool at PreToolUse, keeps it through PostToolUse, changes with the next tool and clears at idle', () => {
+    const o = office();
+    expect(o.creature(0, 'opus')!.toolName).toBeNull();
+    o.feed(0, preToolUse('Edit', { file_path: 'a.ts' }, 't1'));
+    expect(o.creature(SEC, 'opus')!.toolName).toBe('Edit');
+    o.feed(2 * SEC, postToolUse('Edit', {}, 't1', {}));
+    expect(o.creature(3 * SEC, 'opus')).toMatchObject({ state: 'working', toolName: 'Edit' });
+    o.feed(4 * SEC, preToolUse('Read', { file_path: 'a.ts' }, 't2'));
+    expect(o.creature(5 * SEC, 'opus')!.toolName).toBe('Read');
+    o.feed(6 * SEC, stop());
+    expect(o.creature(7 * SEC, 'opus')).toMatchObject({ state: 'idle', toolName: null });
+  });
+
+  it('keeps the last tool through an event that names none, and clears it when the work times out', () => {
+    const o = office();
+    o.feed(0, preToolUse('Bash', { command: 'npm run build' }, 't1'));
+    o.feed(SEC, notification('permission_prompt'));
+    expect(o.creature(2 * SEC, 'opus')).toMatchObject({ state: 'waiting_user', toolName: 'Bash' });
+    expect(o.creature(TIMEOUT_MS.waitingUser + 2 * SEC, 'opus')).toMatchObject({ state: 'idle', toolName: null });
+  });
+
+  it("gives the delegating caller its Bash call, never the delegate, which has no tool of its own", () => {
+    const o = office();
+    o.feed(0, preToolUse('Bash', grokFg, 't1'));
+    expect(o.creature(SEC, 'opus')).toMatchObject({ state: 'delegating', toolName: 'Bash' });
+    expect(o.creature(SEC, 'grok')).toMatchObject({ state: 'working', toolName: null });
+    o.feed(2 * SEC, preToolUse('Bash', hydrogenBg, 't2'));
+    o.feed(3 * SEC, postToolUse('Bash', hydrogenBg, 't2', bashBackgroundLaunched('bg-1')));
+    expect(o.creature(4 * SEC, 'hydrogen')).toMatchObject({ state: 'working', toolName: null });
+  });
+
+  it("gives Opus the Agent call and a launched subagent only its own tools", () => {
+    const o = office();
+    o.feed(0, preToolUse('Agent', agentInput('code-reviewer'), 't1'));
+    o.feed(SEC, subagentStart('agent-r1', 'code-reviewer'));
+    o.feed(SEC, postToolUse('Agent', agentInput('code-reviewer'), 't1', agentLaunched('agent-r1', 'claude-sonnet-5')));
+    expect(o.creature(2 * SEC, 'opus')).toMatchObject({ state: 'working', toolName: 'Agent' });
+    expect(o.creature(2 * SEC, 'subagent:agent-r1')).toMatchObject({ state: 'verifying', toolName: null });
+    o.feed(3 * SEC, preToolUse('Bash', { command: 'npx vitest run' }, 't2', melo('agent-r1', 'code-reviewer')));
+    expect(o.creature(4 * SEC, 'subagent:agent-r1')).toMatchObject({ state: 'verifying', toolName: 'Bash' });
+    expect(o.creature(4 * SEC, 'opus')!.toolName).toBe('Agent');
+  });
+
+  it('keeps the tool when emit activity changes the state by hand, and clears it when emit sets idle', () => {
+    const o = office();
+    /** An `emit activity` line for Opus, as scripts/emit.ts writes it: no tool. */
+    const emitted = (offsetMs: number, state: 'waiting_user' | 'idle') =>
+      applyPixelEvent(o.m, parsePixelEvent(JSON.stringify({ v: 2, ts: new Date(T0 + offsetMs).toISOString(), source: 'emit', event: 'Activity', session_id: null, project: null, cwd: null, tool_name: null, tool_use_id: null, run_in_background: null, detected_model: 'opus', state, subagent: null, notification_type: null, summary: '等你' })));
+    o.feed(0, preToolUse('Grep', { pattern: 'x' }, 't1'));
+    emitted(SEC, 'waiting_user');
+    expect(o.creature(2 * SEC, 'opus')).toMatchObject({ state: 'waiting_user', toolName: 'Grep' });
+    emitted(3 * SEC, 'idle');
+    expect(o.creature(4 * SEC, 'opus')).toMatchObject({ state: 'idle', toolName: null });
+  });
+});
