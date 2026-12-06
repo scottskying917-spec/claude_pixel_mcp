@@ -74,7 +74,7 @@ describe('the office at rest', () => {
 });
 
 describe('working and verifying (Opus)', () => {
-  it('works through a turn and goes idle at Stop, with the task in its history', () => {
+  it('works through a turn, records the task at Stop and waits for the reply until SessionEnd', () => {
     const o = office();
     o.feed(0, preToolUse('Edit', { file_path: `${DEMO_HOME}\\projects\\demo-office\\a.ts` }, 't1'));
     expect(o.creature(SEC, 'opus')).toMatchObject({ state: 'working', task: '修改檔案', project: 'demo-office' });
@@ -83,8 +83,10 @@ describe('working and verifying (Opus)', () => {
     expect(o.state(3 * SEC, 'opus')).toBe('working');
     o.feed(4 * SEC, stop());
     const opus = o.creature(5 * SEC, 'opus')!;
-    expect(opus.state).toBe('idle');
+    expect(opus).toMatchObject({ state: 'waiting_user', task: '等你回覆' });
     expect(opus.history.at(-1)).toMatchObject({ summary: '修改檔案', outcome: 'done', ts: new Date(T0 + 4 * SEC).toISOString() });
+    o.feed(5 * SEC, sessionEnd());
+    expect(o.state(6 * SEC, 'opus')).toBe('idle');
   });
 
   it('verifies during a test, build or verify command, then works again', () => {
@@ -210,7 +212,7 @@ describe('waiting on the user', () => {
     expect(o.state(SEC, 'opus')).toBe('idle');
     o.feed(2 * SEC, notification('idle_prompt'));
     expect(o.state(3 * SEC, 'opus')).toBe('waiting_user');
-    o.feed(4 * SEC, stop());
+    o.feed(4 * SEC, sessionEnd());
     expect(o.state(5 * SEC, 'opus')).toBe('idle');
     o.feed(6 * SEC, notification('permission_prompt'));
     expect(o.state(7 * SEC, 'opus')).toBe('waiting_user');
@@ -294,6 +296,7 @@ describe('anti-zombie timeouts', () => {
       opusBash: 5 * MIN,
       backgroundDelegating: 30 * SEC,
       waitingUser: 30 * MIN,
+      awaitingReply: 12 * 60 * MIN,
     });
   });
 
@@ -380,7 +383,7 @@ describe('subagents', () => {
     expect(o.creature(21 * SEC, 'sonnet')!.history.at(-1)).toMatchObject({ summary: AGENT_DESCRIPTION, outcome: 'done' });
     o.feed(22 * SEC, preToolUse('Read', { file_path: 'a' }, 't2'));
     o.feed(25 * SEC, stop([]));
-    expect(o.snapshot(26 * SEC).creatures.map((c) => c.state)).toEqual(['idle', 'idle', 'idle', 'idle', 'idle']);
+    expect(o.snapshot(26 * SEC).creatures.map((c) => c.state)).toEqual(['waiting_user', 'idle', 'idle', 'idle', 'idle']);
   });
 });
 
@@ -454,15 +457,17 @@ describe('seq', () => {
 describe('two sessions in one office', () => {
   const inSessionB = (payload: Record<string, unknown>) => ({ ...payload, session_id: 'demo-session-0002' });
 
-  it("keeps Opus working through another session's Stop and SessionEnd", () => {
+  it("keeps Opus working through another session's paused Stop and SessionEnd", () => {
     const o = office();
     o.feed(0, preToolUse('Bash', grokFg, 't1'));
     expect(o.state(SEC, 'opus')).toBe('delegating');
-    o.feed(2 * SEC, inSessionB(stop()));
+    o.feed(2 * SEC, inSessionB(stop([backgroundTask('bg-b')])));
     o.feed(3 * SEC, inSessionB(sessionEnd()));
     expect([o.state(4 * SEC, 'opus'), o.state(4 * SEC, 'grok')]).toEqual(['delegating', 'working']);
     o.feed(5 * SEC, stop());
-    expect(o.state(6 * SEC, 'opus')).toBe('idle');
+    expect(o.state(6 * SEC, 'opus')).toBe('waiting_user');
+    o.feed(6 * SEC, sessionEnd());
+    expect(o.state(7 * SEC, 'opus')).toBe('idle');
   });
 
   it("keeps waiting_user through another session's Stop and SessionEnd", () => {
@@ -899,6 +904,71 @@ describe('AI 找我: who comes to find the player (D2)', () => {
     });
   });
 
+  describe('the wait for the reply after a whole-task Stop', () => {
+    it('records the turn as done, then waits with 等你回覆 and the ! cue, with one call', () => {
+      const o = office();
+      o.feed(0, preToolUse('Edit', {}, 't1'));
+      o.feed(SEC, stop());
+      const opus = o.creature(2 * SEC, 'opus')!;
+      expect(opus).toMatchObject({ state: 'waiting_user', bubble: '!', task: '等你回覆', toolName: null, startedAtEpochMs: T0 + SEC });
+      expect(opus.history.at(-1)).toMatchObject({ summary: '修改檔案', outcome: 'done' });
+      expect(drainCalls(o.m).map((c) => c.reason)).toEqual(['opus_stop']);
+    });
+
+    it('the later idle_prompt neither comes again nor changes the wait', () => {
+      const o = office();
+      o.feed(0, stop());
+      const before = o.creature(SEC, 'opus');
+      o.feed(61 * SEC, notification('idle_prompt'));
+      expect(drainCalls(o.m).map((c) => c.reason)).toEqual(['opus_stop']);
+      expect(o.creature(62 * SEC, 'opus')).toMatchObject({ state: 'waiting_user', task: before!.task, startedAtEpochMs: before!.startedAtEpochMs });
+    });
+
+    it("lasts until that session's next tool call, and other sessions leave it be", () => {
+      const o = office();
+      o.feed(0, stop([], 'session-a'));
+      o.feed(5 * MIN, { ...preToolUse('Read', {}, 't9'), session_id: 'session-b' });
+      expect(o.state(6 * MIN, 'opus')).toBe('waiting_user');
+      o.feed(7 * MIN, { ...preToolUse('Read', {}, 't2'), session_id: 'session-a' });
+      expect(o.creature(7 * MIN + SEC, 'opus')).toMatchObject({ state: 'working', bubble: null });
+    });
+
+    it("ends with that session's next Stop or its SessionEnd", () => {
+      const o = office();
+      o.feed(0, stop());
+      o.feed(MIN, stop());
+      expect(o.state(MIN + SEC, 'opus')).toBe('waiting_user');
+      o.feed(2 * MIN, sessionEnd());
+      expect(o.state(2 * MIN + SEC, 'opus')).toBe('idle');
+    });
+
+    it('a paused Stop, with background work still running, shows no wait', () => {
+      const o = office();
+      o.feed(0, preToolUse('Edit', {}, 't1'));
+      o.feed(SEC, stop([backgroundTask('bg-1')]));
+      expect(o.creature(2 * SEC, 'opus')).toMatchObject({ state: 'idle', bubble: null });
+    });
+
+    it("wins over work for another session, as a permission wait does, and keeps an earlier wait", () => {
+      const o = office();
+      o.feed(0, { ...preToolUse('Edit', {}, 't1'), session_id: 'session-a' });
+      o.feed(SEC, stop([], 'session-b'));
+      expect(o.creature(2 * SEC, 'opus')).toMatchObject({ state: 'waiting_user', task: '等你回覆', toolName: null });
+      const p = office();
+      p.feed(0, { ...permissionRequest('Bash', { command: 'ls' }), session_id: 'session-a' });
+      p.feed(SEC, stop([], 'session-b'));
+      expect(p.creature(2 * SEC, 'opus')).toMatchObject({ state: 'waiting_user', task: '等你核准' });
+    });
+
+    it('lasts 12 hours at most, so a Claude Code closed without SessionEnd leaves no ! behind', () => {
+      const o = office();
+      o.feed(0, stop());
+      expect(TIMEOUT_MS.awaitingReply).toBe(12 * 60 * MIN);
+      expect(o.state(TIMEOUT_MS.awaitingReply - 1, 'opus')).toBe('waiting_user');
+      expect(o.state(TIMEOUT_MS.awaitingReply, 'opus')).toBe('idle');
+    });
+  });
+
   describe('idle_prompt after a Stop', () => {
     it('is the same stop: Opus waits, but nobody comes twice', () => {
       const o = office();
@@ -926,10 +996,14 @@ describe('AI 找我: who comes to find the player (D2)', () => {
     });
 
     it('in another session still comes', () => {
-      const o = office();
-      o.feed(0, stop([], 'session-a'));
-      o.feed(61 * SEC, { ...notification('idle_prompt'), session_id: 'session-b' });
-      expect(drainCalls(o.m).map((c) => c.reason)).toEqual(['opus_stop', 'waiting_user']);
+      const a = office();
+      a.feed(0, stop([backgroundTask('bg-1')], 'session-a'));
+      a.feed(61 * SEC, { ...notification('idle_prompt'), session_id: 'session-a' });
+      expect(drainCalls(a.m)).toEqual([]);
+      const b = office();
+      b.feed(0, stop([backgroundTask('bg-1')], 'session-a'));
+      b.feed(61 * SEC, { ...notification('idle_prompt'), session_id: 'session-b' });
+      expect(drainCalls(b.m).map((c) => c.reason)).toEqual(['waiting_user']);
     });
   });
 
@@ -990,7 +1064,9 @@ describe('the tool on the desk monitor (M4 D2)', () => {
     o.feed(4 * SEC, preToolUse('Read', { file_path: 'a.ts' }, 't2'));
     expect(o.creature(5 * SEC, 'opus')!.toolName).toBe('Read');
     o.feed(6 * SEC, stop());
-    expect(o.creature(7 * SEC, 'opus')).toMatchObject({ state: 'idle', toolName: null });
+    expect(o.creature(7 * SEC, 'opus')).toMatchObject({ state: 'waiting_user', toolName: null });
+    o.feed(7 * SEC, sessionEnd());
+    expect(o.creature(8 * SEC, 'opus')).toMatchObject({ state: 'idle', toolName: null });
   });
 
   it('keeps the last tool through an event that names none, and clears it when the work times out', () => {

@@ -14,8 +14,9 @@ import { parseManifest } from '../shared/manifest.ts';
 import { createAgyModelsService } from './services/agy-models-service.ts';
 import { listCabinet, readCabinetItem } from './services/cabinet-reader.ts';
 import { loadController, saveController } from './services/controller-store.ts';
+import { createCustomSoundReader, type CustomSoundReader } from './services/custom-sound.ts';
 import { createModelSwitch, type ModelSwitch } from './services/model-switch-service.ts';
-import { createNotifier, findMeToast, type Notifier } from './services/notifier.ts';
+import { bringToFront, createNotifier, findMeToast, type Notifier } from './services/notifier.ts';
 import { startOfficeStore, type OfficeStore } from './services/office-store.ts';
 
 const APP_ROOT = resolve(import.meta.dirname, '..', '..');
@@ -81,6 +82,7 @@ let mainWindow: BrowserWindow | null = null;
 let store: OfficeStore | undefined;
 let modelSwitch: ModelSwitch | undefined;
 let notifier: Notifier | undefined;
+let customSound: CustomSoundReader | undefined;
 /** The project the cabinet lists, from the same source as the model switch's `knownProject`. */
 let cabinetProject: () => string | undefined = () => projectArg;
 
@@ -99,12 +101,7 @@ const liveToasts: Notification[] = [];
 function showToast(entry: FindMeEntry): void {
   if (!Notification.isSupported()) return;
   const toast = new Notification({ ...findMeToast(entry, CREATURE_NAMES), silent: true });
-  toast.on('click', () => {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.show();
-    mainWindow.focus();
-  });
+  toast.on('click', () => bringToFront(mainWindow));
   liveToasts.push(toast);
   if (liveToasts.length > 10) liveToasts.shift();
   toast.show();
@@ -138,6 +135,13 @@ function startStore(projectDir: string | undefined, { notify }: { notify: boolea
     onError: (error) => warn(`find-me log: ${(error as Error).message}`),
   });
   notifier = findMe;
+  customSound = notify
+    ? createCustomSoundReader({
+        dir: paths.customSoundDir,
+        isolated: paths.mode === 'isolated',
+        onWarn: (message) => warn(message),
+      })
+    : undefined;
   const office = startOfficeStore({
     paths,
     homeDir: HOME,
@@ -209,6 +213,7 @@ ipcMain.handle('find-me:list', () => {
   if (!notifier) throw new Error('the office store has not started');
   return notifier.list();
 });
+ipcMain.handle('find-me:sound', () => customSound?.read() ?? null);
 
 // The file cabinet (M3 D8) is read-only: the renderer lists, then reads by an id from the list. It never names a path.
 const currentCabinet = () => cabinetSpec({ dataDir, homeDir: HOME, projectDir: cabinetProject() });
@@ -278,10 +283,7 @@ function openOffice(projectDir: string | undefined): void {
     app.quit();
     return;
   }
-  app.on('second-instance', () => {
-    if (mainWindow?.isMinimized()) mainWindow.restore();
-    mainWindow?.focus();
-  });
+  app.on('second-instance', () => bringToFront(mainWindow));
   app.on('window-all-closed', () => app.quit());
   void app.whenReady().then(() => {
     startStore(projectDir, { notify: true });

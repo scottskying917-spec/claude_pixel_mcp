@@ -1,4 +1,4 @@
-import type { CabinetListData, CabinetReadResult, ControllerId, FindMeEntry, FindMeEvent, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot, OfficeStateDump } from '../shared/types.ts';
+import type { CabinetListData, CabinetReadResult, ControllerId, CustomSoundData, FindMeEntry, FindMeEvent, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot, OfficeStateDump } from '../shared/types.ts';
 
 declare global {
   interface Window {
@@ -23,6 +23,8 @@ declare global {
       onFindMe(listener: (event: FindMeEvent) => void): () => void;
       /** The find-me log, newest first, at most 100. */
       listFindMe(): Promise<FindMeEntry[]>;
+      /** Optional user-supplied Tier 1 sound bytes and MIME, or null; never returns a path. */
+      getCustomSound(): Promise<CustomSoundData | null>;
       /** The read-only file cabinet: CLAUDE.md files, skills, and plugin skills by name and description only. */
       listCabinet(): Promise<CabinetListData>;
       /** One item by its id from `listCabinet`; plugin skills and anything else are refused. */

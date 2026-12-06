@@ -83,3 +83,27 @@ export const findMeToast = (entry: FindMeEntry, names: ReadonlyMap<string, strin
   title: 'Pixel Office',
   body: `${names.get(`creature_${entry.model}`) ?? entry.model}：${entry.summary}`,
 });
+
+export interface FrontableWindow {
+  isDestroyed(): boolean;
+  isMinimized(): boolean;
+  restore(): void;
+  show(): void;
+  setAlwaysOnTop(flag: boolean): void;
+  focus(): void;
+  moveTop(): void;
+}
+
+/**
+ * Brings `win` to the front on Windows, where `focus()` from a background process only flashes the taskbar:
+ * restore if minimized, show, briefly pin always-on-top, focus and moveTop, then release always-on-top.
+ */
+export function bringToFront(win: FrontableWindow | null | undefined): void {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.setAlwaysOnTop(true);
+  win.focus();
+  win.moveTop();
+  win.setAlwaysOnTop(false);
+}

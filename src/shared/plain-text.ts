@@ -36,7 +36,7 @@ export const TURN_DONE = '這輪做完了';
 export const QUOTA_OUT = '額度用完了';
 /** What a creature says in its speech bubble once it reaches the player (M3 D5). */
 export const FIND_ME_SPEECH: Readonly<Record<FindMeTier, string>> = { 1: '找你！', 2: '做完了！' };
-const REPLY = '等你回覆';
+export const REPLY = '等你回覆';
 
 /** Every word the file cabinet window shows of its own (M3 D9). */
 export const CABINET_TEXT = {

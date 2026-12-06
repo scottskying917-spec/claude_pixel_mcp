@@ -85,7 +85,7 @@ describe('the idle clock and the threshold', () => {
 
   it('counts from window ready, never from a replayed event: an office whose last work ended hours ago waits the whole threshold', () => {
     const machine = createOfficeMachine();
-    const longAgo = new Date(READY - 3 * 3_600_000);
+    const longAgo = new Date(READY - 13 * 3_600_000);
     for (const payload of [preToolUse('Bash', { command: 'npm test' }, 'toolu_idle_1'), stop()]) applyPixelEvent(machine, hookPayloadToPixelEvent(payload, longAgo, DEMO_HOME)!);
     tickTimeouts(machine, READY);
     const replayed = new Map(buildOfficeSnapshot(machine, READY).creatures.map((c) => [c.instanceId as CreatureKey, { state: c.state, visiting: false }]));

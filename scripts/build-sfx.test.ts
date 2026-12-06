@@ -41,17 +41,48 @@ describe('buildFindMeWav', () => {
     expect(wav.riffSize).toBe(36 + wav.dataSize);
   });
 
-  it('lasts about 250 ms, starts and ends silent, and never clips', () => {
-    expect((wav.samples.length / wav.sampleRate) * 1000).toBeCloseTo(250, -1);
+  it('lasts 400 to 600 ms, starts and ends silent, and never clips', () => {
+    const durationMs = (wav.samples.length / wav.sampleRate) * 1000;
+    expect(durationMs).toBeGreaterThanOrEqual(400);
+    expect(durationMs).toBeLessThanOrEqual(600);
     expect([wav.samples[0], wav.samples.at(-1)]).toEqual([0, 0]);
     expect(Math.max(...wav.samples.map(Math.abs))).toBeLessThan(32767);
     expect(Math.max(...wav.samples.map(Math.abs))).toBeGreaterThan(3000);
   });
 
-  it('plays two tones, the second higher', () => {
-    const half = wav.samples.length / 2;
-    const [low, high] = [wav.samples.slice(half * 0.1, half * 0.8), wav.samples.slice(half * 1.2, half * 1.8)].map((s) => crossingsPerSecond(s, wav.sampleRate));
-    expect(high).toBeGreaterThan(low * 1.2);
+  it('plays three distinct rising notes separated by silent gaps, the third longer', () => {
+    // Split into contiguous active runs separated by silence (>= 15 ms of zeros).
+    const minGap = Math.round((wav.sampleRate * 15) / 1000);
+    const notes: { start: number; end: number }[] = [];
+    let i = 0;
+    while (i < wav.samples.length) {
+      while (i < wav.samples.length && wav.samples[i] === 0) i++;
+      if (i >= wav.samples.length) break;
+      const start = i;
+      let zeros = 0;
+      let lastNonZero = i;
+      while (i < wav.samples.length) {
+        if (wav.samples[i] === 0) {
+          zeros++;
+          if (zeros >= minGap) break;
+        } else {
+          zeros = 0;
+          lastNonZero = i;
+        }
+        i++;
+      }
+      notes.push({ start, end: lastNonZero + 1 });
+    }
+    expect(notes).toHaveLength(3);
+    const lengths = notes.map((n) => n.end - n.start);
+    expect(lengths[2]).toBeGreaterThan(lengths[0]);
+    expect(lengths[2]).toBeGreaterThan(lengths[1]);
+    const pitches = notes.map(({ start, end }) => {
+      const len = end - start;
+      return crossingsPerSecond(wav.samples.slice(start + Math.floor(len * 0.15), start + Math.floor(len * 0.85)), wav.sampleRate);
+    });
+    expect(pitches[1]).toBeGreaterThan(pitches[0] * 1.15);
+    expect(pitches[2]).toBeGreaterThan(pitches[1] * 1.15);
   });
 
   it('is the same every time', () => {

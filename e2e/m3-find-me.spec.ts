@@ -1,9 +1,10 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { bashOutput, FAKE_KEY, GROK_COMMAND, permissionRequest, postToolUse, preToolUse, stop } from '../fixtures/hook-payloads.ts';
+import { backgroundTask, bashOutput, FAKE_KEY, GROK_COMMAND, permissionRequest, postToolUse, preToolUse, stop } from '../fixtures/hook-payloads.ts';
+import { buildFindMeWav } from '../scripts/build-sfx.ts';
 import { parseManifest } from '../src/shared/manifest.ts';
 import { OFFICE_ROWS, TILE_SIZE, parseOffice } from '../src/shared/office.ts';
 import type { CreatureDump, Facing, ModelId, Tile } from '../src/shared/types.ts';
@@ -116,7 +117,7 @@ test("M3-U3 an Opus Stop: Opus walks over and says 找你！, with the banner, a
   await open();
   const player = office.spawn;
   expect(await page.evaluate(() => window.pixelApi.isolated)).toBe(true);
-  expect((await state()).notifications).toEqual({ tier1: 0, tier2: 0, toast: 0, sound: 0 });
+  expect((await state()).notifications).toEqual({ tier1: 0, tier2: 0, toast: 0, sound: 0, lastSound: null });
   hook(stop([], 'session-live'));
 
   await test.step('the banner shows the name and the plain summary at the bottom right, never focused or clicked', async () => {
@@ -132,14 +133,14 @@ test("M3-U3 an Opus Stop: Opus walks over and says 找你！, with the banner, a
   });
 
   await test.step('Tier 1 counts once, with a toast and the sound, played at volume 0 in isolated mode', async () => {
-    await expect.poll(async () => (await state()).notifications).toEqual({ tier1: 1, tier2: 0, toast: 1, sound: 1 });
+    await expect.poll(async () => (await state()).notifications).toEqual({ tier1: 1, tier2: 0, toast: 1, sound: 1, lastSound: 'default' });
     expect(await played()).toEqual([{ src: expect.stringMatching(/\/sfx\/find-me\.wav$/), volume: 0 }]);
   });
 
   await test.step('Opus leaves its seat and walks toward the player', async () => {
     await expect.poll(async () => (await creature('opus')).tile).not.toEqual(office.seats.opus);
     const opus = await creature('opus');
-    expect(opus).toMatchObject({ visit: 'going', speech: null, state: 'idle' });
+    expect(opus).toMatchObject({ visit: 'going', speech: null, state: 'waiting_user', bubble: '!', task: '等你回覆' });
     await shot('01-walking');
   });
 
@@ -165,12 +166,27 @@ test("M3-U3 an Opus Stop: Opus walks over and says 找你！, with the banner, a
     await expect(logBox()).toBeHidden();
   });
 
-  await test.step('after the talk Opus walks back to its seat and faces down; the banner is gone', async () => {
-    await expect.poll(async () => creature('opus'), { timeout: VISIT_TIMEOUT }).toMatchObject({ visit: 'seated', tile: office.seats.opus, facing: 'down', speech: null });
+  await test.step('after the talk Opus walks back to its seat waiting for the reply; the next tool clears ! and a paused Stop shows none', async () => {
+    await expect.poll(async () => creature('opus'), { timeout: VISIT_TIMEOUT }).toMatchObject({
+      visit: 'seated',
+      tile: office.seats.opus,
+      facing: 'down',
+      speech: null,
+      state: 'waiting_user',
+      bubble: '!',
+      task: '等你回覆',
+    });
     await expect(bubbles()).toHaveCount(0);
     expect((await state()).banner).toBeNull();
     await expect(banner()).toBeHidden();
-    expect((await state()).notifications).toEqual({ tier1: 1, tier2: 0, toast: 1, sound: 1 });
+    expect((await state()).notifications).toEqual({ tier1: 1, tier2: 0, toast: 1, sound: 1, lastSound: 'default' });
+
+    hook({ ...preToolUse('Read', { file_path: 'README.md' }, 'toolu_m3u3_reply'), session_id: 'session-live' });
+    await expect.poll(async () => creature('opus')).toMatchObject({ state: 'working', bubble: null });
+
+    hook(stop([backgroundTask('bg-1')], 'session-live'));
+    await expect.poll(async () => creature('opus')).toMatchObject({ state: 'idle', bubble: null, visit: 'seated' });
+    expect((await state()).notifications.tier1).toBe(1);
   });
 });
 
@@ -185,7 +201,7 @@ test('M3-U3 a finished grok call: Grok walks over and says 做完了！ with no 
   expect(nextTo(grok.tile, office.spawn)).toBe(true);
   expect(grok.speech).toBe('做完了！');
   await expect(bubbles()).toHaveText(['做完了！']);
-  expect((await state()).notifications).toEqual({ tier1: 0, tier2: 1, toast: 0, sound: 0 });
+  expect((await state()).notifications).toEqual({ tier1: 0, tier2: 1, toast: 0, sound: 0, lastSound: null });
   expect((await state()).banner).toBeNull();
   await expect(banner()).toBeHidden();
   expect(await played()).toEqual([]);
@@ -226,7 +242,7 @@ test("M3-U3 a PermissionRequest walks Opus over, waiting: its inspect card opens
   // Fully on screen, and clear of Opus, its speech bubble and the player.
   expect(box.y).toBeGreaterThanOrEqual(0);
   expect(box.y + box.height).toBeLessThan((opus.tile.y - 1) * TILE_SIZE * ZOOM);
-  expect((await state()).notifications).toEqual({ tier1: 1, tier2: 0, toast: 1, sound: 1 });
+  expect((await state()).notifications).toEqual({ tier1: 1, tier2: 0, toast: 1, sound: 1, lastSound: 'default' });
   await shot('09-waiting-visitor-card');
 });
 
@@ -328,5 +344,36 @@ test('M3-U3 the log window: Enter next to the file icon or a click on it opens i
     await expect(logBox()).toBeHidden();
     await press('ArrowDown');
     expect(await playerTile()).toEqual({ x: beside.x, y: beside.y + 1 });
+  });
+});
+
+test('M3 custom sound: plays find-me-sound.wav in dataDir via blob URL, and falls back to default when broken or removed', async () => {
+  const customFile = join(dataDir, 'find-me-sound.wav');
+  writeFileSync(customFile, buildFindMeWav());
+  await open();
+
+  await test.step('with a valid custom wav in dataDir, Tier 1 plays it via a blob URL at volume 0 and never leaks a path', async () => {
+    emit(['notify', '--model', 'opus', '--summary', '自訂音效測試']);
+    await expect.poll(async () => (await state()).notifications).toEqual({ tier1: 1, tier2: 0, toast: 1, sound: 1, lastSound: 'custom' });
+    expect(await played()).toEqual([{ src: expect.stringMatching(/^blob:/), volume: 0 }]);
+    const dumpText = JSON.stringify(await state());
+    expect(dumpText).not.toContain(dataDir);
+    expect(dumpText).not.toContain('find-me-sound');
+  });
+
+  await test.step('when the custom file is corrupt, play() falls back to the built-in default sound', async () => {
+    writeFileSync(customFile, 'not valid audio');
+    emit(['notify', '--model', 'opus', '--summary', '壞檔退回預設']);
+    await expect.poll(async () => (await state()).notifications).toEqual({ tier1: 2, tier2: 0, toast: 2, sound: 2, lastSound: 'default' });
+    const all = await played();
+    expect(all.every((p) => p.volume === 0)).toBe(true);
+    expect(all.at(-1)).toEqual({ src: expect.stringMatching(/\/sfx\/find-me\.wav$/), volume: 0 });
+  });
+
+  await test.step('with the custom file removed, Tier 1 plays the built-in default sound without restart', async () => {
+    rmSync(customFile);
+    emit(['notify', '--model', 'opus', '--summary', '移除後回預設']);
+    await expect.poll(async () => (await state()).notifications).toEqual({ tier1: 3, tier2: 0, toast: 3, sound: 3, lastSound: 'default' });
+    expect((await played()).at(-1)).toEqual({ src: expect.stringMatching(/\/sfx\/find-me\.wav$/), volume: 0 });
   });
 });

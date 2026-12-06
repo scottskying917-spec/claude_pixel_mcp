@@ -1,6 +1,6 @@
 /** `--doctor`: a read-only report on every data source. Pure over an injected reader, so tests never touch disk. */
 import { join } from 'node:path';
-import { DATA_SOURCE_IDS, displayPath, type DataPaths, type DataSourceId } from './data-paths.ts';
+import { CUSTOM_SOUND_NAMES, DATA_SOURCE_IDS, displayPath, type DataPaths, type DataSourceId } from './data-paths.ts';
 import { redactHome } from './redact.ts';
 import { findAgyGroup, parseAgyUsage, parsePixelEvent, parseStateQuota, parseStatusline, type StatuslineWindow } from './formats.ts';
 
@@ -28,6 +28,7 @@ export interface DoctorReport {
   version: string;
   mode: DataPaths['mode'];
   dataDir: string | null;
+  customSound: boolean;
   sources: SourceReport[];
 }
 
@@ -115,10 +116,12 @@ function inspect(id: DataSourceId, path: string | null, reader: FsReader): Omit<
 }
 
 export function runDoctor(version: string, paths: DataPaths, reader: FsReader): DoctorReport {
+  const customSound = CUSTOM_SOUND_NAMES.some((name) => reader.stat(join(paths.customSoundDir, name))?.isDirectory === false);
   return {
     version,
     mode: paths.mode,
     dataDir: paths.dataDir,
+    customSound,
     sources: DATA_SOURCE_IDS.map((id) => ({ id, path: paths.sources[id], ...inspect(id, paths.sources[id], reader) })),
   };
 }
@@ -131,6 +134,7 @@ export function formatDoctor(report: DoctorReport, homeDir: string): string {
     `Pixel Office ${report.version} doctor`,
     `mode: ${report.mode}`,
     `data dir: ${report.dataDir === null ? '(none; default paths)' : show(report.dataDir)}`,
+    `自訂音效: ${report.customSound ? '有' : '沒有'}`,
   ];
   for (const s of report.sources) {
     const ok = s.exists && s.readable && s.parses;

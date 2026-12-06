@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FAKE_KEY } from '../../../fixtures/hook-payloads.ts';
 import type { FindMeCall, FindMeEntry, FindMeEvent } from '../../shared/types.ts';
-import { createNotifier, findMeToast, type NotifierDeps } from './notifier.ts';
+import { bringToFront, createNotifier, findMeToast, type FrontableWindow, type NotifierDeps } from './notifier.ts';
 
 const HOME = 'C:\\Users\\demo';
 
@@ -186,5 +186,41 @@ describe('findMeToast', () => {
 
   it('falls back to the model id when the name table has no entry', () => {
     expect(findMeToast(entry('neon'), names).body).toBe('neon：這輪做完了');
+  });
+});
+
+describe('bringToFront', () => {
+  const fakeWindow = ({ minimized = false, destroyed = false } = {}) => {
+    const ops: string[] = [];
+    const win: FrontableWindow = {
+      isDestroyed: () => destroyed,
+      isMinimized: () => minimized,
+      restore: () => void ops.push('restore'),
+      show: () => void ops.push('show'),
+      setAlwaysOnTop: (flag) => void ops.push(`setAlwaysOnTop:${flag}`),
+      focus: () => void ops.push('focus'),
+      moveTop: () => void ops.push('moveTop'),
+    };
+    return { win, ops };
+  };
+
+  it('restores a minimized window, shows, pins always-on-top, focuses, moves to top, then releases', () => {
+    const { win, ops } = fakeWindow({ minimized: true });
+    bringToFront(win);
+    expect(ops).toEqual(['restore', 'show', 'setAlwaysOnTop:true', 'focus', 'moveTop', 'setAlwaysOnTop:false']);
+  });
+
+  it('skips restore when the window is not minimized and keeps the rest of the order', () => {
+    const { win, ops } = fakeWindow({ minimized: false });
+    bringToFront(win);
+    expect(ops).toEqual(['show', 'setAlwaysOnTop:true', 'focus', 'moveTop', 'setAlwaysOnTop:false']);
+  });
+
+  it('does nothing for null, undefined or a destroyed window', () => {
+    const { win, ops } = fakeWindow({ destroyed: true, minimized: true });
+    bringToFront(null);
+    bringToFront(undefined);
+    bringToFront(win);
+    expect(ops).toEqual([]);
   });
 });

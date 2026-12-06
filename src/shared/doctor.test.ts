@@ -100,6 +100,18 @@ describe('formatDoctor', () => {
     expect(text).toContain('data dir: (none; default paths)');
     expect(text).toMatch(/\[warn\] state\n {2}path: -\n.*\n {2}summary: not configured/);
   });
+
+  it('reports 自訂音效 沒有 or 有 without printing any custom sound path', () => {
+    const absent = formatDoctor(runDoctor('1.2.3', isolated, memoryReader(fixtureFiles())), HOME);
+    expect(absent).toContain('自訂音效: 沒有');
+    expect(absent).not.toContain('find-me-sound');
+    expect(absent.trim().split('\n').at(-1)).toBe('all sources ok');
+
+    const withCustom = formatDoctor(runDoctor('1.2.3', isolated, memoryReader({ ...fixtureFiles(), [join(DATA_DIR, 'find-me-sound.mp3')]: 'mp3' })), HOME);
+    expect(withCustom).toContain('自訂音效: 有');
+    expect(withCustom).not.toContain('find-me-sound');
+    expect(withCustom.trim().split('\n').at(-1)).toBe('all sources ok');
+  });
 });
 
 describe('checkDataDir', () => {

@@ -57,7 +57,7 @@ describe('createWorld', () => {
 
   it('starts with no call counted, no banner, and the log and the cabinet closed', () => {
     const state = dumpState(createWorld(office));
-    expect(state.notifications).toEqual({ tier1: 0, tier2: 0, toast: 0, sound: 0 });
+    expect(state.notifications).toEqual({ tier1: 0, tier2: 0, toast: 0, sound: 0, lastSound: null });
     expect([state.banner, state.logView, state.cabinet]).toEqual([null, null, null]);
   });
 });
@@ -153,7 +153,7 @@ describe('applySnapshot', () => {
     applyPixelEvent(machine, hook(4, stop()));
     applySnapshot(world, office, buildOfficeSnapshot(machine, T0 + 5_000));
     applySnapshot(world, office, old);
-    expect(dumpState(world).creatures[0].state).toBe('idle');
+    expect(dumpState(world).creatures[0].state).toBe('waiting_user');
   });
 
   it('carries the controller, and an older snapshot never brings the previous one back', () => {

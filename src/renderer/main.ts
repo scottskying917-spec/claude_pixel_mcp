@@ -68,14 +68,38 @@ function showBanner({ model, summary }: FindMeEvent): void {
   }, BANNER_MS);
 }
 
-/** Counted only once it really plays. A test data dir plays it at volume 0 (D7). */
-function playSound(): void {
-  const audio = new Audio(FIND_ME_SOUND);
+/** Plays `src` at volume 0 in isolated mode (D7); returns whether `play()` resolved. */
+async function playOne(src: string, revoke?: () => void): Promise<boolean> {
+  const audio = new Audio(src);
   audio.volume = window.pixelApi.isolated ? 0 : 1;
-  audio.play().then(
-    () => (world.notifications.sound += 1),
-    () => undefined,
-  );
+  if (revoke) {
+    audio.addEventListener('ended', revoke, { once: true });
+    audio.addEventListener('error', revoke, { once: true });
+  }
+  try {
+    await audio.play();
+    return true;
+  } catch {
+    revoke?.();
+    return false;
+  }
+}
+
+/** Counted only once it really plays. Uses the optional custom sound when present and playable, else the default. */
+async function playSound(): Promise<void> {
+  const custom = await window.pixelApi.getCustomSound().catch(() => null);
+  if (custom) {
+    const url = URL.createObjectURL(new Blob([new Uint8Array(custom.bytes)], { type: custom.mime }));
+    if (await playOne(url, () => URL.revokeObjectURL(url))) {
+      world.notifications.sound += 1;
+      world.notifications.lastSound = 'custom';
+      return;
+    }
+  }
+  if (await playOne(FIND_ME_SOUND)) {
+    world.notifications.sound += 1;
+    world.notifications.lastSound = 'default';
+  }
 }
 
 // 「AI 找我」: the creature walks over (a finished subagent then leaves by a door) and the log window gains a row; a
@@ -87,7 +111,7 @@ window.pixelApi.onFindMe((event) => {
   log.add(entry);
   if (!toast) return;
   showBanner(event);
-  playSound();
+  void playSound();
 });
 
 // The test API appears only once the scene has drawn its first frame and listens for keys,

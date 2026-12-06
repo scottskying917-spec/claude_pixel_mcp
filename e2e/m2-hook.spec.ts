@@ -61,11 +61,11 @@ test('M2-U3 the compiled hook feeds the running office, redacted', async () => {
     await expectCreature('opus', { state: 'delegating', task: 'Neon：審查 M2.6 計畫' });
   });
 
-  await test.step('a permission request with no description makes Opus wait for the user, with the ! bubble; Stop clears it', async () => {
+  await test.step('a permission request with no description makes Opus wait for the user, with the ! bubble; Stop moves it to 等你回覆', async () => {
     hook(JSON.stringify(permissionRequest('Bash', { command: 'rm -rf build' })));
     await expectCreature('opus', { state: 'waiting_user', bubble: '!', task: '等你核准' });
     hook(JSON.stringify(stop()));
-    await expectCreature('opus', { bubble: null });
+    await expectCreature('opus', { state: 'waiting_user', bubble: '!', task: '等你回覆' });
   });
 
   await test.step('stdin that is not a hook payload exits 0 and appends nothing', () => {

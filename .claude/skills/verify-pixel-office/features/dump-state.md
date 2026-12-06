@@ -29,7 +29,7 @@
 | `popup` | The open inspect card, or null. |
 | `snapshotSeq` | The last data snapshot applied, 0 before the first. |
 | `controller`, `modelMenu` | The model switch: see `model-switch.md`. |
-| `notifications` | `{ tier1, tier2, toast, sound }`: the calls that reached the player this run. `toast` counts a toast the call would show (isolated mode never shows one), and `sound` counts a `play()` that succeeded. All 0 at start, because calls replayed at start are dropped. |
+| `notifications` | `{ tier1, tier2, toast, sound, lastSound }`: the calls that reached the player this run. `toast` counts a toast the call would show (isolated mode never shows one), `sound` counts a `play()` that succeeded, and `lastSound` is `'default'`, `'custom'` or `null` (before any sound played). All 0 / `null` at start, because calls replayed at start are dropped. |
 | `banner` | `{ model, summary }` while the Tier 1 banner shows (5 s), else null. |
 | `logView` | `{ count, selectedIndex, error }` while the log window is open, else null. |
 | `cabinet` | `{ tab, selectedIndex, selectedId, viewingId, itemCount, error, scrollTop }` while the file cabinet is open, else null. `tab` is `claude_md`, `skills` or `plugins`. `selectedId` and `viewingId` are opaque ids from main; `viewingId` is null on the list. `scrollTop` is the first line of the open file in view, 0 on the list. |
@@ -44,7 +44,7 @@ Preconditions:
 
 - The baseline from the README holds.
 
-- **Dump to a file.** Run `D cli --name dump-state --expect-code 0 -- --dump-state --out "{evidence}/dump.json"`. It shows exit code 0. `dump.json` has `mode` `isolated`, a `dataDir` under `~\...\pixel-office-verify-*\data`, the player `{ tile: {x:9,y:11}, facing: "down", moving: false, frame: 0 }`, and five creatures at the seats listed in the README, each `visit` `seated`, `idle` `none` and `speech` null. `idleThresholdMs` is null: a verify run never idles unless it passes `--idle-ms`. `notifications` is `{ tier1: 0, tier2: 0, toast: 0, sound: 0 }`, and `banner`, `logView` and `cabinet` are null.
+- **Dump to a file.** Run `D cli --name dump-state --expect-code 0 -- --dump-state --out "{evidence}/dump.json"`. It shows exit code 0. `dump.json` has `mode` `isolated`, a `dataDir` under `~\...\pixel-office-verify-*\data`, the player `{ tile: {x:9,y:11}, facing: "down", moving: false, frame: 0 }`, and five creatures at the seats listed in the README, each `visit` `seated`, `idle` `none` and `speech` null. `idleThresholdMs` is null: a verify run never idles unless it passes `--idle-ms`. `notifications` is `{ tier1: 0, tier2: 0, toast: 0, sound: 0, lastSound: null }`, and `banner`, `logView` and `cabinet` are null.
 - **Proof.** Use `dump.json` and `cli.json` in the evidence dir.
 
 ## Gotchas

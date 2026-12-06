@@ -20,21 +20,21 @@ const event = (over: Partial<FindMeEvent>): FindMeEvent => ({
   ...over,
 });
 
-const ZERO: NotifyCounters = { tier1: 0, tier2: 0, toast: 0, sound: 0 };
+const ZERO: NotifyCounters = { tier1: 0, tier2: 0, toast: 0, sound: 0, lastSound: null };
 
 describe('countFindMe', () => {
   it('counts a toast-worthy Tier 1 call as tier1 and toast, and never the sound', () => {
-    expect(countFindMe(ZERO, event({}))).toEqual({ tier1: 1, tier2: 0, toast: 1, sound: 0 });
+    expect(countFindMe(ZERO, event({}))).toEqual({ tier1: 1, tier2: 0, toast: 1, sound: 0, lastSound: null });
   });
 
   it('counts a Tier 2 call as tier2 only', () => {
-    expect(countFindMe(ZERO, event({ model: 'grok', tier: 2, toast: false }))).toEqual({ tier1: 0, tier2: 1, toast: 0, sound: 0 });
+    expect(countFindMe(ZERO, event({ model: 'grok', tier: 2, toast: false }))).toEqual({ tier1: 0, tier2: 1, toast: 0, sound: 0, lastSound: null });
   });
 
   it('adds to what is there and leaves the counters it was given alone', () => {
-    const before = { tier1: 2, tier2: 3, toast: 2, sound: 1 };
-    expect(countFindMe(before, event({}))).toEqual({ tier1: 3, tier2: 3, toast: 3, sound: 1 });
-    expect(before).toEqual({ tier1: 2, tier2: 3, toast: 2, sound: 1 });
+    const before: NotifyCounters = { tier1: 2, tier2: 3, toast: 2, sound: 1, lastSound: 'default' };
+    expect(countFindMe(before, event({}))).toEqual({ tier1: 3, tier2: 3, toast: 3, sound: 1, lastSound: 'default' });
+    expect(before).toEqual({ tier1: 2, tier2: 3, toast: 2, sound: 1, lastSound: 'default' });
   });
 });
 

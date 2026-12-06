@@ -1,5 +1,6 @@
 /**
- * Build the AI 找我 sound (M3 D7): about 250 ms of two 8-bit square-wave tones, as a 16-bit PCM mono WAV.
+ * Build the AI 找我 sound (M3 D7): about 480 ms of three rising 8-bit square-wave notes (C6, E6, G6 — a C-major
+ * arpeggio with short silent gaps and a longer final note), as a 16-bit PCM mono WAV.
  * Pure Node and deterministic, so the committed file can be checked against a fresh build.
  *
  * Usage:
@@ -17,14 +18,15 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const FIND_ME_WAV = join(ROOT, 'assets', 'sfx', 'find-me.wav');
 
 const SAMPLE_RATE = 22_050;
-/** E6 then B6, a rising fifth. */
+/** Three rising notes of a C-major arpeggio (C6, E6, G6), with short silent gaps (`gapMs`) and a longer final ding. */
 const NOTES = [
-  { hz: 1318.51, ms: 110 },
-  { hz: 1975.53, ms: 140 },
+  { hz: 1046.5, ms: 110, gapMs: 35 },
+  { hz: 1318.51, ms: 110, gapMs: 35 },
+  { hz: 1567.98, ms: 190, gapMs: 0 },
 ] as const;
 const VOLUME = 0.3;
 const ATTACK_MS = 4;
-const RELEASE_MS = 40;
+const RELEASE_MS = 55;
 
 /** One square-wave note whose envelope rises from 0 and falls back to 0 on its last sample, so notes join without a click. */
 function note(hz: number, ms: number): number[] {
@@ -38,8 +40,10 @@ function note(hz: number, ms: number): number[] {
   });
 }
 
+const silence = (ms: number): number[] => new Array<number>(Math.round((SAMPLE_RATE * ms) / 1000)).fill(0);
+
 export function buildFindMeWav(): Buffer {
-  const samples = NOTES.flatMap(({ hz, ms }) => note(hz, ms));
+  const samples = NOTES.flatMap(({ hz, ms, gapMs }) => [...note(hz, ms), ...(gapMs > 0 ? silence(gapMs) : [])]);
   const dataSize = samples.length * 2;
   const wav = Buffer.alloc(44 + dataSize);
   wav.write('RIFF', 0, 'ascii');

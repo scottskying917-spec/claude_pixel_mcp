@@ -847,14 +847,14 @@ async function findMe(s: Session): Promise<void> {
 
   const start = await readState(s);
   const isolated = await s.page.evaluate(() => window.pixelApi.isolated);
-  check(s, 'the app runs isolated, and nothing reached the player yet', isolated && show(start.notifications) === show({ tier1: 0, tier2: 0, toast: 0, sound: 0 }) && start.banner === null, { isolated, notifications: start.notifications, banner: start.banner });
+  check(s, 'the app runs isolated, and nothing reached the player yet', isolated && show(start.notifications) === show({ tier1: 0, tier2: 0, toast: 0, sound: 0, lastSound: null }) && start.banner === null, { isolated, notifications: start.notifications, banner: start.banner });
 
   await emitHook('opus-stop');
   await waitState('creature:opus.visit=going');
   // Four tiles out of about ten: far enough from the seat that the screenshot shows it on its way.
   const away = (c: CreatureDump) => Math.abs(c.tile.x - office.seats.opus.x) + Math.abs(c.tile.y - office.seats.opus.y);
   const leaving = await until(s, async () => creatureOf(await readState(s), 'opus'), (c) => away(c) >= 4);
-  check(s, 'an Opus Stop with no background tasks sends Opus off its seat toward the player, idle and silent on the way', away(leaving) >= 4 && leaving.visit === 'going' && leaving.speech === null && leaving.state === 'idle', leaving);
+  check(s, 'an Opus Stop with no background tasks sends Opus off its seat toward the player, waiting for the reply and silent on the way', away(leaving) >= 4 && leaving.visit === 'going' && leaving.speech === null && leaving.state === 'waiting_user' && leaving.bubble === '!' && leaving.task === '等你回覆', leaving);
   await shot('opus-walking');
 
   await waitState('creature:opus.visit=talking', VISIT_MS);
@@ -862,22 +862,25 @@ async function findMe(s: Session): Promise<void> {
   const opus = creatureOf(talking, 'opus');
   check(s, 'Opus stands next to the player, faces them and says 找你！, on screen too', nextTo(opus.tile, player) && opus.facing === facingTo(opus.tile, player) && opus.speech === '找你！' && show(onScreen.speech) === show(['找你！']), { opus, speech: onScreen.speech });
   check(s, 'the banner shows Koru：這輪做完了', show(talking.banner) === show({ model: 'opus', summary: '這輪做完了' }) && !onScreen.banner.hidden && onScreen.banner.text === 'Koru：這輪做完了', { banner: talking.banner, dom: onScreen.banner });
-  check(s, 'the call counts once as Tier 1 with a toast and a sound', show(talking.notifications) === show({ tier1: 1, tier2: 0, toast: 1, sound: 1 }), talking.notifications);
+  check(s, 'the call counts once as Tier 1 with a toast and a sound', show(talking.notifications) === show({ tier1: 1, tier2: 0, toast: 1, sound: 1, lastSound: 'default' }), talking.notifications);
   check(s, 'isolated: no real toast, and the one sound played at volume 0', counted.realToasts === 0 && counted.plays.length === 1 && counted.plays[0].volume === 0 && counted.plays[0].src.endsWith('/sfx/find-me.wav'), counted);
   await shot('opus-talking');
 
   await waitState('creature:opus.visit=seated', VISIT_MS);
   const [home, homeScreen] = [await readState(s), await screen()];
-  check(s, 'after the talk Opus is back on its seat facing down, the bubble and the banner gone', sameTile(creatureOf(home, 'opus').tile, office.seats.opus) && creatureOf(home, 'opus').facing === 'down' && creatureOf(home, 'opus').speech === null && home.banner === null && homeScreen.banner.hidden && homeScreen.speech.length === 0, { opus: creatureOf(home, 'opus'), banner: home.banner, dom: homeScreen });
+  const opusHome = creatureOf(home, 'opus');
+  check(s, 'after the talk Opus is back on its seat facing down with the ! waiting cue, the speech bubble and the banner gone', sameTile(opusHome.tile, office.seats.opus) && opusHome.facing === 'down' && opusHome.speech === null && opusHome.state === 'waiting_user' && opusHome.bubble === '!' && opusHome.task === '等你回覆' && home.banner === null && homeScreen.banner.hidden && homeScreen.speech.length === 0, { opus: opusHome, banner: home.banner, dom: homeScreen });
 
   await emitHook('grok-call');
   await waitState('creature:grok.state=working');
+  const opusNext = creatureOf(await readState(s), 'opus');
+  check(s, "the session's next tool call clears Opus's waiting ! cue", opusNext.state === 'delegating' && opusNext.bubble === null, opusNext);
   await emitHook('grok-done');
   await waitState('creature:grok.visit=talking', VISIT_MS);
   const [grokTalk, grokScreen, grokEffects] = [await readState(s), await screen(), await sideEffects(s)];
   const grok = creatureOf(grokTalk, 'grok');
   check(s, 'a finished grok call walks Grok over to say 做完了！', nextTo(grok.tile, player) && grok.facing === facingTo(grok.tile, player) && grok.speech === '做完了！' && show(grokScreen.speech) === show(['做完了！']), { grok, speech: grokScreen.speech });
-  check(s, 'Tier 2 grows; toast, sound and banner stay as they were', show(grokTalk.notifications) === show({ tier1: 1, tier2: 1, toast: 1, sound: 1 }) && grokTalk.banner === null && grokScreen.banner.hidden && grokEffects.plays.length === 1 && grokEffects.realToasts === 0, { notifications: grokTalk.notifications, banner: grokTalk.banner, effects: grokEffects });
+  check(s, 'Tier 2 grows; toast, sound and banner stay as they were', show(grokTalk.notifications) === show({ tier1: 1, tier2: 1, toast: 1, sound: 1, lastSound: 'default' }) && grokTalk.banner === null && grokScreen.banner.hidden && grokEffects.plays.length === 1 && grokEffects.realToasts === 0, { notifications: grokTalk.notifications, banner: grokTalk.banner, effects: grokEffects });
   await shot('grok-talking');
   await waitState('creature:grok.visit=seated', VISIT_MS);
 
@@ -901,7 +904,7 @@ async function findMe(s: Session): Promise<void> {
   await waitState('logView=null');
   const closed = await screen();
   const end = (await snapshot('after')).after;
-  check(s, 'Esc closes the log; the counters never moved again', closed.log.hidden && sameTile(end.player.tile, beside) && show(end.notifications) === show({ tier1: 1, tier2: 1, toast: 1, sound: 1 }), { hidden: closed.log.hidden, player: end.player, notifications: end.notifications });
+  check(s, 'Esc closes the log; the counters never moved again', closed.log.hidden && sameTile(end.player.tile, beside) && show(end.notifications) === show({ tier1: 1, tier2: 1, toast: 1, sound: 1, lastSound: 'default' }), { hidden: closed.log.hidden, player: end.player, notifications: end.notifications });
 }
 
 const SECRET = 'SECRET_PLUGIN_BODY_MUST_NOT_APPEAR';

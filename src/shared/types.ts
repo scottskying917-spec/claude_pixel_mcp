@@ -141,6 +141,16 @@ export type FindMeEntry = { v: 1 } & FindMeCall;
 /** What `office:find-me` pushes: the logged entry, and whether it was toast-worthy (Tier 1, isolated mode or not). */
 export type FindMeEvent = FindMeEntry & { toast: boolean };
 
+/** Which sound played for the last Tier 1 call: built-in default, or the user's custom file. */
+export type SoundSource = 'default' | 'custom';
+export type CustomSoundMime = 'audio/wav' | 'audio/mpeg' | 'audio/ogg';
+
+/** Custom sound bytes sent from main to the renderer: bytes and MIME only, never a path. */
+export interface CustomSoundData {
+  bytes: Uint8Array;
+  mime: CustomSoundMime;
+}
+
 /** Where a creature is in a visit to the player. */
 export const VISIT_STATES = ['seated', 'going', 'talking', 'returning', 'queued'] as const;
 export type VisitState = (typeof VISIT_STATES)[number];
@@ -281,6 +291,8 @@ export interface NotifyCounters {
   tier2: number;
   toast: number;
   sound: number;
+  /** Which sound played last (`default` or `custom`), or null before any sound has played. */
+  lastSound: SoundSource | null;
 }
 
 /** The in-window fallback for a Tier 1 toast, while it shows. */

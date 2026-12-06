@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import type { CustomSoundMime } from './types.ts';
 
 /** `package.json`'s `name`, which Electron uses for the `userData` folder (there is no `productName`). */
 export const APP_NAME = 'claude-pixel-office';
@@ -23,6 +24,14 @@ export function defaultUserDataDir(platform: NodeJS.Platform, env: NodeJS.Proces
 export const DATA_SOURCE_IDS = ['statusline', 'agyUsage', 'events', 'state', 'cabinet'] as const;
 export type DataSourceId = (typeof DATA_SOURCE_IDS)[number];
 
+/** Custom Tier 1 notification sound filenames and MIME types, checked in this order (first found wins). */
+export const CUSTOM_SOUND_FILES: readonly { name: string; mime: CustomSoundMime }[] = [
+  { name: 'find-me-sound.wav', mime: 'audio/wav' },
+  { name: 'find-me-sound.mp3', mime: 'audio/mpeg' },
+  { name: 'find-me-sound.ogg', mime: 'audio/ogg' },
+];
+export const CUSTOM_SOUND_NAMES: readonly string[] = CUSTOM_SOUND_FILES.map((f) => f.name);
+
 /** `isolated` reads every source from one data dir (tests, verify runs); `default` reads the user's real files. */
 export type DataMode = 'isolated' | 'default';
 
@@ -45,6 +54,8 @@ export interface DataPaths {
   agyModels: string;
   /** The AI 找我 log (M3 D4), next to the app's other files. Not a doctor source. */
   findMeLog: string;
+  /** Folder where optional custom sound (`find-me-sound.wav|mp3|ogg`) lives: dataDir in isolated mode, userData in default. */
+  customSoundDir: string;
 }
 
 /** Where each source lives. Pure: no fs access. Isolated mode never points outside `dataDir`. */
@@ -62,6 +73,7 @@ export function resolveDataPaths({ dataDir, homeDir, userDataDir, projectDir }: 
       },
       agyModels: join(dataDir, 'agy-models.txt'),
       findMeLog: join(dataDir, 'find-me.jsonl'),
+      customSoundDir: dataDir,
     };
   }
   return {
@@ -76,6 +88,7 @@ export function resolveDataPaths({ dataDir, homeDir, userDataDir, projectDir }: 
     },
     agyModels: join(userDataDir, 'agy-models.txt'),
     findMeLog: join(userDataDir, 'find-me.jsonl'),
+    customSoundDir: userDataDir,
   };
 }
 

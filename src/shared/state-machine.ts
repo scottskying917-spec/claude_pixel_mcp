@@ -7,7 +7,7 @@
  */
 import type { PixelEvent, PixelSubagent } from './formats.ts';
 import { AGENT_TOOLS, BASH_TOOLS } from './model-detector.ts';
-import { QUOTA_OUT, SUBAGENT_FINISHED, SUBAGENT_STARTED, TURN_DONE, plainPhrase } from './plain-text.ts';
+import { QUOTA_OUT, REPLY, SUBAGENT_FINISHED, SUBAGENT_STARTED, TURN_DONE, plainPhrase } from './plain-text.ts';
 import { UNKNOWN_QUOTA, countdownSec, normalizeAllQuotas, type QuotaInputs } from './quota-normalizer.ts';
 import {
   DELEGATE_MODELS,
@@ -37,6 +37,8 @@ export const TIMEOUT_MS = {
   /** Opus after starting a background `agy -p` or `grok -p`. */
   backgroundDelegating: 30_000,
   waitingUser: 30 * 60_000,
+  /** Anti-zombie limit for a post-Stop wait: stays until the reply, or 12 hours if Claude Code closed without SessionEnd. */
+  awaitingReply: 12 * 60 * 60_000,
 } as const;
 
 /** A session with no event for this long has ended (M4 D7), whether or not its SessionEnd arrived. */
@@ -405,7 +407,12 @@ function onStop(m: OfficeMachine, e: PixelEvent, atMs: number): void {
   // Every session's stop counts, busy elsewhere or not: that session now waits on the player. A Stop that lists
   // background work still running only pauses the task until that work reports back, so it brings nobody over.
   const wholeTaskDone = !e.background_task_ids?.length;
-  if (e.subagent === null && wholeTaskDone) call(m, caller, 'opus_stop', `${e.session_id}:${e.ts}`, atMs, TURN_DONE, e.project ?? caller.project);
+  if (e.subagent !== null || !wholeTaskDone) return;
+  call(m, caller, 'opus_stop', `${e.session_id}:${e.ts}`, atMs, TURN_DONE, e.project ?? caller.project);
+  if (caller.activity?.state !== 'waiting_user') {
+    busy(caller, 'waiting_user', e, atMs, TIMEOUT_MS.awaitingReply, { task: REPLY, calledTool: false });
+    caller.activity!.toolName = null;
+  }
 }
 
 /** A continued subagent starts again under the same agent id, so it is no longer stopped. */

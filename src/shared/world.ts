@@ -105,7 +105,7 @@ export function createWorld(office: Office): World {
     snapshotSeq: 0,
     controller: empty.controller,
     modelMenu: null,
-    notifications: { tier1: 0, tier2: 0, toast: 0, sound: 0 },
+    notifications: { tier1: 0, tier2: 0, toast: 0, sound: 0, lastSound: null },
     banner: null,
     logView: null,
     cabinet: null,

@@ -121,3 +121,11 @@ describe('findMeLog', () => {
     expect(DATA_SOURCE_IDS).not.toContain('findMeLog');
   });
 });
+
+describe('customSoundDir', () => {
+  it('isolated: data dir; default: userData; never a doctor source', () => {
+    expect(resolveDataPaths({ dataDir, homeDir: home, userDataDir: userData, projectDir: project }).customSoundDir).toBe(dataDir);
+    expect(resolveDataPaths({ homeDir: home, userDataDir: userData, projectDir: project }).customSoundDir).toBe(userData);
+    expect(DATA_SOURCE_IDS).not.toContain('customSoundDir');
+  });
+});
