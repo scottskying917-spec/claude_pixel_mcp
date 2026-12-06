@@ -3,7 +3,7 @@
  * event's structured fields, so no command, tool input or raw event name can reach the card through it.
  */
 import type { PixelEvent } from './formats.ts';
-import type { AgentState, FindMeTier } from './types.ts';
+import type { AgentState, CabinetTab, FindMeTier } from './types.ts';
 
 /** Tools whose `tool_input.description` is the caller's own plain words for the call, shown before any phrase. */
 export const DESCRIPTION_TOOLS: ReadonlySet<string> = new Set(['Bash', 'PowerShell', 'Agent', 'Task']);
@@ -17,6 +17,26 @@ export const QUOTA_OUT = '額度用完了';
 /** What a creature says in its speech bubble once it reaches the player (M3 D5). */
 export const FIND_ME_SPEECH: Readonly<Record<FindMeTier, string>> = { 1: '找你！', 2: '做完了！' };
 const REPLY = '等你回覆';
+
+/** Every word the file cabinet window shows of its own (M3 D9). */
+export const CABINET_TEXT = {
+  title: '檔案櫃',
+  tabs: { claude_md: 'CLAUDE.md', skills: '技能', plugins: '外掛技能' } satisfies Record<CabinetTab, string>,
+  scopes: { global: '全域', project: '專案' } satisfies Record<'global' | 'project', string>,
+  project: (name: string) => `專案：${name}`,
+  noProject: '沒有綁定專案',
+  empty: '這裡沒有檔案',
+  skipped: (count: number) => `有 ${count} 個項目讀不到，已略過`,
+  loading: '讀取中…',
+  truncated: '檔案太大，只顯示前 256 KB',
+  pluginOnly: '外掛技能只顯示名稱和說明',
+  listFailed: '讀不到檔案櫃',
+  readFailed: '讀不到這個檔案',
+  listHint: '←→ 分頁 · ↑↓ 選擇 · Enter 打開 · Esc 關閉',
+  readHint: '↑↓ 捲動 · PgUp PgDn 翻頁 · Esc 或 Backspace 回清單',
+  backHint: 'Esc 或 Backspace 回清單',
+  failedHint: 'Esc 關閉',
+} as const;
 
 /** Maps, never object literals: a tool named `constructor` must not find a prototype key. */
 const TOOL_PHRASES: ReadonlyMap<string, string> = new Map([

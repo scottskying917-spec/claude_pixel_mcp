@@ -255,6 +255,8 @@ export interface CabinetViewDump {
   viewingId: string | null;
   itemCount: number;
   error: string | null;
+  /** The first line of the open file in view; 0 on the list. */
+  scrollTop: number;
 }
 
 export interface OfficeStateDump {

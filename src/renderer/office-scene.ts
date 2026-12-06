@@ -1,16 +1,17 @@
 import * as Phaser from 'phaser';
 import { TILES, TILE_SIZE, type Office } from '../shared/office.ts';
-import { inspectPopup, isAdjacentToFile, isAdjacentToTerminal } from '../shared/proximity.ts';
+import { inspectPopup, isAdjacentToCabinet, isAdjacentToFile, isAdjacentToTerminal } from '../shared/proximity.ts';
 import type { Facing, ModelId, Tile } from '../shared/types.ts';
 import { sendHome, tickVisits, type Visits } from '../shared/visits.ts';
 import { STEP_MS, stepTarget, walkFrame, type World } from '../shared/world.ts';
 import { showFrame, tileToPixel } from './actor.ts';
 import { CreatureOverlay } from './creature-overlay.ts';
+import { opensCabinet, type FileCabinet } from './file-cabinet.ts';
 import { opensLog, type FindMeLogView } from './find-me-log-view.ts';
 import { speechOf, startsNewWork, type SeenActivity } from './find-me.ts';
 import type { InspectPopup } from './inspect-popup.ts';
 import { parseManifest } from '../shared/manifest.ts';
-import { opensMenu, type ModelSwitchMenu } from './model-switch-menu.ts';
+import { opensMenu, type KeyInput, type ModelSwitchMenu } from './model-switch-menu.ts';
 import { creatureBadge } from './visuals.ts';
 
 const TILE_CHARS = Object.keys(TILES);
@@ -18,6 +19,13 @@ const KEY_FACING: Readonly<Record<string, Facing>> = { ArrowDown: 'down', ArrowL
 
 const cssColor = (color: number) => `#${color.toString(16).padStart(6, '0')}`;
 const sameTile = (a: Tile, b: Tile) => a.x === b.x && a.y === b.y;
+
+/** The model switch menu, the log and the file cabinet: only one is ever open, and an open one takes every key. */
+interface SceneWindow {
+  readonly isOpen: boolean;
+  open(): void;
+  handleKey(e: KeyInput): void;
+}
 
 /** The model switch terminal, a small computer on the floor: monitor with a cyan screen, stand, keyboard. */
 const TERMINAL_ART = [
@@ -46,6 +54,7 @@ export interface OfficeSceneParts {
   popup: InspectPopup;
   menu: ModelSwitchMenu;
   log: FindMeLogView;
+  cabinet: FileCabinet;
   /** Started by 「AI 找我」 pushes; the scene walks them every frame. */
   visits: Visits;
   /** Sprite key to character name: the scene fills it from the manifest. */
@@ -63,6 +72,8 @@ export class OfficeScene extends Phaser.Scene {
   private readonly popup: InspectPopup;
   private readonly menu: ModelSwitchMenu;
   private readonly log: FindMeLogView;
+  private readonly cabinet: FileCabinet;
+  private readonly windows: readonly SceneWindow[];
   private readonly visits: Visits;
   private readonly names: Map<string, string>;
   private readonly speechLayer: HTMLElement;
@@ -81,13 +92,15 @@ export class OfficeScene extends Phaser.Scene {
    */
   private readonly seenKeys = new WeakSet<KeyboardEvent>();
 
-  constructor({ office, world, popup, menu, log, visits, names, speechLayer, onReady }: OfficeSceneParts) {
+  constructor({ office, world, popup, menu, log, cabinet, visits, names, speechLayer, onReady }: OfficeSceneParts) {
     super('office');
     this.office = office;
     this.world = world;
     this.popup = popup;
     this.menu = menu;
     this.log = log;
+    this.cabinet = cabinet;
+    this.windows = [menu, log, cabinet];
     this.visits = visits;
     this.names = names;
     this.speechLayer = speechLayer;
@@ -116,12 +129,13 @@ export class OfficeScene extends Phaser.Scene {
       this.seenKeys.add(event);
       // Only the focused window may act on a key, whatever else delivers it.
       if (!window.pixelApi.isWindowFocused()) return;
-      // An open menu or log takes every key, so arrows move its cursor and never the player, and only one is ever open.
-      if (this.menu.isOpen) return this.menu.handleKey(event);
-      if (this.log.isOpen) return this.log.handleKey(event);
+      // An open window takes every key, so arrows move its cursor and never the player, and only one is ever open.
+      const open = this.openOne();
+      if (open) return open.handleKey(event);
       const player = this.world.player;
       if (opensMenu(event, !player.moving && isAdjacentToTerminal(this.office, player.tile))) return this.openWindow(this.menu);
       if (opensLog(event, !player.moving && isAdjacentToFile(this.office, player.tile))) return this.openWindow(this.log);
+      if (opensCabinet(event, !player.moving && isAdjacentToCabinet(this.office, player.tile))) return this.openWindow(this.cabinet);
       const facing = KEY_FACING[event.key];
       // Ctrl/Alt/Win + arrow belong to the OS (window snapping, etc.), and their keyup may never reach us.
       if (!facing || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
@@ -132,7 +146,7 @@ export class OfficeScene extends Phaser.Scene {
     this.input.on(Phaser.Input.Events.POINTER_DOWN, (pointer: Phaser.Input.Pointer) => {
       if (pointer.button !== 0) return;
       const tile = { x: Math.floor(pointer.worldX / TILE_SIZE), y: Math.floor(pointer.worldY / TILE_SIZE) };
-      if (!sameTile(tile, this.office.file) || !window.pixelApi.isWindowFocused() || this.menu.isOpen || this.log.isOpen) return;
+      if (!sameTile(tile, this.office.file) || !window.pixelApi.isWindowFocused() || this.openOne()) return;
       this.openWindow(this.log);
     });
     keyboard.on('keyup', (event: KeyboardEvent) => {
@@ -160,8 +174,13 @@ export class OfficeScene extends Phaser.Scene {
     if (facing) this.startStep(facing);
   }
 
-  /** A held arrow must not walk on once the menu or the log closes, and the inspect card must not sit under it. */
-  private openWindow(modal: ModelSwitchMenu | FindMeLogView): void {
+  /** The window that is open, if any. */
+  private openOne(): SceneWindow | undefined {
+    return this.windows.find((w) => w.isOpen);
+  }
+
+  /** A held arrow must not walk on once the window closes, and the inspect card must not sit under it. */
+  private openWindow(modal: SceneWindow): void {
     this.held = [];
     this.queued = null;
     modal.open();
@@ -189,10 +208,10 @@ export class OfficeScene extends Phaser.Scene {
     }
   }
 
-  /** Draws what the world says, and opens the inspect card next to a busy creature unless the menu or the log is open. */
+  /** Draws what the world says, and opens the inspect card next to a busy creature unless a window is open. */
   private showStatus(delta: number): void {
     this.world.creatures.forEach((c, i) => this.overlays[i].sync(c, creatureBadge(c.id, this.world.controller), delta));
-    const popup = this.menu.isOpen || this.log.isOpen ? null : inspectPopup(this.office, this.world, Date.now());
+    const popup = this.openOne() ? null : inspectPopup(this.office, this.world, Date.now());
     // The dump and the card change in the same frame, so a test never sees one without the other.
     this.world.popup = popup;
     if (!popup) return this.popup.hide();

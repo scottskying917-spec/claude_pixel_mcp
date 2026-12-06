@@ -3,6 +3,7 @@ import { OFFICE_ROWS, parseOffice } from '../shared/office.ts';
 import type { FindMeEvent, ModelId } from '../shared/types.ts';
 import { callVisitor, type Visits } from '../shared/visits.ts';
 import { applySnapshot, createWorld, dumpState } from '../shared/world.ts';
+import { FileCabinet, cabinetLines } from './file-cabinet.ts';
 import { FindMeLogView, logLines } from './find-me-log-view.ts';
 import { BANNER_MS, countFindMe, visitCall } from './find-me.ts';
 import { InspectPopup } from './inspect-popup.ts';
@@ -32,6 +33,12 @@ const logEl = document.getElementById('find-me-log')!;
 const log: FindMeLogView = new FindMeLogView(window.pixelApi, (state) => {
   renderLines(logEl, logLines(state, nameOf));
   world.logView = log.dump();
+});
+
+const cabinetEl = document.getElementById('file-cabinet')!;
+const cabinet: FileCabinet = new FileCabinet(window.pixelApi, (state) => {
+  renderLines(cabinetEl, cabinetLines(state));
+  world.cabinet = cabinet.dump();
 });
 
 const bannerEl = document.getElementById('find-me-banner')!;
@@ -92,6 +99,7 @@ new Phaser.Game({
     popup: new InspectPopup(document.getElementById('inspect-popup')!, ZOOM),
     menu,
     log,
+    cabinet,
     visits,
     names,
     speechLayer: document.getElementById('speech-layer')!,

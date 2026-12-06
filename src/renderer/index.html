@@ -74,6 +74,33 @@
       #find-me-log .info, #find-me-log .hint { color: #b8b8c4; }
       #find-me-log .selected { background: #4ecdc4; color: #14121e; }
       #find-me-log .error { color: #ff6b6b; }
+      /* The file cabinet: over the middle of the office (only one window is ever open), see-through, never focused or clicked. */
+      #file-cabinet {
+        position: absolute;
+        top: 120px;
+        left: 50%;
+        transform: translateX(-50%);
+        width: 640px;
+        padding: 6px 12px;
+        background: rgba(20, 18, 30, 0.9);
+        border: 3px solid #f4ecd8;
+        box-shadow: 3px 3px 0 #000;
+        color: #f4ecd8;
+        font: 13px/1.35 Consolas, "Microsoft JhengHei", ui-monospace, monospace;
+        pointer-events: none;
+        user-select: none;
+      }
+      #file-cabinet[hidden] { display: none; }
+      /* One screen line each: a file's lines are wrapped already, and a long list row ends in an ellipsis. */
+      #file-cabinet > div { min-height: 1.35em; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+      #file-cabinet .title { color: #ffe066; }
+      #file-cabinet .tabs { color: #4ecdc4; margin: 2px 0; }
+      #file-cabinet .info, #file-cabinet .path, #file-cabinet .hint { color: #b8b8c4; }
+      #file-cabinet .selected { background: #4ecdc4; color: #14121e; }
+      #file-cabinet .warning, #file-cabinet .note { color: #ffa94d; }
+      #file-cabinet .error { color: #ff6b6b; }
+      #file-cabinet .text { padding: 0 6px; background: rgba(0, 0, 0, 0.35); border-left: 3px solid #5d6470; }
+      #file-cabinet .hint { margin-top: 2px; }
       /* The banner for a Tier 1 call (D6): bottom right for 5 s, see-through, never focused or clicked. */
       #find-me-banner {
         position: absolute;
@@ -123,6 +150,7 @@
     <div id="inspect-popup" hidden></div>
     <div id="model-switch-menu" hidden></div>
     <div id="find-me-log" hidden></div>
+    <div id="file-cabinet" hidden></div>
     <div id="find-me-banner" hidden></div>
     <script type="module" src="./main.ts"></script>
   </body>
