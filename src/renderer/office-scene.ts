@@ -2,9 +2,11 @@ import * as Phaser from 'phaser';
 import { TILES, TILE_SIZE, type Office } from '../shared/office.ts';
 import { inspectPopup, isAdjacentToCabinet, isAdjacentToFile, isAdjacentToTerminal } from '../shared/proximity.ts';
 import type { CreatureKey, Facing, Tile } from '../shared/types.ts';
-import { sendHome, tickVisits, type Visits } from '../shared/visits.ts';
+import { createIdle } from '../shared/idle.ts';
+import { idleRng, type IdleSettings } from '../shared/idle-settings.ts';
+import { sendHome, type Visits } from '../shared/visits.ts';
 import { STEP_MS } from '../shared/motion.ts';
-import { stepTarget, walkFrame, type World } from '../shared/world.ts';
+import { stepTarget, tickCreatures, walkFrame, type World } from '../shared/world.ts';
 import { showFrame, tileToPixel } from './actor.ts';
 import { CreatureOverlay, drawMonitor } from './creature-overlay.ts';
 import { opensCabinet, type FileCabinet } from './file-cabinet.ts';
@@ -58,6 +60,8 @@ export interface OfficeSceneParts {
   cabinet: FileCabinet;
   /** Started by 「AI 找我」 pushes; the scene walks them every frame. */
   visits: Visits;
+  /** When idle creatures doze or head for the pantry (M4 D5), and the dice they roll. */
+  idle: IdleSettings;
   /** Sprite key to character name: the scene fills it from the manifest. */
   names: Map<string, string>;
   /** Where the creatures' speech bubbles go, over the canvas. */
@@ -76,6 +80,8 @@ export class OfficeScene extends Phaser.Scene {
   private readonly cabinet: FileCabinet;
   private readonly windows: readonly SceneWindow[];
   private readonly visits: Visits;
+  private readonly idle: IdleSettings;
+  private readonly rng: () => number;
   private readonly names: Map<string, string>;
   private readonly speechLayer: HTMLElement;
   /** Each creature's activity on the last frame, to see new work begin (D5: new work calls a visitor back). */
@@ -93,7 +99,7 @@ export class OfficeScene extends Phaser.Scene {
    */
   private readonly seenKeys = new WeakSet<KeyboardEvent>();
 
-  constructor({ office, world, popup, menu, log, cabinet, visits, names, speechLayer, onReady }: OfficeSceneParts) {
+  constructor({ office, world, popup, menu, log, cabinet, visits, idle, names, speechLayer, onReady }: OfficeSceneParts) {
     super('office');
     this.office = office;
     this.world = world;
@@ -103,6 +109,8 @@ export class OfficeScene extends Phaser.Scene {
     this.cabinet = cabinet;
     this.windows = [menu, log, cabinet];
     this.visits = visits;
+    this.idle = idle;
+    this.rng = idleRng(idle);
     this.names = names;
     this.speechLayer = speechLayer;
     this.onReady = onReady;
@@ -163,12 +171,16 @@ export class OfficeScene extends Phaser.Scene {
       this.held = [];
       this.queued = null;
     });
-    // Ready means the first frame is on screen, so a screenshot taken right away is never blank.
-    this.game.events.once(Phaser.Core.Events.POST_RENDER, () => this.onReady());
+    // Ready means the first frame is on screen, so a screenshot taken right away is never blank. The idle clocks start
+    // then, never from a replayed event's time (M4 D5).
+    this.game.events.once(Phaser.Core.Events.POST_RENDER, () => {
+      this.world.idle = createIdle(this.office, Date.now(), this.idle.thresholdMs);
+      this.onReady();
+    });
   }
 
   update(_time: number, delta: number): void {
-    this.moveVisitors();
+    this.moveCreatures();
     this.showStatus(delta);
     const player = this.world.player;
     if (player.moving) {
@@ -193,25 +205,18 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   /**
-   * Moves every visit on by a step at most, then puts each creature where its visit has it: on its seat facing down
-   * when it has none. A creature that starts new work heads back first.
+   * Moves every visit and idle walk on by a step at most, and puts each creature where they have it. A visitor that
+   * starts new work heads back first; the idle state sees the new work itself.
    */
-  private moveVisitors(): void {
+  private moveCreatures(): void {
     const { world, visits } = this;
     for (const c of world.creatures) {
       const now: SeenActivity = { state: c.activityState, startedAtEpochMs: c.startedAtEpochMs };
       if (startsNewWork(this.activity.get(c.key), now)) sendHome(visits, c.key);
       this.activity.set(c.key, now);
     }
-    const seated = world.creatures.filter((c) => !visits.has(c.key)).map((c) => c.tile);
-    tickVisits(visits, { office: this.office, player: world.player.tile, seated }, Date.now());
-    for (const c of world.creatures) {
-      const visit = visits.get(c.key);
-      c.tile = { ...(visit?.tile ?? this.office.seats[c.id]) };
-      c.facing = visit?.facing ?? 'down';
-      c.visit = visit?.state ?? 'seated';
-      c.speech = speechOf(visit);
-    }
+    tickCreatures(world, this.office, visits, Date.now(), this.rng);
+    for (const c of world.creatures) c.speech = speechOf(visits.get(c.key));
   }
 
   /** Draws what the world says, and opens the inspect card next to a busy creature unless a window is open. */

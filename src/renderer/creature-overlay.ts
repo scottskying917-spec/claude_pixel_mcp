@@ -1,8 +1,9 @@
 /**
- * One creature on screen: its sprite, which walks from tile to tile on a visit to the player, and the status drawn
- * around it. The quota bar, the `AGY` badge and the monitor stay on its desk; the tint, the cue over its head and the
- * speech bubble go with it. Every glyph is a tiny bitmap drawn pixel by pixel, so it stays crisp at any zoom. The speech
- * bubble is a DOM element over the canvas instead: Chinese needs more pixels than the canvas has.
+ * One creature on screen: its sprite, which walks from tile to tile on a visit to the player or an idle walk to the
+ * pantry, and the status drawn around it. The quota bar, the `AGY` badge and the monitor stay on its desk; the tint,
+ * the cue over its head, the `zzz` of a dozing one and the speech bubble go with it. Every glyph is a tiny bitmap
+ * drawn pixel by pixel, so it stays crisp at any zoom. The speech bubble is a DOM element over the canvas instead:
+ * Chinese needs more pixels than the canvas has.
  */
 import * as Phaser from 'phaser';
 import { TILE_SIZE } from '../shared/office.ts';
@@ -10,7 +11,7 @@ import { QUOTA_COLOR, type MonitorColor, type Tile } from '../shared/types.ts';
 import { STEP_MS } from '../shared/motion.ts';
 import { walkFrame, type Creature } from '../shared/world.ts';
 import { showFrame, tileToPixel } from './actor.ts';
-import { MONITOR_SCREEN, QUOTA_TINT, STATE_CUE, formatDuration, quotaBar, type CreatureBadge, type Cue } from './visuals.ts';
+import { MONITOR_SCREEN, QUOTA_TINT, STATE_CUE, ZZZ, formatDuration, quotaBar, type CreatureBadge, type Cue } from './visuals.ts';
 
 type Bitmap = readonly string[];
 
@@ -120,6 +121,8 @@ export function drawMonitor(g: Phaser.GameObjects.Graphics, color: MonitorColor,
   g.fillStyle(screen).fillRect(x - 4, deskTop + 10, 8, 4);
 }
 
+const sameTile = (a: Tile, b: Tile) => a.x === b.x && a.y === b.y;
+
 const textWidth = (text: string) => [...text].reduce((w, ch) => w + FONT[ch][0].length + 1, -1);
 
 /** `text` on a dark plate, top left at (x, y). */
@@ -154,6 +157,8 @@ export class CreatureOverlay {
   private bounce: Phaser.Tweens.Tween | null = null;
   /** The step under way, one tile per STEP_MS. */
   private step: Phaser.Tweens.Tween | null = null;
+  /** Its own seat, where the bounce may run and the head layer stays put. */
+  private readonly seat: Tile;
   /** The tile the sprite stands on, or walks to. */
   private tile: Tile;
   private walkMs = 0;
@@ -163,6 +168,7 @@ export class CreatureOverlay {
   constructor(scene: Phaser.Scene, sprite: Phaser.GameObjects.Sprite, seat: Tile, speechLayer: HTMLElement) {
     this.scene = scene;
     this.sprite = sprite;
+    this.seat = { ...seat };
     this.tile = { ...seat };
     this.seatX = Math.round(sprite.x);
     this.baseY = sprite.y;
@@ -183,7 +189,7 @@ export class CreatureOverlay {
   sync(creature: Creature, badge: CreatureBadge, deltaMs: number): void {
     this.walk(creature, deltaMs);
     // Seated and still: the bounce may run, and the head layer stays put while the sprite bobs.
-    const home = creature.visit === 'seated' && this.step === null;
+    const home = creature.visit === 'seated' && sameTile(creature.tile, this.seat) && this.step === null;
     this.head.setPosition(this.sprite.x - this.seatX, home ? 0 : this.sprite.y - this.baseY);
     this.placeSpeech(creature.speech);
     if (creature.monitorColor !== this.monitorShown) {
@@ -194,7 +200,8 @@ export class CreatureOverlay {
     const cue = STATE_CUE[creature.state];
     const color = QUOTA_COLOR[creature.quota.status];
     const countdown = creature.countdownSec === null ? null : formatDuration(creature.countdownSec);
-    const key = `${cue}|${color}|${creature.quota.remainingPct}|${countdown}|${badge}|${home}|${creature.speech}`;
+    const dozing = creature.idle === 'dozing';
+    const key = `${cue}|${color}|${creature.quota.remainingPct}|${countdown}|${badge}|${home}|${creature.speech}|${dozing}`;
     if (key === this.shown) return;
     this.shown = key;
 
@@ -226,6 +233,7 @@ export class CreatureOverlay {
     const icon = BADGE[cue];
     if (icon && !talking) drawBitmap(m, ICON[icon], x + 3, head - 9);
     if (cue === 'countdown' && countdown !== null && !talking) drawLabel(m, countdown, x - Math.ceil((textWidth(countdown) + 2) / 2), head - 9, 0xff6b6b);
+    if (dozing) drawBitmap(m, ZZZ, x - ZZZ[0].length / 2, head - ZZZ.length - 1);
   }
 
   /** Starts a step whenever the world moves the creature to another tile, and shows the walk frames while it steps. */
@@ -243,7 +251,7 @@ export class CreatureOverlay {
       });
     }
     // The walk cycle runs on between steps, so a long walk shows every frame of it.
-    const walking = creature.visit === 'going' || creature.visit === 'returning';
+    const walking = creature.visit === 'going' || creature.visit === 'returning' || creature.idle === 'to_pantry' || creature.idle === 'returning';
     this.walkMs = this.step || walking ? this.walkMs + deltaMs : 0;
     showFrame(this.sprite, creature.facing, this.step ? walkFrame(this.walkMs) : 0);
   }

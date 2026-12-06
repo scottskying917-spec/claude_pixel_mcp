@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { OFFICE_ROWS, parseOffice } from '../shared/office.ts';
 import type { ActivityState, FindMeEvent, NotifyCounters } from '../shared/types.ts';
 import { callVisitor, tickVisits, type Visits } from '../shared/visits.ts';
+import { createWorld } from '../shared/world.ts';
 import { countFindMe, speechOf, startsNewWork, visitCall, type SeenActivity } from './find-me.ts';
 
 const office = parseOffice(OFFICE_ROWS);
@@ -24,15 +25,32 @@ const ZERO: NotifyCounters = { tier1: 0, tier2: 0, toast: 0, sound: 0 };
 
 describe('visitCall', () => {
   it("walks the creature drawn for the call's model, keyed model:<id>, from its own seat", () => {
-    expect(visitCall(event({}), office)).toEqual({ id: 'model:opus', tier: 1, seat: office.seats.opus });
-    expect(visitCall(event({ model: 'grok', instanceId: 'model:grok', tier: 2, reason: 'delegate_done' }), office)).toEqual({ id: 'model:grok', tier: 2, seat: office.seats.grok });
+    const { creatures } = createWorld(office);
+    expect(visitCall(event({}), office, creatures)).toEqual({ id: 'model:opus', tier: 1, seat: office.seats.opus, from: office.seats.opus });
+    expect(visitCall(event({ model: 'grok', instanceId: 'model:grok', tier: 2, reason: 'delegate_done' }), office, creatures)).toEqual({
+      id: 'model:grok',
+      tier: 2,
+      seat: office.seats.grok,
+      from: office.seats.grok,
+    });
   });
 
   it("walks the Sonnet seat's creature for a subagent, whatever its instance", () => {
     const visits: Visits = new Map();
-    callVisitor(visits, visitCall(event({ model: 'sonnet', instanceId: 'subagent:agent-7', tier: 2, reason: 'subagent_done' }), office), 0);
+    callVisitor(visits, visitCall(event({ model: 'sonnet', instanceId: 'subagent:agent-7', tier: 2, reason: 'subagent_done' }), office, createWorld(office).creatures), 0);
     expect([...visits.keys()]).toEqual(['model:sonnet']);
     expect(visits.get('model:sonnet')).toMatchObject({ seat: office.seats.sonnet, tile: office.seats.sonnet, tier: 2 });
+  });
+
+  it('starts where the creature stands: one in the pantry walks to the player from there, and its way back ends at its seat', () => {
+    const { creatures } = createWorld(office);
+    const pantry = office.pantry[0];
+    creatures.find((c) => c.id === 'opus')!.tile = { ...pantry };
+    const call = visitCall(event({}), office, creatures);
+    expect(call.from).toEqual(pantry);
+    const visits: Visits = new Map();
+    callVisitor(visits, call, 0);
+    expect(visits.get('model:opus')).toMatchObject({ state: 'going', tile: pantry, seat: office.seats.opus, home: office.seats.opus });
   });
 });
 

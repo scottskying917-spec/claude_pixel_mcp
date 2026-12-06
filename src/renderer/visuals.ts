@@ -62,6 +62,21 @@ export const MONITOR_SCREEN: Readonly<Record<MonitorColor, number>> = {
   white: 0xfffaf0,
 };
 
+/**
+ * Over a dozing creature's head (M4 D5): a small z and a big one, white on a dark plate, centered on the head with
+ * its bottom row one pixel above it. `k` dark, `w` white, `.` clear.
+ */
+export const ZZZ: readonly string[] = [
+  '.kkkkkkkkkk.',
+  'kkkkkkwwwwwk',
+  'kkkkkkkkkwkk',
+  'kwwwwkkkwkkk',
+  'kkkwkkkwkkkk',
+  'kkwkkkwwwwwk',
+  'kwwwwkkkkkkk',
+  '.kkkkkkkkkk.',
+];
+
 /** The mark beside a creature's quota bar: `agy` on Opus while an agy model has taken over, so its bar reads agy's quota. */
 export type CreatureBadge = 'agy' | null;
 

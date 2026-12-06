@@ -1,4 +1,5 @@
 import * as Phaser from 'phaser';
+import { idleSettings } from '../shared/idle-settings.ts';
 import { OFFICE_ROWS, parseOffice } from '../shared/office.ts';
 import type { FindMeEvent, ModelId } from '../shared/types.ts';
 import { callVisitor, type Visits } from '../shared/visits.ts';
@@ -69,7 +70,7 @@ function playSound(): void {
 // 「AI 找我」: the creature walks over and the log window gains a row; a Tier 1 call also gets the banner and the sound.
 window.pixelApi.onFindMe((event) => {
   const { toast, ...entry } = event;
-  callVisitor(visits, visitCall(event, office), Date.now());
+  callVisitor(visits, visitCall(event, office, world.creatures), Date.now());
   world.notifications = countFindMe(world.notifications, event);
   log.add(entry);
   if (!toast) return;
@@ -101,6 +102,7 @@ new Phaser.Game({
     log,
     cabinet,
     visits,
+    idle: idleSettings(window.pixelApi.isolated, window.pixelApi.idleArgs),
     names,
     speechLayer: document.getElementById('speech-layer')!,
     onReady: publishTestApi,

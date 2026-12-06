@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { cabinetSpec } from '../shared/cabinet.ts';
 import { APP_USER_MODEL_ID, displayPath, resolveDataPaths } from '../shared/data-paths.ts';
+import { idleArgs } from '../shared/idle-settings.ts';
 import { redactHome } from '../shared/redact.ts';
 import { checkDataDir, formatDoctor, runDoctor, type FsReader } from '../shared/doctor.ts';
 import { loadLastProject, saveLastProject, switchLaunchPlan, type SpawnPlan } from '../shared/launcher.ts';
@@ -234,8 +235,9 @@ function createWindow(show: boolean, projectDir?: string): BrowserWindow {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      // The preload reads it from its argv, so the renderer plays the find-me sound muted in isolated runs (D7).
-      additionalArguments: dataDir ? ['--pixel-office-isolated'] : [],
+      // The preload reads them from its argv: the renderer plays the find-me sound muted in isolated runs (D7), and a
+      // test may make the creatures idle (M4 D5). The idle variables never reach a normal window.
+      additionalArguments: [...(dataDir ? ['--pixel-office-isolated'] : []), ...idleArgs(dataDir !== undefined, process.env)],
     },
   });
   // The office is the only page this window shows: no popups, no drag-and-drop or link navigation.

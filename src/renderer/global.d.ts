@@ -9,6 +9,8 @@ declare global {
       versions: { electron: string; chrome: string };
       /** Running on a test data dir: the find-me sound plays at volume 0. */
       isolated: boolean;
+      /** The idle test settings main passed in isolated mode (M4 D5), raw: `idleSettings` parses them. */
+      idleArgs: readonly string[];
       isWindowFocused(): boolean;
       getSnapshot(): Promise<OfficeSnapshot>;
       /** Returns the unsubscribe function. */

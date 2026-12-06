@@ -249,6 +249,8 @@ export interface CreatureDump {
   speech: string | null;
   /** The monitor on its desk, which stays there while the creature visits the player. */
   monitorColor: MonitorColor;
+  /** What it does while idle (M4 D5); `none` while it works or visits the player. */
+  idle: IdleMode;
 }
 
 /** How many calls reached the player this run, and how many made a toast or a sound. */
@@ -286,6 +288,8 @@ export interface CabinetViewDump {
 export interface OfficeStateDump {
   player: { tile: Tile; facing: Facing; moving: boolean; frame: number };
   creatures: CreatureDump[];
+  /** How long a creature has nothing to do before it dozes or heads for the pantry; null: never (isolated by default). */
+  idleThresholdMs: number | null;
   popup: PopupDump | null;
   /** The `seq` of the last snapshot applied; 0 before the first. */
   snapshotSeq: number;

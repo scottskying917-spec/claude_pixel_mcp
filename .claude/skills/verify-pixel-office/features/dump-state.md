@@ -17,9 +17,11 @@
 | Field | Holds |
 |---|---|
 | `player` | `{ tile, facing, moving, frame }`. |
-| `creatures` | One per seat, five in `MODEL_IDS` order; the Sonnet seat shows the longest-running live subagent (M4 gives each subagent its own creature): `{ instanceId, id, tile, facing, state, quotaColor, remainingPct, countdownSec, bubble, task, project, subagent, visit, speech, monitorColor }`. `tile` follows a visitor as it walks; `monitorColor` stays with the desk (M4 D2). |
+| `creatures` | One per seat, five in `MODEL_IDS` order; the Sonnet seat shows the longest-running live subagent (M4 gives each subagent its own creature): `{ instanceId, id, tile, facing, state, quotaColor, remainingPct, countdownSec, bubble, task, project, subagent, visit, speech, monitorColor, idle }`. `tile` follows a visitor or an idle walker as it walks; `monitorColor` stays with the desk (M4 D2). |
 | `creatures[].visit` | `seated`, `going` (walking to the player), `talking` (next to the player for 5 s), `returning` (walking back), or `queued` (waiting on its seat for a free tile next to the player). |
+| `creatures[].idle` | What it does with nothing to do (M4 D5): `none`, `dozing` (on its seat, a `zzz` over its head), `to_pantry`, `at_pantry` (on a pantry tile, facing up to the counter), or `returning` (new work or an exhausted quota walks it back to its seat). Always `none` while it visits the player. Only a creature on its own seat (`none` or `dozing`, and `visit` `seated` or `queued`) blocks the player. |
 | `creatures[].speech` | The bubble text while it talks: `找你！` for Tier 1, `做完了！` for Tier 2. Null otherwise. |
+| `idleThresholdMs` | How long a creature has nothing to do before it idles: 20000 in normal mode. Null means never, which is isolated mode unless `PIXEL_OFFICE_IDLE_MS` is a positive integer; `PIXEL_OFFICE_IDLE_SEED` then fixes the doze-or-pantry rolls. Both variables are ignored in normal mode. |
 | `popup` | The open inspect card, or null. |
 | `snapshotSeq` | The last data snapshot applied, 0 before the first. |
 | `controller`, `modelMenu` | The model switch: see `model-switch.md`. |
@@ -38,7 +40,7 @@ Preconditions:
 
 - The baseline from the README holds.
 
-- **Dump to a file.** Run `D cli --name dump-state --expect-code 0 -- --dump-state --out "{evidence}/dump.json"`. It shows exit code 0. `dump.json` has `mode` `isolated`, a `dataDir` under `~\...\pixel-office-verify-*\data`, the player `{ tile: {x:9,y:11}, facing: "down", moving: false, frame: 0 }`, and five creatures at the seats listed in the README, each `visit` `seated` and `speech` null. `notifications` is `{ tier1: 0, tier2: 0, toast: 0, sound: 0 }`, and `banner`, `logView` and `cabinet` are null.
+- **Dump to a file.** Run `D cli --name dump-state --expect-code 0 -- --dump-state --out "{evidence}/dump.json"`. It shows exit code 0. `dump.json` has `mode` `isolated`, a `dataDir` under `~\...\pixel-office-verify-*\data`, the player `{ tile: {x:9,y:11}, facing: "down", moving: false, frame: 0 }`, and five creatures at the seats listed in the README, each `visit` `seated`, `idle` `none` and `speech` null. `idleThresholdMs` is null: a verify run never idles. `notifications` is `{ tier1: 0, tier2: 0, toast: 0, sound: 0 }`, and `banner`, `logView` and `cabinet` are null.
 - **Proof.** Use `dump.json` and `cli.json` in the evidence dir.
 
 ## Gotchas

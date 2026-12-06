@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('pixelApi', {
   versions: { electron: process.versions.electron, chrome: process.versions.chrome },
   /** Main adds this argument when it runs on a test data dir (PIXEL_OFFICE_DATA_DIR). */
   isolated: process.argv.includes('--pixel-office-isolated'),
+  /** `PIXEL_OFFICE_IDLE_MS` and `PIXEL_OFFICE_IDLE_SEED` as main passed them, in isolated mode only; the renderer parses them. */
+  idleArgs: process.argv.filter((arg) => arg.startsWith('--pixel-office-idle-')),
   isWindowFocused: () => windowFocused,
   getSnapshot: (): Promise<OfficeSnapshot> => ipcRenderer.invoke('office:get-snapshot'),
   /** Returns the unsubscribe function. */

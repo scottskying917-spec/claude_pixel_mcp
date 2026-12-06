@@ -3,9 +3,12 @@ import { DEMO_HOME, permissionRequest, preToolUse, stop, subagentStart, subagent
 import { hookPayloadToPixelEvent } from './model-detector.ts';
 import { OFFICE_ROWS, parseOffice } from './office.ts';
 import type { QuotaInputs } from './quota-normalizer.ts';
-import { applyPixelEvent, buildOfficeSnapshot, createOfficeMachine, setController, setQuotas } from './state-machine.ts';
-import type { Tile } from './types.ts';
-import { applySnapshot, createWorld, dumpState, isWalkable, stepTarget, walkFrame } from './world.ts';
+import { applyPixelEvent, buildOfficeSnapshot, createOfficeMachine, fixedInstanceId, setController, setQuotas } from './state-machine.ts';
+import { createIdle } from './idle.ts';
+import { STEP_MS } from './motion.ts';
+import { MODEL_IDS, type ModelId, type Tile } from './types.ts';
+import { callVisitor, type Visits } from './visits.ts';
+import { applySnapshot, createWorld, dumpState, isWalkable, stepTarget, tickCreatures, walkFrame, type World } from './world.ts';
 
 const office = parseOffice(OFFICE_ROWS);
 const NO_QUOTA_INPUTS: QuotaInputs = { statusline: null, agyUsage: null, stateQuota: null };
@@ -40,7 +43,7 @@ describe('createWorld', () => {
   it('puts the player at spawn and the five creatures at their seats, idle, seated and facing down', () => {
     const state = dumpState(createWorld(office));
     expect(state.player).toEqual({ tile: find('@'), facing: 'down', moving: false, frame: 0 });
-    const idle = { state: 'idle', quotaColor: 'gray', remainingPct: null, countdownSec: null, bubble: null, task: null, project: null, subagent: null, visit: 'seated', speech: null, monitorColor: 'off' };
+    const idle = { state: 'idle', quotaColor: 'gray', remainingPct: null, countdownSec: null, bubble: null, task: null, project: null, subagent: null, visit: 'seated', speech: null, monitorColor: 'off', idle: 'none' };
     expect(state.creatures).toEqual([
       { instanceId: 'model:opus', id: 'opus', tile: find('o'), facing: 'down', ...idle },
       { instanceId: 'model:neon', id: 'neon', tile: find('n'), facing: 'down', ...idle },
@@ -227,6 +230,126 @@ describe('stepTarget', () => {
     const seat = find('n');
     world.player.tile = { x: seat.x + 1, y: seat.y };
     expect(stepTarget(office, world, 'left')).toBeNull();
+  });
+});
+
+describe('stepTarget and idle creatures', () => {
+  it('walks through a creature out of its seat, in the pantry or on its way, but not through a dozing one', () => {
+    const world = createWorld(office);
+    const neon = world.creatures.find((c) => c.id === 'neon')!;
+    const seat = find('n');
+    const above = { x: seat.x, y: seat.y - 1 };
+    world.player.tile = { x: seat.x + 1, y: above.y };
+    for (const idle of ['to_pantry', 'at_pantry', 'returning'] as const) {
+      Object.assign(neon, { idle, tile: above });
+      expect(stepTarget(office, world, 'left'), idle).toEqual(above);
+    }
+    world.player.tile = { x: seat.x + 1, y: seat.y };
+    Object.assign(neon, { idle: 'dozing', tile: seat });
+    expect(stepTarget(office, world, 'left')).toBeNull();
+  });
+});
+
+describe('tickCreatures', () => {
+  const READY = Date.parse('2026-12-06T09:00:00Z');
+  const THRESHOLD = 1_000;
+  const DOZE = () => 0.1;
+  const PANTRY = () => 0.9;
+  const creature = (world: World, id: ModelId) => world.creatures.find((c) => c.id === id)!;
+  const idleWorld = () => {
+    const world = createWorld(office);
+    world.idle = createIdle(office, READY, THRESHOLD);
+    return world;
+  };
+  /** Ticks every STEP_MS from `fromMs` up to `toMs`. */
+  const run = (world: World, visits: Visits, rng: () => number, fromMs: number, toMs: number) => {
+    for (let ms = fromMs; ms <= toMs; ms += STEP_MS) tickCreatures(world, office, visits, ms, rng);
+  };
+
+  it('keeps everyone at their seat before the window is ready, when there is no idle state yet', () => {
+    const world = createWorld(office);
+    run(world, new Map(), PANTRY, READY, READY + 60_000);
+    for (const c of world.creatures) expect(c).toMatchObject({ tile: office.seats[c.id], facing: 'down', visit: 'seated', idle: 'none' });
+  });
+
+  it('puts a creature where its idle state has it: dozing on its seat, or on the way to and in the pantry, facing the counter', () => {
+    const dozing = idleWorld();
+    run(dozing, new Map(), DOZE, READY, READY + THRESHOLD);
+    for (const c of dozing.creatures) expect(c).toMatchObject({ tile: office.seats[c.id], facing: 'down', visit: 'seated', idle: 'dozing' });
+
+    const world = idleWorld();
+    tickCreatures(world, office, new Map(), READY + THRESHOLD, PANTRY);
+    const opus = creature(world, 'opus');
+    const own = world.idle!.creatures.get('model:opus')!;
+    expect(opus.idle).toBe('to_pantry');
+    expect(opus.tile).not.toEqual(office.seats.opus);
+    expect([opus.tile, opus.facing]).toEqual([own.tile, own.facing]);
+    run(world, new Map(), PANTRY, READY + THRESHOLD + STEP_MS, READY + THRESHOLD + 40 * STEP_MS);
+    expect(opus).toMatchObject({ idle: 'at_pantry', facing: 'up', visit: 'seated' });
+    expect(office.pantry).toContainEqual(opus.tile);
+  });
+
+  it('tells the idle state what each creature does: new work walks a pantry creature back and wakes a dozer', () => {
+    const world = idleWorld();
+    const picks = [0.9, 0.1, 0.9, 0.9, 0.9];
+    run(world, new Map(), () => picks.shift() ?? 0.9, READY, READY + THRESHOLD + 40 * STEP_MS);
+    expect([creature(world, 'opus').idle, creature(world, 'neon').idle]).toEqual(['at_pantry', 'dozing']);
+    creature(world, 'opus').state = 'working';
+    creature(world, 'neon').state = 'working';
+    const now = READY + THRESHOLD + 41 * STEP_MS;
+    tickCreatures(world, office, new Map(), now, PANTRY);
+    expect([creature(world, 'opus').idle, creature(world, 'neon').idle]).toEqual(['returning', 'none']);
+    run(world, new Map(), PANTRY, now + STEP_MS, now + 40 * STEP_MS);
+    expect(creature(world, 'opus')).toMatchObject({ tile: office.seats.opus, facing: 'down', idle: 'none' });
+  });
+
+  it('a visit wins: a creature called from the pantry stands where its visit has it, and its idle mode is none', () => {
+    const world = idleWorld();
+    const visits: Visits = new Map();
+    run(world, visits, PANTRY, READY, READY + THRESHOLD + 40 * STEP_MS);
+    const opus = creature(world, 'opus');
+    const inPantry = { ...opus.tile };
+    expect(opus.idle).toBe('at_pantry');
+    const now = READY + THRESHOLD + 41 * STEP_MS;
+    callVisitor(visits, { id: 'model:opus', tier: 1, seat: office.seats.opus, from: inPantry }, now);
+    tickCreatures(world, office, visits, now, PANTRY);
+    const visit = visits.get('model:opus')!;
+    expect(opus).toMatchObject({ visit: 'going', idle: 'none', tile: visit.tile, facing: visit.facing });
+    expect(Math.abs(opus.tile.x - inPantry.x) + Math.abs(opus.tile.y - inPantry.y)).toBe(1);
+  });
+
+  it("the seated list follows blocksPlayer: a visitor may stand on the seat of a creature in the pantry, never on a dozing one's", () => {
+    // The player between Opus's and Neon's seats: Hydrogen, called, reaches Neon's seat first unless Neon sits there.
+    const endsOn = (rng: () => number) => {
+      const world = idleWorld();
+      const visits: Visits = new Map();
+      world.player.tile = { x: 7, y: 4 };
+      // Only Neon idles: the others' clocks start a minute later.
+      for (const id of MODEL_IDS) if (id !== 'neon') world.idle!.creatures.get(fixedInstanceId(id))!.sinceMs = READY + 60_000;
+      run(world, visits, rng, READY, READY + THRESHOLD + 40 * STEP_MS);
+      const now = READY + THRESHOLD + 41 * STEP_MS;
+      callVisitor(visits, { id: 'model:hydrogen', tier: 2, seat: office.seats.hydrogen }, now);
+      run(world, visits, rng, now, now + 20 * STEP_MS);
+      expect(creature(world, 'hydrogen').visit).toBe('talking');
+      return [creature(world, 'neon').idle, creature(world, 'hydrogen').tile];
+    };
+    expect(endsOn(PANTRY)).toEqual(['at_pantry', office.seats.neon]);
+    const [idle, tile] = endsOn(DOZE);
+    expect(idle).toBe('dozing');
+    expect(tile).not.toEqual(office.seats.neon);
+  });
+});
+
+describe('dumpState idle', () => {
+  it("reports each creature's idle mode, and the threshold the renderer runs with: null for never", () => {
+    const world = createWorld(office);
+    expect(dumpState(world).idleThresholdMs).toBeNull();
+    world.idle = createIdle(office, 0, Infinity);
+    expect(dumpState(world).idleThresholdMs).toBeNull();
+    world.idle = createIdle(office, 0, 1_500);
+    expect(dumpState(world).idleThresholdMs).toBe(1_500);
+    world.creatures[1].idle = 'dozing';
+    expect(dumpState(world).creatures.map((c) => c.idle)).toEqual(['none', 'dozing', 'none', 'none', 'none']);
   });
 });
 
