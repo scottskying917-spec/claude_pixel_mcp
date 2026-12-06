@@ -6,7 +6,7 @@ import { OFFICE_ROWS, parseOffice } from '../../../../src/shared/office.ts';
 import { applyPixelEvent, createOfficeMachine, drainCalls } from '../../../../src/shared/state-machine.ts';
 import type { OfficeStateDump } from '../../../../src/shared/types.ts';
 import { createWorld, dumpState } from '../../../../src/shared/world.ts';
-import { AGY_DESCRIPTION, GROK_DESCRIPTION, HOOK_PAYLOADS, UsageError, WAIT_STATE_MS, completeJsonLines, holds, parseAction, parseActions, parseCondition, splitArgs, valueAt } from './actions.ts';
+import { AGY_DESCRIPTION, GROK_DESCRIPTION, HOOK_PAYLOADS, UsageError, WAIT_STATE_MS, completeJsonLines, facingTo, holds, nextTo, parseAction, parseActions, parseCondition, splitArgs, valueAt } from './actions.ts';
 
 group('splitArgs', () => {
   it.each([
@@ -96,6 +96,19 @@ group('wait-state conditions', () => {
 
   it.each(['state', '=idle', 'creature:bob.state=idle', 'creature:neon=idle', 'player..tile=1', 'player.tile x=1', 'popup.instance-id=x', 'player[0]=1'])('%j is a usage error', (text) => {
     expect(() => parseCondition(text)).toThrow(UsageError);
+  });
+});
+
+group('tiles', () => {
+  const at = { x: 9, y: 11 };
+
+  it('nextTo holds for the four tiles around a tile, never for the tile itself or a diagonal', () => {
+    expect([{ x: 8, y: 11 }, { x: 10, y: 11 }, { x: 9, y: 10 }, { x: 9, y: 12 }].map((t) => nextTo(t, at))).toEqual([true, true, true, true]);
+    expect([at, { x: 8, y: 10 }, { x: 11, y: 11 }].map((t) => nextTo(t, at))).toEqual([false, false, false]);
+  });
+
+  it('facingTo looks from a visitor toward the player on each side', () => {
+    expect([{ x: 8, y: 11 }, { x: 10, y: 11 }, { x: 9, y: 12 }, { x: 9, y: 10 }].map((from) => facingTo(from, at))).toEqual(['right', 'left', 'up', 'down']);
   });
 });
 

@@ -1,6 +1,6 @@
 /**
  * The driver's action language, kept free of Playwright so it can be unit tested: the `--do` splitter, the action
- * parser, the `wait-state:` condition, and the named hook payloads that `emit-hook:` pipes to `emit.ts hook`.
+ * parser, the `wait-state:` condition, two tile helpers, and the named hook payloads that `emit-hook:` pipes to `emit.ts hook`.
  */
 import {
   FAKE_KEY,
@@ -17,7 +17,7 @@ import {
   subagentStart,
   subagentStop,
 } from '../../../../fixtures/hook-payloads.ts';
-import { MODEL_IDS, type ModelId, type OfficeStateDump } from '../../../../src/shared/types.ts';
+import { MODEL_IDS, type Facing, type ModelId, type OfficeStateDump, type Tile } from '../../../../src/shared/types.ts';
 
 export class UsageError extends Error {}
 export const usage = (message: string): never => {
@@ -103,6 +103,13 @@ export const holds = (state: OfficeStateDump, c: Condition): boolean => {
   const actual = valueAt(state, c);
   return typeof actual === 'string' ? actual === c.value : JSON.stringify(actual) === c.value;
 };
+
+// ---- Tiles -------------------------------------------------------------------------------------
+
+/** Next to each other in one of the four directions a visitor stands. */
+export const nextTo = (a: Tile, b: Tile) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y) === 1;
+/** The way to face from `from` to look at a tile next to it. */
+export const facingTo = (from: Tile, to: Tile): Facing => (to.x > from.x ? 'right' : to.x < from.x ? 'left' : to.y < from.y ? 'up' : 'down');
 
 // ---- Hook payloads for emit-hook ---------------------------------------------------------------
 

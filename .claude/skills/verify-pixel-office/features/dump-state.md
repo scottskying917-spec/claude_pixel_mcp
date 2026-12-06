@@ -7,6 +7,26 @@
 - `dump-office` holds the player and all five creatures, as `window.__pixelOffice.state()` shows them.
 - `dump-meta` holds `mode` and `dataDir`, with the home dir shown as `~`.
 - `dump-out` writes the same JSON to a file.
+- `dump-find-me` holds the 「AI 找我」 fields (M3): `notifications`, `banner`, `logView`, and each creature's `visit` and `speech`.
+- `dump-cabinet` holds the file cabinet's view (M3) in `cabinet`.
+
+## The office fields
+
+`office` is `OfficeStateDump` in `src/shared/types.ts`, the same object `window.__pixelOffice.state()` returns and `wait-state:` reads.
+
+| Field | Holds |
+|---|---|
+| `player` | `{ tile, facing, moving, frame }`. |
+| `creatures` | One per seat, five in `MODEL_IDS` order; the Sonnet seat shows the longest-running live subagent (M4 gives each subagent its own creature): `{ instanceId, id, tile, facing, state, quotaColor, remainingPct, countdownSec, bubble, task, project, subagent, visit, speech }`. `tile` follows a visitor as it walks. |
+| `creatures[].visit` | `seated`, `going` (walking to the player), `talking` (next to the player for 5 s), `returning` (walking back), or `queued` (waiting on its seat for a free tile next to the player). |
+| `creatures[].speech` | The bubble text while it talks: `找你！` for Tier 1, `做完了！` for Tier 2. Null otherwise. |
+| `popup` | The open inspect card, or null. |
+| `snapshotSeq` | The last data snapshot applied, 0 before the first. |
+| `controller`, `modelMenu` | The model switch: see `model-switch.md`. |
+| `notifications` | `{ tier1, tier2, toast, sound }`: the calls that reached the player this run. `toast` counts a toast the call would show (isolated mode never shows one), and `sound` counts a `play()` that succeeded. All 0 at start, because calls replayed at start are dropped. |
+| `banner` | `{ model, summary }` while the Tier 1 banner shows (5 s), else null. |
+| `logView` | `{ count, selectedIndex, error }` while the log window is open, else null. |
+| `cabinet` | `{ tab, selectedIndex, selectedId, viewingId, itemCount, error, scrollTop }` while the file cabinet is open, else null. `tab` is `claude_md`, `skills` or `plugins`. `selectedId` and `viewingId` are opaque ids from main; `viewingId` is null on the list. `scrollTop` is the first line of the open file in view, 0 on the list. |
 
 ## How to get to it (user POV)
 
@@ -18,7 +38,7 @@ Preconditions:
 
 - The baseline from the README holds.
 
-- **Dump to a file.** Run `D cli --name dump-state --expect-code 0 -- --dump-state --out "{evidence}/dump.json"`. It shows exit code 0. `dump.json` has `mode` `isolated`, a `dataDir` under `~\...\pixel-office-verify-*\data`, the player `{ tile: {x:9,y:11}, facing: "down", moving: false, frame: 0 }`, and five creatures at the seats listed in the README.
+- **Dump to a file.** Run `D cli --name dump-state --expect-code 0 -- --dump-state --out "{evidence}/dump.json"`. It shows exit code 0. `dump.json` has `mode` `isolated`, a `dataDir` under `~\...\pixel-office-verify-*\data`, the player `{ tile: {x:9,y:11}, facing: "down", moving: false, frame: 0 }`, and five creatures at the seats listed in the README, each `visit` `seated` and `speech` null. `notifications` is `{ tier1: 0, tier2: 0, toast: 0, sound: 0 }`, and `banner`, `logView` and `cabinet` are null.
 - **Proof.** Use `dump.json` and `cli.json` in the evidence dir.
 
 ## Gotchas

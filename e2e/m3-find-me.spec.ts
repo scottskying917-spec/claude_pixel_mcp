@@ -40,7 +40,8 @@ function emit(args: string[]): void {
 
 /**
  * An isolated office. Main's `Notification.show` is replaced first, so even a bug could not put a real toast on the
- * screen; the page records every sound it plays, with the volume the app set, and mutes it on top.
+ * screen; the page records every sound it plays, with the volume the app set, then plays it at volume 0 (not muted,
+ * so it meets the same autoplay rules as the app's own sound).
  */
 async function open(): Promise<void> {
   app = await electron.launch({ args: ['.'], cwd: ROOT, env: dataEnv() });
@@ -55,7 +56,7 @@ async function open(): Promise<void> {
     const play = HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
       played.push({ src: this.src, volume: this.volume });
-      this.muted = true;
+      this.volume = 0;
       return play.call(this);
     };
   });
