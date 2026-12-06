@@ -1,4 +1,5 @@
 import { monitorColorOf } from './monitor.ts';
+import { stepTile } from './motion.ts';
 import { tileAt, type Office } from './office.ts';
 import { buildOfficeSnapshot, createOfficeMachine, fixedInstanceId } from './state-machine.ts';
 import {
@@ -6,6 +7,7 @@ import {
   type BannerDump,
   type CabinetViewDump,
   type ControllerId,
+  type CreatureKey,
   type CreatureSnapshot,
   type Facing,
   type LogViewDump,
@@ -19,22 +21,16 @@ import {
   type VisitState,
 } from './types.ts';
 
-export const STEP_MS = 200;
 export const WALK_SEQUENCE = [0, 1, 0, 2] as const;
 export const WALK_FPS = 8;
 
-const DELTA: Readonly<Record<Facing, Tile>> = {
-  down: { x: 0, y: 1 },
-  left: { x: -1, y: 0 },
-  right: { x: 1, y: 0 },
-  up: { x: 0, y: -1 },
-};
 
 /**
- * What the state machine says about a creature, plus where the renderer has it, how its visit to the player goes, and
- * the colour of the monitor on its desk.
+ * What the state machine says about a creature, plus its stable key, where the renderer has it, how its visit to the
+ * player goes, and the colour of the monitor on its desk. A snapshot never changes `key`, while the Sonnet seat's
+ * `instanceId` follows the subagent it shows.
  */
-export type Creature = CreatureSnapshot & { tile: Tile; facing: Facing; visit: VisitState; speech: string | null; monitorColor: MonitorColor };
+export type Creature = CreatureSnapshot & { key: CreatureKey; tile: Tile; facing: Facing; visit: VisitState; speech: string | null; monitorColor: MonitorColor };
 
 export interface World {
   player: { tile: Tile; facing: Facing; moving: boolean; walkMs: number };
@@ -55,7 +51,7 @@ export function createWorld(office: Office): World {
   const empty = buildOfficeSnapshot(createOfficeMachine(), 0);
   return {
     player: { tile: { ...office.spawn }, facing: 'down', moving: false, walkMs: 0 },
-    creatures: empty.creatures.map((c) => ({ ...c, tile: { ...office.seats[c.id] }, facing: 'down', visit: 'seated', speech: null, monitorColor: monitorColorOf(c.state, c.toolName) })),
+    creatures: empty.creatures.map((c) => ({ ...c, key: fixedInstanceId(c.id), tile: { ...office.seats[c.id] }, facing: 'down', visit: 'seated', speech: null, monitorColor: monitorColorOf(c.state, c.toolName) })),
     popup: null,
     snapshotSeq: 0,
     controller: empty.controller,
@@ -82,10 +78,6 @@ export function applySnapshot(world: World, snapshot: OfficeSnapshot): void {
   }
   world.controller = snapshot.controller;
   world.snapshotSeq = snapshot.seq;
-}
-
-export function stepTile(tile: Tile, facing: Facing): Tile {
-  return { x: tile.x + DELTA[facing].x, y: tile.y + DELTA[facing].y };
 }
 
 /** Inside the map, not solid, and nobody standing there. */

@@ -249,7 +249,8 @@ test("M4-U1 the card after several finished tasks: 上次, 更早 and 專案, pl
   });
 
   await test.step("in front of Grok's desk the card shows the task on line 3, the project, 上次 and four 更早 rows", async () => {
-    await walkTo({ x: office.seats.grok.x, y: office.seats.grok.y + 2 });
+    // Up first: the guest desk at (14,8) (M4 D4) stands in the column below Grok's.
+    await walkTo({ x: office.seats.grok.x, y: office.seats.grok.y + 2 }, 'yx');
     await expect.poll(async () => (await state()).popup?.instanceId).toBe('model:grok');
     const popup = (await state()).popup!;
     expect(popup.project).toBe('demo-office');

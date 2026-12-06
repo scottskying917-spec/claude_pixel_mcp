@@ -23,16 +23,16 @@ const event = (over: Partial<FindMeEvent>): FindMeEvent => ({
 const ZERO: NotifyCounters = { tier1: 0, tier2: 0, toast: 0, sound: 0 };
 
 describe('visitCall', () => {
-  it("walks the creature drawn for the call's model, from its own seat", () => {
-    expect(visitCall(event({}), office)).toEqual({ id: 'opus', tier: 1, seat: office.seats.opus });
-    expect(visitCall(event({ model: 'grok', instanceId: 'model:grok', tier: 2, reason: 'delegate_done' }), office)).toEqual({ id: 'grok', tier: 2, seat: office.seats.grok });
+  it("walks the creature drawn for the call's model, keyed model:<id>, from its own seat", () => {
+    expect(visitCall(event({}), office)).toEqual({ id: 'model:opus', tier: 1, seat: office.seats.opus });
+    expect(visitCall(event({ model: 'grok', instanceId: 'model:grok', tier: 2, reason: 'delegate_done' }), office)).toEqual({ id: 'model:grok', tier: 2, seat: office.seats.grok });
   });
 
   it("walks the Sonnet seat's creature for a subagent, whatever its instance", () => {
     const visits: Visits = new Map();
     callVisitor(visits, visitCall(event({ model: 'sonnet', instanceId: 'subagent:agent-7', tier: 2, reason: 'subagent_done' }), office), 0);
-    expect([...visits.keys()]).toEqual(['sonnet']);
-    expect(visits.get('sonnet')).toMatchObject({ seat: office.seats.sonnet, tile: office.seats.sonnet, tier: 2 });
+    expect([...visits.keys()]).toEqual(['model:sonnet']);
+    expect(visits.get('model:sonnet')).toMatchObject({ seat: office.seats.sonnet, tile: office.seats.sonnet, tier: 2 });
   });
 });
 

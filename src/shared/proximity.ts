@@ -1,6 +1,7 @@
 import { tileAt, type Office } from './office.ts';
 import type { PopupDump, Tile } from './types.ts';
-import { stepTile, type Creature, type World } from './world.ts';
+import { stepTile } from './motion.ts';
+import type { Creature, World } from './world.ts';
 
 const sameTile = (a: Tile, b: Tile) => a.x === b.x && a.y === b.y;
 

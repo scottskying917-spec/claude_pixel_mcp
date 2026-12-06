@@ -1,11 +1,12 @@
 import * as Phaser from 'phaser';
 import { TILES, TILE_SIZE, type Office } from '../shared/office.ts';
 import { inspectPopup, isAdjacentToCabinet, isAdjacentToFile, isAdjacentToTerminal } from '../shared/proximity.ts';
-import type { Facing, ModelId, Tile } from '../shared/types.ts';
+import type { CreatureKey, Facing, Tile } from '../shared/types.ts';
 import { sendHome, tickVisits, type Visits } from '../shared/visits.ts';
-import { STEP_MS, stepTarget, walkFrame, type World } from '../shared/world.ts';
+import { STEP_MS } from '../shared/motion.ts';
+import { stepTarget, walkFrame, type World } from '../shared/world.ts';
 import { showFrame, tileToPixel } from './actor.ts';
-import { CreatureOverlay } from './creature-overlay.ts';
+import { CreatureOverlay, drawMonitor } from './creature-overlay.ts';
 import { opensCabinet, type FileCabinet } from './file-cabinet.ts';
 import { opensLog, type FindMeLogView } from './find-me-log-view.ts';
 import { speechOf, startsNewWork, type SeenActivity } from './find-me.ts';
@@ -78,9 +79,9 @@ export class OfficeScene extends Phaser.Scene {
   private readonly names: Map<string, string>;
   private readonly speechLayer: HTMLElement;
   /** Each creature's activity on the last frame, to see new work begin (D5: new work calls a visitor back). */
-  private readonly activity = new Map<ModelId, SeenActivity>();
-  /** One per `world.creatures` entry, same order. */
-  private overlays: CreatureOverlay[] = [];
+  private readonly activity = new Map<CreatureKey, SeenActivity>();
+  /** One per `world.creatures` entry. */
+  private readonly overlays = new Map<CreatureKey, CreatureOverlay>();
   /** Arrow keys currently down, most recent last. */
   private held: Facing[] = [];
   /** A tap that arrived between frames, so a quick press still steps once. */
@@ -120,7 +121,12 @@ export class OfficeScene extends Phaser.Scene {
 
   create(): void {
     this.createFloor();
-    this.overlays = this.world.creatures.map((c) => new CreatureOverlay(this, this.addActor(`creature_${c.id}`, c.tile, c.facing), c.tile, this.speechLayer));
+    // The guest desks' monitors stay dark while nobody sits there (M4 D2), at the depth of the desk's front edge.
+    for (const seat of this.office.guestSeats) {
+      const { x, y } = tileToPixel(seat);
+      drawMonitor(this.add.graphics().setDepth(y + TILE_SIZE), 'off', x, y);
+    }
+    for (const c of this.world.creatures) this.overlays.set(c.key, new CreatureOverlay(this, this.addActor(`creature_${c.id}`, c.tile, c.facing), c.tile, this.speechLayer));
     this.player = this.addActor('player', this.world.player.tile, this.world.player.facing);
 
     const keyboard = this.input.keyboard!;
@@ -194,13 +200,13 @@ export class OfficeScene extends Phaser.Scene {
     const { world, visits } = this;
     for (const c of world.creatures) {
       const now: SeenActivity = { state: c.activityState, startedAtEpochMs: c.startedAtEpochMs };
-      if (startsNewWork(this.activity.get(c.id), now)) sendHome(visits, c.id);
-      this.activity.set(c.id, now);
+      if (startsNewWork(this.activity.get(c.key), now)) sendHome(visits, c.key);
+      this.activity.set(c.key, now);
     }
-    const seated = world.creatures.filter((c) => !visits.has(c.id)).map((c) => c.tile);
+    const seated = world.creatures.filter((c) => !visits.has(c.key)).map((c) => c.tile);
     tickVisits(visits, { office: this.office, player: world.player.tile, seated }, Date.now());
     for (const c of world.creatures) {
-      const visit = visits.get(c.id);
+      const visit = visits.get(c.key);
       c.tile = { ...(visit?.tile ?? this.office.seats[c.id]) };
       c.facing = visit?.facing ?? 'down';
       c.visit = visit?.state ?? 'seated';
@@ -210,7 +216,7 @@ export class OfficeScene extends Phaser.Scene {
 
   /** Draws what the world says, and opens the inspect card next to a busy creature unless a window is open. */
   private showStatus(delta: number): void {
-    this.world.creatures.forEach((c, i) => this.overlays[i].sync(c, creatureBadge(c.id, this.world.controller), delta));
+    for (const c of this.world.creatures) this.overlays.get(c.key)!.sync(c, creatureBadge(c.id, this.world.controller), delta);
     const popup = this.openOne() ? null : inspectPopup(this.office, this.world, Date.now());
     // The dump and the card change in the same frame, so a test never sees one without the other.
     this.world.popup = popup;

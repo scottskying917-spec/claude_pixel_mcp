@@ -1,10 +1,11 @@
 /**
  * AI 找我 visits (M3 D5): a creature that calls the player walks to a free tile next to them, talks, then walks back
- * to its seat. Pure and driven by the clock: the renderer ticks it and tweens each step.
+ * to its seat. Pure and driven by the clock: the renderer ticks it and tweens each step. M4: a visit can start where
+ * the creature stands (an idle one in the pantry), and end at a door instead of the seat (a subagent that leaves).
  */
 import { tileAt, type Office } from './office.ts';
 import type { Facing, FindMeTier, Tile, VisitState } from './types.ts';
-import { STEP_MS, stepTile } from './world.ts';
+import { STEP_MS, stepTile } from './motion.ts';
 
 export const VISIT_TALK_MS = 5_000;
 /** A visit that has not reached the player this long after its call goes back to its seat. */
@@ -23,10 +24,13 @@ export interface Visit {
   id: string;
   /** Decides what it says; a second call while visiting keeps the stronger tier. */
   tier: FindMeTier;
+  /** Where it sits: it queues here while no tile next to the player is free. */
   seat: Tile;
+  /** Where the way back ends: the seat, where it sits down, or a door, where it leaves the office. */
+  home: Tile;
   tile: Tile;
   facing: Facing;
-  /** `queued` waits at the seat for a free tile next to the player. */
+  /** `queued` waits at the seat for a free tile next to the player; one called away from its seat waits `going`. */
   state: Exclude<VisitState, 'seated'>;
   calledAtMs: number;
   /** When it may take its next step. */
@@ -47,7 +51,8 @@ export interface VisitScene {
 
 const key = ({ x, y }: Tile) => `${x},${y}`;
 const same = (a: Tile, b: Tile) => a.x === b.x && a.y === b.y;
-const facingOf = (from: Tile, to: Tile): Facing => (to.x > from.x ? 'right' : to.x < from.x ? 'left' : to.y < from.y ? 'up' : 'down');
+/** The way a creature faces stepping from one tile to the next. */
+export const facingOf = (from: Tile, to: Tile): Facing => (to.x > from.x ? 'right' : to.x < from.x ? 'left' : to.y < from.y ? 'up' : 'down');
 
 /** 4-way BFS over non-solid tiles from `from`, never entering `avoid`: each reached tile's previous tile. */
 function explore(office: Office, from: Tile, avoid: readonly Tile[]): Map<string, Tile | null> {
@@ -76,15 +81,31 @@ function pathIn(previous: Map<string, Tile | null>, to: Tile): Tile[] | null {
 /** The shortest 4-way path over non-solid tiles, never through `avoid`: the tiles after `from`, or null when there is none. */
 export const findPath = (office: Office, from: Tile, to: Tile, avoid: readonly Tile[]): Tile[] | null => pathIn(explore(office, from, avoid), to);
 
-/** Someone calls the player. A visitor walking back turns around; one already on its way keeps going. */
-export function callVisitor(visits: Visits, call: { id: string; tier: FindMeTier; seat: Tile }, nowMs: number): void {
+export interface VisitCall {
+  id: string;
+  tier: FindMeTier;
+  seat: Tile;
+  /** Where the creature stands when called; its seat by default. */
+  from?: Tile;
+  /** Where its way back ends; its seat by default. */
+  home?: Tile;
+}
+
+/**
+ * Someone calls the player. A visitor walking back turns around; one already on its way keeps going. `from` only
+ * shapes a new visit; a `home` given later replaces the old one, so a subagent out on a call that then finishes
+ * leaves by the door.
+ */
+export function callVisitor(visits: Visits, call: VisitCall, nowMs: number): void {
   const v = visits.get(call.id);
   if (!v) {
-    const { id, tier, seat } = call;
-    visits.set(id, { id, tier, seat: { ...seat }, tile: { ...seat }, facing: 'down', state: 'queued', calledAtMs: nowMs, nextStepAtMs: nowMs, talkUntilMs: 0 });
+    const { id, tier, seat, from = seat, home = seat } = call;
+    const state = same(from, seat) ? 'queued' : 'going';
+    visits.set(id, { id, tier, seat: { ...seat }, home: { ...home }, tile: { ...from }, facing: 'down', state, calledAtMs: nowMs, nextStepAtMs: nowMs, talkUntilMs: 0 });
     return;
   }
   v.tier = Math.min(v.tier, call.tier) as FindMeTier;
+  if (call.home) v.home = { ...call.home };
   // A new call is a new errand: one on its way starts its give-up clock again, one talking talks again.
   if (v.state === 'talking') v.talkUntilMs = nowMs + VISIT_TALK_MS;
   else {
@@ -94,13 +115,14 @@ export function callVisitor(visits: Visits, call: { id: string; tier: FindMeTier
 }
 
 /**
- * The creature starts new work: back to its seat at once. One still queued sits straight away (a queued visitor
- * blocks the player, so its seat is free); any other walks back, and sits only once the player is off its seat.
+ * The creature starts new work: back to its seat at once. One still queued at a seat that is its home sits straight
+ * away (a queued visitor blocks the player, so its seat is free); any other walks home, and sits only once the player
+ * is off its seat.
  */
 export function sendHome(visits: Visits, id: string): void {
   const v = visits.get(id);
   if (!v) return;
-  if (v.state === 'queued') visits.delete(id);
+  if (v.state === 'queued' && same(v.tile, v.home)) visits.delete(id);
   else v.state = 'returning';
 }
 
@@ -122,8 +144,9 @@ function talk(v: Visit, player: Tile, nowMs: number): void {
  * Moves every visit on by at most one step. Visitors walk through each other but never onto the player or a seated
  * creature, and each one ends on its own tile next to the player: the nearest by path among the free ones, taken in
  * call order. With no free tile, a visitor still at its seat queues there, and one on its way waits where it is.
+ * Returns the visitors that reached a home other than their seat this tick, in call order: they left the office.
  */
-export function tickVisits(visits: Visits, { office, player, seated }: VisitScene, nowMs: number): void {
+export function tickVisits(visits: Visits, { office, player, seated }: VisitScene, nowMs: number): string[] {
   for (const v of visits.values()) {
     if (v.state === 'talking' && nowMs >= v.talkUntilMs) v.state = 'returning';
     if ((v.state === 'going' || v.state === 'queued') && nowMs - v.calledAtMs >= VISIT_GIVE_UP_MS) v.state = 'returning';
@@ -174,12 +197,16 @@ export function tickVisits(visits: Visits, { office, player, seated }: VisitScen
     step(v, best[0], nowMs);
     if (same(v.tile, spot)) talk(v, player, nowMs);
   }
+  const left: string[] = [];
   for (const v of all.filter((r) => r.state === 'returning')) {
-    if (!same(v.tile, v.seat) && nowMs >= v.nextStepAtMs) {
-      const path = findPath(office, v.tile, v.seat, avoidFor(v));
+    if (!same(v.tile, v.home) && nowMs >= v.nextStepAtMs) {
+      const path = findPath(office, v.tile, v.home, avoidFor(v));
       if (path) step(v, path[0], nowMs);
     }
     // Never sit down under the player, who may have stepped onto the seat while the visitor was out.
-    if (same(v.tile, v.seat) && !same(v.tile, player)) visits.delete(v.id);
+    if (!same(v.tile, v.home) || same(v.tile, player)) continue;
+    visits.delete(v.id);
+    if (!same(v.home, v.seat)) left.push(v.id);
   }
+  return left;
 }

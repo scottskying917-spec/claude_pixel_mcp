@@ -14,6 +14,7 @@ import {
   MODEL_IDS,
   type ActivityState,
   type ControllerId,
+  type CreatureKey,
   type CreatureSnapshot,
   type DelegateModel,
   type FindMeCall,
@@ -108,8 +109,8 @@ export interface OfficeMachine {
   stoppedSessions: Set<string>;
 }
 
-export const fixedInstanceId = (id: ModelId) => `model:${id}`;
-export const subagentInstanceId = (agentId: string) => `subagent:${agentId}`;
+export const fixedInstanceId = (id: ModelId): CreatureKey => `model:${id}`;
+export const subagentInstanceId = (agentId: string): CreatureKey => `subagent:${agentId}`;
 
 const newCreature = (instanceId: string, id: ModelId, subagent: SubagentInfo | null): CreatureRuntime => ({
   instanceId,

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { OFFICE_ROWS, parseOffice, tileAt } from './office.ts';
 import type { ModelId, Tile } from './types.ts';
 import { VISIT_GIVE_UP_MS, VISIT_TALK_MS, callVisitor, findPath, sendHome, tickVisits, visitStateOf, type VisitScene, type Visits } from './visits.ts';
-import { STEP_MS } from './world.ts';
+import { STEP_MS } from './motion.ts';
 
 const office = parseOffice(OFFICE_ROWS);
 const t = (x: number, y: number): Tile => ({ x, y });
@@ -239,5 +239,133 @@ describe('a visit', () => {
     const neon = visits.get('neon')!;
     expect(neon.state).toBe('talking');
     expect(nextTo(neon.tile, t(9, 8)) && neon.tile.y >= 8).toBe(true);
+  });
+});
+
+describe('a visit that starts away from the seat (M4: an idle creature in the pantry)', () => {
+  const pantry = t(2, 2);
+
+  it('walks to the player from where it stands, not from its seat, then back to its seat and sits', () => {
+    const visits: Visits = new Map();
+    const s = scene(t(9, 8), seatedBut('opus'));
+    callVisitor(visits, { id: 'opus', tier: 1, seat: office.seats.opus, from: pantry }, 0);
+    expect(visits.get('opus')).toMatchObject({ state: 'going', tile: pantry });
+    run(visits, s, 0, 0);
+    expect(nextTo(visits.get('opus')!.tile, pantry)).toBe(true);
+    run(visits, s, STEP_MS, 20 * STEP_MS);
+    const opus = visits.get('opus')!;
+    expect(opus.state).toBe('talking');
+    expect(nextTo(opus.tile, t(9, 8))).toBe(true);
+    run(visits, s, opus.talkUntilMs, opus.talkUntilMs + 20 * STEP_MS);
+    expect(visitStateOf(visits, 'opus')).toBe('seated');
+  });
+
+  it('with no free tile next to the player, waits where it stands without queueing, then gives up and walks to its seat', () => {
+    const visits: Visits = new Map();
+    const s = scene(t(18, 1), [...seatedBut('opus'), t(18, 2)]);
+    callVisitor(visits, { id: 'opus', tier: 1, seat: office.seats.opus, from: pantry }, 0);
+    run(visits, s, 0, VISIT_GIVE_UP_MS - STEP_MS);
+    expect(visits.get('opus')).toMatchObject({ state: 'going', tile: pantry });
+    run(visits, s, VISIT_GIVE_UP_MS, VISIT_GIVE_UP_MS + 10 * STEP_MS);
+    expect(visitStateOf(visits, 'opus')).toBe('seated');
+  });
+
+  it('new work sends it to its seat, never seating it where it stood', () => {
+    const visits: Visits = new Map();
+    callVisitor(visits, { id: 'opus', tier: 1, seat: office.seats.opus, from: pantry }, 0);
+    sendHome(visits, 'opus');
+    expect(visits.get('opus')).toMatchObject({ state: 'returning', tile: pantry });
+    run(visits, scene(t(9, 8), seatedBut('opus')), 0, 10 * STEP_MS);
+    expect(visitStateOf(visits, 'opus')).toBe('seated');
+  });
+});
+
+describe('a visit that ends at a door (M4: a subagent that leaves)', () => {
+  const guestSeat = office.guestSeats[1];
+  const door = office.doors[0];
+
+  /** Ticks every STEP_MS and collects what each tick reports as gone, with the time. */
+  function leaving(visits: Visits, s: VisitScene, fromMs: number, toMs: number): [string, number][] {
+    const left: [string, number][] = [];
+    for (let ms = fromMs; ms <= toMs; ms += STEP_MS) {
+      for (const id of tickVisits(visits, s, ms)) left.push([id, ms]);
+      for (const v of visits.values()) expect(same(v.tile, s.player), `${v.id} on the player at ${ms}`).toBe(false);
+    }
+    return left;
+  }
+
+  it('talks, walks to the door, and is reported gone once, on the tick it gets there', () => {
+    const visits: Visits = new Map();
+    const s = scene(t(9, 8), seatedBut());
+    callVisitor(visits, { id: 'subagent:a1', tier: 2, seat: guestSeat, home: door }, 0);
+    expect(leaving(visits, s, 0, 10 * STEP_MS)).toEqual([]);
+    const v = visits.get('subagent:a1')!;
+    expect(v.state).toBe('talking');
+    const gone = leaving(visits, s, v.talkUntilMs, v.talkUntilMs + 20 * STEP_MS);
+    expect(gone).toHaveLength(1);
+    expect(gone[0][0]).toBe('subagent:a1');
+    expect(visits.has('subagent:a1')).toBe(false);
+  });
+
+  it('a later call that names a new home takes it: a subagent out on a Tier 1 call that then finishes leaves by the door', () => {
+    const visits: Visits = new Map();
+    const s = scene(t(9, 8), seatedBut());
+    callVisitor(visits, { id: 'subagent:a1', tier: 1, seat: guestSeat }, 0);
+    leaving(visits, s, 0, 2 * STEP_MS);
+    callVisitor(visits, { id: 'subagent:a1', tier: 2, seat: guestSeat, home: door }, 3 * STEP_MS);
+    expect(leaving(visits, s, 3 * STEP_MS, 15 * STEP_MS)).toEqual([]);
+    const v = visits.get('subagent:a1')!;
+    expect(v).toMatchObject({ state: 'talking', tier: 1, home: door });
+    expect(leaving(visits, s, v.talkUntilMs, v.talkUntilMs + 30 * STEP_MS).map(([id]) => id)).toEqual(['subagent:a1']);
+  });
+
+  it('steps onto the door last: the tick before it is reported, it stands next to the door', () => {
+    const visits: Visits = new Map();
+    const s = scene(t(9, 8), seatedBut());
+    callVisitor(visits, { id: 'subagent:a1', tier: 2, seat: guestSeat, home: door }, 0);
+    leaving(visits, s, 0, 10 * STEP_MS);
+    const v = visits.get('subagent:a1')!;
+    let last = v.tile;
+    for (let ms = v.talkUntilMs; visits.has('subagent:a1'); ms += STEP_MS) {
+      last = visits.get('subagent:a1')!.tile;
+      tickVisits(visits, s, ms);
+    }
+    expect(nextTo(last, door)).toBe(true);
+  });
+
+  it('a visitor that sits back at its seat is never reported gone', () => {
+    const visits: Visits = new Map();
+    const s = scene(t(9, 8), seatedBut('neon'));
+    callVisitor(visits, { id: 'neon', tier: 2, seat: office.seats.neon }, 0);
+    expect(leaving(visits, s, 0, VISIT_TALK_MS + 20 * STEP_MS)).toEqual([]);
+    expect(visitStateOf(visits, 'neon')).toBe('seated');
+  });
+
+  it('waits while the player stands on its door, and leaves once the player steps off', () => {
+    const visits: Visits = new Map();
+    callVisitor(visits, { id: 'subagent:a1', tier: 2, seat: guestSeat, home: door }, 0);
+    sendHome(visits, 'subagent:a1');
+    const away = scene(t(5, 10), seatedBut());
+    let ms = 0;
+    for (; !nextTo(visits.get('subagent:a1')!.tile, door); ms += STEP_MS) expect(leaving(visits, away, ms, ms)).toEqual([]);
+    expect(leaving(visits, scene(door, seatedBut()), ms, ms + 30 * STEP_MS)).toEqual([]);
+    expect(visits.get('subagent:a1')!.state).toBe('returning');
+    ms += 31 * STEP_MS;
+    expect(leaving(visits, away, ms, ms)).toEqual([['subagent:a1', ms]]);
+  });
+
+  it('a leaving visitor that gives up walks out too, and one queued at its seat that is sent home walks out rather than vanishing', () => {
+    const blocked = scene(t(18, 1), [...seatedBut(), t(18, 2)]);
+    const gaveUp: Visits = new Map();
+    callVisitor(gaveUp, { id: 'subagent:a1', tier: 2, seat: guestSeat, home: door }, 0);
+    expect(leaving(gaveUp, blocked, 0, VISIT_GIVE_UP_MS - STEP_MS)).toEqual([]);
+    expect(gaveUp.get('subagent:a1')).toMatchObject({ state: 'queued', tile: guestSeat });
+    expect(leaving(gaveUp, blocked, VISIT_GIVE_UP_MS, VISIT_GIVE_UP_MS + 20 * STEP_MS).map(([id]) => id)).toEqual(['subagent:a1']);
+
+    const sent: Visits = new Map();
+    callVisitor(sent, { id: 'subagent:a2', tier: 2, seat: guestSeat, home: door }, 0);
+    sendHome(sent, 'subagent:a2');
+    expect(sent.get('subagent:a2')).toMatchObject({ state: 'returning', tile: guestSeat });
+    expect(leaving(sent, blocked, 0, 20 * STEP_MS).map(([id]) => id)).toEqual(['subagent:a2']);
   });
 });

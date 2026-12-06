@@ -18,10 +18,24 @@ export type ActivityState = Exclude<AgentState, 'exhausted'>;
 export const MONITOR_COLORS = ['off', 'blue', 'orange', 'cyan', 'purple', 'green', 'white'] as const;
 export type MonitorColor = (typeof MONITOR_COLORS)[number];
 
+/**
+ * What an idle fixed creature does (M4 D5): nothing yet, dozing at its seat, walking to the pantry, standing there, or
+ * walking back to its seat for new work.
+ */
+export const IDLE_MODES = ['none', 'dozing', 'to_pantry', 'at_pantry', 'returning'] as const;
+export type IdleMode = (typeof IDLE_MODES)[number];
+
 export interface Tile {
   x: number;
   y: number;
 }
+
+/**
+ * A creature on screen, the same for as long as it is there: `model:<id>` for the five fixed creatures (the Sonnet
+ * seat's keeps its key while it shows one subagent or another), `subagent:<agent_id>` for each subagent that gets its
+ * own creature (M4 D6). The renderer keys visits, idle state and overlays by it.
+ */
+export type CreatureKey = `model:${ModelId}` | `subagent:${string}`;
 
 // ---- Quota (plan 4.5) ----
 

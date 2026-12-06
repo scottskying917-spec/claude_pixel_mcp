@@ -5,16 +5,25 @@ export const OFFICE_HEIGHT = 14;
 export const TILE_SIZE = 16;
 
 export type TileDef =
-  | { kind: 'wall' | 'floor' | 'door' | 'spawn' | 'desk' | 'pantry_counter' | 'pantry_floor' | 'cabinet' | 'file' | 'terminal'; solid: boolean; color: number }
+  | {
+      kind: 'wall' | 'floor' | 'door' | 'spawn' | 'desk' | 'pantry_counter' | 'pantry_floor' | 'cabinet' | 'file' | 'terminal' | 'guest_seat' | 'waiting';
+      solid: boolean;
+      color: number;
+    }
   | { kind: 'seat'; model: ModelId; solid: false; color: number };
 
 const SEAT_COLOR = 0x8a6a4a;
+const FLOOR_COLOR = 0xd9c9a8;
 
 /** One entry per map character. Flat colors until the CC0 tileset lands. */
 export const TILES: Readonly<Record<string, TileDef>> = {
   '#': { kind: 'wall', solid: true, color: 0x3b3a4a },
-  '.': { kind: 'floor', solid: false, color: 0xd9c9a8 },
-  '@': { kind: 'spawn', solid: false, color: 0xd9c9a8 },
+  '.': { kind: 'floor', solid: false, color: FLOOR_COLOR },
+  '@': { kind: 'spawn', solid: false, color: FLOOR_COLOR },
+  // Where a subagent sits (M4 D4), walkable while empty.
+  u: { kind: 'guest_seat', solid: false, color: SEAT_COLOR },
+  // Where a subagent stands while every guest seat is taken: plain floor to the eye.
+  w: { kind: 'waiting', solid: false, color: FLOOR_COLOR },
   d: { kind: 'door', solid: false, color: 0x9c6b3c },
   D: { kind: 'desk', solid: true, color: 0x6b4a2f },
   K: { kind: 'pantry_counter', solid: true, color: 0x7f9fb0 },
@@ -29,7 +38,10 @@ export const TILES: Readonly<Record<string, TileDef>> = {
   s: { kind: 'seat', model: 'sonnet', solid: false, color: SEAT_COLOR },
 };
 
-/** Pantry top left, file icon and cabinet top right, five desks with a seat behind each, door at the bottom, the model switch terminal beside it. */
+/**
+ * Pantry top left, file icon and cabinet top right, five desks with a seat behind each, three guest desks below them
+ * with the waiting tiles beside, door at the bottom, the model switch terminal beside it.
+ */
 export const OFFICE_ROWS: readonly string[] = [
   '####################',
   '#KKKK..........fCC.#',
@@ -38,8 +50,8 @@ export const OFFICE_ROWS: readonly string[] = [
   '#....o..n..h..g..s.#',
   '#....D..D..D..D..D.#',
   '#..................#',
-  '#..................#',
-  '#..................#',
+  '#.u...........u..u.#',
+  '#.Dww.......wwD..Dw#',
   '#..................#',
   '#..................#',
   '#........@.........#',
@@ -57,6 +69,14 @@ export interface Office {
   file: Tile;
   /** Standing next to any of these opens the file cabinet. Left to right, top to bottom. */
   cabinet: readonly Tile[];
+  /** Where subagents sit, each behind a desk. Left to right. */
+  guestSeats: readonly Tile[];
+  /** Where subagents stand while every guest seat is taken. Top to bottom, left to right. */
+  waitingTiles: readonly Tile[];
+  /** Where subagents come in and leave. Left to right. */
+  doors: readonly Tile[];
+  /** Where an idle creature goes for a drink: the row by the counter first, each left to right. */
+  pantry: readonly Tile[];
 }
 
 export class OfficeMapError extends Error {}
@@ -65,7 +85,8 @@ export function parseOffice(rows: readonly string[]): Office {
   if (rows.length !== OFFICE_HEIGHT) throw new OfficeMapError(`expected ${OFFICE_HEIGHT} rows, got ${rows.length}`);
   /** The tiles a map must have exactly one of. */
   const unique: Record<'spawn' | 'terminal' | 'file', Tile[]> = { spawn: [], terminal: [], file: [] };
-  const cabinet: Tile[] = [];
+  /** The tiles a map lists, in reading order. */
+  const lists: Record<'cabinet' | 'guest_seat' | 'waiting' | 'door' | 'pantry_floor', Tile[]> = { cabinet: [], guest_seat: [], waiting: [], door: [], pantry_floor: [] };
   const seats: Partial<Record<ModelId, Tile>> = {};
   rows.forEach((row, y) => {
     if (row.length !== OFFICE_WIDTH) throw new OfficeMapError(`row ${y}: expected ${OFFICE_WIDTH} columns, got ${row.length}`);
@@ -73,7 +94,7 @@ export function parseOffice(rows: readonly string[]): Office {
       const def = TILES[ch];
       if (!def) throw new OfficeMapError(`row ${y} column ${x}: unknown tile '${ch}'`);
       if (def.kind === 'spawn' || def.kind === 'terminal' || def.kind === 'file') unique[def.kind].push({ x, y });
-      if (def.kind === 'cabinet') cabinet.push({ x, y });
+      if (def.kind in lists) lists[def.kind as keyof typeof lists].push({ x, y });
       if (def.kind === 'seat') {
         if (seats[def.model]) throw new OfficeMapError(`second seat for ${def.model} at ${x},${y}`);
         seats[def.model] = { x, y };
@@ -83,10 +104,23 @@ export function parseOffice(rows: readonly string[]): Office {
   for (const [kind, tiles] of Object.entries(unique)) {
     if (tiles.length !== 1) throw new OfficeMapError(`expected 1 ${kind}, got ${tiles.length}`);
   }
-  if (!cabinet.length) throw new OfficeMapError('no cabinet');
+  if (!lists.cabinet.length) throw new OfficeMapError('no cabinet');
+  if (!lists.door.length) throw new OfficeMapError('no door');
   const missing = MODEL_IDS.filter((id) => !seats[id]);
   if (missing.length) throw new OfficeMapError(`no seat for ${missing.join(', ')}`);
-  return { rows, spawn: unique.spawn[0], seats: seats as Record<ModelId, Tile>, terminal: unique.terminal[0], file: unique.file[0], cabinet };
+  return {
+    rows,
+    spawn: unique.spawn[0],
+    seats: seats as Record<ModelId, Tile>,
+    terminal: unique.terminal[0],
+    file: unique.file[0],
+    cabinet: lists.cabinet,
+    guestSeats: lists.guest_seat,
+    waitingTiles: lists.waiting,
+    doors: lists.door,
+    // Reading order already puts the row by the counter first.
+    pantry: lists.pantry_floor,
+  };
 }
 
 /** The tile definition at a position, or undefined outside the map. */

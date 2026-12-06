@@ -170,7 +170,10 @@ test('M2-U4 the office shows quota, state cues and the inspect card', async () =
     emit(['hook'], subagentStart('agent-visuals-1', 'Explore'));
     emit(['hook'], postToolUse('Agent', agentInput('Explore'), 'toolu_visuals_2', agentLaunched('agent-visuals-1', 'claude-sonnet-5')));
     await expectCreature('sonnet', { state: 'working', subagent: { agentId: 'agent-visuals-1', agentType: 'Explore', actualModel: 'claude-sonnet-5' } });
-    await walkTo({ x: inFrontOf('sonnet').x, y: inFrontOf('neon').y + 2 });
+    // Below the guest desks on row 8 (M4 D4), then up the clear column left of Sonnet's.
+    await walkTo({ x: inFrontOf('neon').x, y: inFrontOf('neon').y + 3 });
+    await walkTo({ x: inFrontOf('sonnet').x - 1, y: inFrontOf('neon').y + 3 });
+    await walkTo({ x: inFrontOf('sonnet').x - 1, y: inFrontOf('sonnet').y });
     await walkTo(inFrontOf('sonnet'));
     await expect.poll(async () => (await state()).popup?.subagent, { timeout: 5_000 }).toEqual({ agentId: 'agent-visuals-1', agentType: 'Explore', actualModel: 'claude-sonnet-5' });
     await expect(popup()).toContainText('Melo · claude-sonnet-5 · Explore');

@@ -126,6 +126,19 @@ describe('applySnapshot', () => {
     expect(world.creatures).toHaveLength(5);
   });
 
+  it('keeps each creature keyed model:<id> while the Sonnet seat switches the subagent it shows', () => {
+    const world = createWorld(office);
+    const keys = () => world.creatures.map((c) => c.key);
+    const fixed = ['model:opus', 'model:neon', 'model:hydrogen', 'model:grok', 'model:sonnet'];
+    expect(keys()).toEqual(fixed);
+    const machine = busyOffice();
+    applySnapshot(world, buildOfficeSnapshot(machine, T0 + 3_000));
+    expect([world.creatures[4].instanceId, keys()]).toEqual(['subagent:agent-a1', fixed]);
+    applyPixelEvent(machine, hook(4, subagentStop('agent-a1', 'Explore')));
+    applySnapshot(world, buildOfficeSnapshot(machine, T0 + 5_000));
+    expect([world.creatures[4].instanceId, keys()]).toEqual(['subagent:agent-b2', fixed]);
+  });
+
   it("lights each desk's monitor from the creature shown there: the tool, a subagent's own state, off when idle or exhausted", () => {
     const world = createWorld(office);
     const machine = busyOffice();

@@ -7,7 +7,8 @@
 import * as Phaser from 'phaser';
 import { TILE_SIZE } from '../shared/office.ts';
 import { QUOTA_COLOR, type MonitorColor, type Tile } from '../shared/types.ts';
-import { STEP_MS, walkFrame, type Creature } from '../shared/world.ts';
+import { STEP_MS } from '../shared/motion.ts';
+import { walkFrame, type Creature } from '../shared/world.ts';
 import { showFrame, tileToPixel } from './actor.ts';
 import { MONITOR_SCREEN, QUOTA_TINT, STATE_CUE, formatDuration, quotaBar, type CreatureBadge, type Cue } from './visuals.ts';
 
@@ -112,7 +113,7 @@ function drawBitmap(g: Phaser.GameObjects.Graphics, bitmap: Bitmap, x: number, y
  * The monitor on the desk's lower half, `x` its center and `deskTop` the desk's top edge: a 10x6 frame around an 8x4
  * screen on a short stand, clear of the quota bar and the `?` above it. A lit screen glows one pixel past its frame.
  */
-function drawMonitor(g: Phaser.GameObjects.Graphics, color: MonitorColor, x: number, deskTop: number): void {
+export function drawMonitor(g: Phaser.GameObjects.Graphics, color: MonitorColor, x: number, deskTop: number): void {
   const screen = MONITOR_SCREEN[color];
   if (color !== 'off') g.fillStyle(screen, 0.4).fillRect(x - 6, deskTop + 8, 12, 8);
   g.fillStyle(PALETTE.k).fillRect(x - 5, deskTop + 9, 10, 6).fillRect(x - 1, deskTop + 15, 2, 1);
