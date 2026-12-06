@@ -1,5 +1,5 @@
 /** What the office draws for each piece of state: pure tables and formatters, so tests can pin them down. */
-import type { AgentState, ControllerId, ModelId, MonitorColor, PopupDump, QuotaColor, TaskHistoryEntry } from '../shared/types.ts';
+import type { ActivityState, AgentState, ControllerId, ModelId, MonitorColor, PopupDump, ProjectSnapshot, QuotaColor, TaskHistoryEntry } from '../shared/types.ts';
 
 /** The one visible cue per shown state. `exhausted` already wins over the activity in `state`. */
 export type Cue = 'none' | 'bounce' | 'handoff' | 'check' | 'bubble' | 'countdown';
@@ -129,4 +129,32 @@ export function popupLines(popup: PopupDump, name: string): string[] {
     ...earlier.map((entry) => `${formatClock(entry.ts)} ${result(entry)}`),
   ];
   return lines.filter((line): line is string => line !== null);
+}
+
+/** The HUD at the top (M4 D7): every project in the office, in the snapshot's order; null hides it. */
+export const projectHud = (projects: readonly ProjectSnapshot[]): string | null =>
+  projects.length === 0 ? null : `專案：${projects.map((p) => p.name).join(' · ')}`;
+
+/**
+ * Where a project tag's left edge goes, in screen pixels: right of the head, or left of it when it would run off the
+ * right edge of the window (the last column, a guest seat or waiting tile at the far right).
+ */
+export function labelLeft(headX: number, spriteWidth: number, labelWidth: number, zoom: number, viewWidth: number): number {
+  const right = Math.round((headX + spriteWidth / 2 + 1) * zoom);
+  if (right + labelWidth <= viewWidth) return right;
+  return Math.max(0, Math.round((headX - spriteWidth / 2 - 1) * zoom) - labelWidth);
+}
+
+/** The tag beside a creature: at most this many characters, the last an ellipsis when cut. */
+export const PROJECT_LABEL_MAX_CHARS = 8;
+
+/**
+ * The project tag beside a busy creature, only while two or more projects have a session: with one, every creature
+ * works for it. Null: no tag.
+ */
+export function projectLabel(creature: { activityState: ActivityState; project: string | null }, projects: readonly ProjectSnapshot[]): string | null {
+  if (creature.activityState === 'idle' || creature.project === null) return null;
+  if (projects.filter((p) => p.sessions > 0).length < 2) return null;
+  const chars = [...creature.project];
+  return chars.length <= PROJECT_LABEL_MAX_CHARS ? creature.project : `${chars.slice(0, PROJECT_LABEL_MAX_CHARS - 1).join('')}…`;
 }

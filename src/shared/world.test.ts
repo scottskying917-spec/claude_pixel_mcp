@@ -166,6 +166,21 @@ describe('applySnapshot', () => {
     applySnapshot(world, office, old);
     expect(dumpState(world).controller).toBe('agy:claude-opus-5-5-high');
   });
+
+  it('carries the project list to the dump, a copy each time, and starts with none (M4 D7)', () => {
+    const world = createWorld(office);
+    expect(dumpState(world).projects).toEqual([]);
+    const machine = createOfficeMachine({ boundProject: 'alpha' });
+    applyPixelEvent(machine, hook(1, { ...preToolUse('Edit', { file_path: 'a.ts' }, 't1'), session_id: 's-beta', cwd: `${DEMO_HOME}\\projects\\beta` }));
+    applySnapshot(world, office, buildOfficeSnapshot(machine, T0 + 2_000));
+    const dump = dumpState(world);
+    expect(dump.projects).toEqual([
+      { name: 'alpha', sessions: 0, grokExhausted: false },
+      { name: 'beta', sessions: 1, grokExhausted: false },
+    ]);
+    dump.projects[0].name = 'changed';
+    expect(dumpState(world).projects[0].name).toBe('alpha');
+  });
 });
 
 describe('dumpState modelMenu', () => {

@@ -23,6 +23,7 @@ import {
   type ModelId,
   type NormalizedQuota,
   type OfficeSnapshot,
+  type ProjectSnapshot,
   type SubagentInfo,
   type TaskHistoryEntry,
 } from './types.ts';
@@ -37,6 +38,9 @@ export const TIMEOUT_MS = {
   backgroundDelegating: 30_000,
   waitingUser: 30 * 60_000,
 } as const;
+
+/** A session with no event for this long has ended (M4 D7), whether or not its SessionEnd arrived. */
+export const SESSION_TIMEOUT_MS = 30 * 60_000;
 
 export const HISTORY_LENGTH = 5;
 /** Notifications that mean Claude is waiting on the user. */
@@ -107,6 +111,18 @@ export interface OfficeMachine {
    * a minute after a Stop; in such a session it is the same stop, so nobody comes twice.
    */
   stoppedSessions: Set<string>;
+  /** Active sessions by id, first seen first, each with the folder name it works in (M4 D7). */
+  sessions: Map<string, SessionRuntime>;
+  /** The folder name of the project the office was opened for; listed first even with no session. */
+  boundProject: string | null;
+  /** Projects whose own STATE.md says Grok is out; set by the store, which reads the files. */
+  grokOutProjects: ReadonlySet<string>;
+}
+
+export interface SessionRuntime {
+  project: string | null;
+  /** The newest event's own time. */
+  lastEventMs: number;
 }
 
 export const fixedInstanceId = (id: ModelId): CreatureKey => `model:${id}`;
@@ -122,7 +138,7 @@ const newCreature = (instanceId: string, id: ModelId, subagent: SubagentInfo | n
   description: null,
 });
 
-export function createOfficeMachine(): OfficeMachine {
+export function createOfficeMachine({ boundProject = null }: { boundProject?: string | null } = {}): OfficeMachine {
   return {
     creatures: new Map(MODEL_IDS.map((id) => [fixedInstanceId(id), newCreature(fixedInstanceId(id), id, null)])),
     backgroundJobs: new Map(),
@@ -132,6 +148,9 @@ export function createOfficeMachine(): OfficeMachine {
     seq: 0,
     calls: [],
     stoppedSessions: new Set(),
+    sessions: new Map(),
+    boundProject,
+    grokOutProjects: new Set(),
   };
 }
 
@@ -442,10 +461,20 @@ const HANDLERS: Readonly<Record<string, (m: OfficeMachine, e: PixelEvent, atMs: 
   Activity: onActivity,
 };
 
+/** Any event of a session keeps it active and names its project; its SessionEnd ends it. */
+function trackSession(m: OfficeMachine, e: PixelEvent, atMs: number): void {
+  if (e.session_id === null) return;
+  const known = m.sessions.get(e.session_id);
+  if (e.event === 'SessionEnd') m.sessions.delete(e.session_id);
+  else m.sessions.set(e.session_id, { project: e.project ?? known?.project ?? null, lastEventMs: Math.max(atMs, known?.lastEventMs ?? atMs) });
+}
+
 /** Applies one events.jsonl line at its own time. Unknown event names change nothing but `seq`. */
 export function applyPixelEvent(m: OfficeMachine, e: PixelEvent): void {
-  if (Object.hasOwn(HANDLERS, e.event) && !isLateForStoppedSubagent(m, e)) HANDLERS[e.event](m, e, Date.parse(e.ts));
+  const atMs = Date.parse(e.ts);
+  if (Object.hasOwn(HANDLERS, e.event) && !isLateForStoppedSubagent(m, e)) HANDLERS[e.event](m, e, atMs);
   trackStoppedSession(m, e);
+  trackSession(m, e, atMs);
   m.seq++;
 }
 
@@ -461,6 +490,11 @@ export function tickTimeouts(m: OfficeMachine, nowMs: number): boolean {
     else finish(c, 'timed_out', c.activity.deadlineMs);
     changed = true;
   }
+  for (const [id, session] of m.sessions) {
+    if (session.lastEventMs + SESSION_TIMEOUT_MS > nowMs) continue;
+    m.sessions.delete(id);
+    changed = true;
+  }
   if (changed) m.seq++;
   return changed;
 }
@@ -470,6 +504,13 @@ export function setQuotas(m: OfficeMachine, quotas: Readonly<Record<ModelId, Nor
   const ranOut = m.quotas.opus.status !== 'exhausted' && quotas.opus.status === 'exhausted';
   m.quotas = quotas;
   if (ranOut) call(m, fixed(m, 'opus'), 'opus_exhausted', String(quotas.opus.resetsAtEpochMs ?? nowMs), nowMs, QUOTA_OUT);
+  m.seq++;
+}
+
+/** Which projects' own STATE.md says Grok is out. Changes `seq` only when the set does. */
+export function setGrokOutProjects(m: OfficeMachine, names: ReadonlySet<string>): void {
+  if (names.size === m.grokOutProjects.size && [...names].every((n) => m.grokOutProjects.has(n))) return;
+  m.grokOutProjects = new Set(names);
   m.seq++;
 }
 
@@ -500,6 +541,13 @@ function snapshotOf(c: CreatureRuntime, quota: NormalizedQuota, nowMs: number): 
   };
 }
 
+/** The bound project first, then each active session's in the order first seen, once per name, with its session count. */
+function projectsOf(m: OfficeMachine): ProjectSnapshot[] {
+  const sessions = new Map<string, number>(m.boundProject === null ? [] : [[m.boundProject, 0]]);
+  for (const { project } of m.sessions.values()) if (project !== null) sessions.set(project, (sessions.get(project) ?? 0) + 1);
+  return [...sessions].map(([name, count]) => ({ name, sessions: count, grokExhausted: m.grokOutProjects.has(name) }));
+}
+
 /** What the renderer draws. Call `tickTimeouts(nowMs)` first so nothing past its deadline shows as busy. */
 export function buildOfficeSnapshot(m: OfficeMachine, nowMs: number): OfficeSnapshot {
   return {
@@ -507,5 +555,6 @@ export function buildOfficeSnapshot(m: OfficeMachine, nowMs: number): OfficeSnap
     generatedAtMs: nowMs,
     controller: m.controller,
     creatures: [...m.creatures.values()].map((c) => snapshotOf(c, m.quotas[c.id], nowMs)),
+    projects: projectsOf(m),
   };
 }

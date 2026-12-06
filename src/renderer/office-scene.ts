@@ -15,7 +15,7 @@ import { headsBackForNewWork, speechOf, type SeenActivity } from './find-me.ts';
 import type { InspectPopup } from './inspect-popup.ts';
 import { parseManifest } from '../shared/manifest.ts';
 import { opensMenu, type KeyInput, type ModelSwitchMenu } from './model-switch-menu.ts';
-import { creatureBadge } from './visuals.ts';
+import { creatureBadge, projectLabel } from './visuals.ts';
 
 const TILE_CHARS = Object.keys(TILES);
 const KEY_FACING: Readonly<Record<string, Facing>> = { ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up' };
@@ -64,6 +64,8 @@ export interface OfficeSceneParts {
   idle: IdleSettings;
   /** Sprite key to character name: the scene fills it from the manifest. */
   names: Map<string, string>;
+  /** Where the creatures' project tags go, over the canvas and under the speech bubbles. */
+  labelLayer: HTMLElement;
   /** Where the creatures' speech bubbles go, over the canvas. */
   speechLayer: HTMLElement;
   /** Runs once the office is drawn and listens for keys. */
@@ -83,6 +85,7 @@ export class OfficeScene extends Phaser.Scene {
   private readonly idle: IdleSettings;
   private readonly rng: () => number;
   private readonly names: Map<string, string>;
+  private readonly labelLayer: HTMLElement;
   private readonly speechLayer: HTMLElement;
   /** Each creature's activity on the last frame, to see new work begin (D5: new work calls a visitor back). */
   private readonly activity = new Map<CreatureKey, SeenActivity>();
@@ -99,7 +102,7 @@ export class OfficeScene extends Phaser.Scene {
    */
   private readonly seenKeys = new WeakSet<KeyboardEvent>();
 
-  constructor({ office, world, popup, menu, log, cabinet, visits, idle, names, speechLayer, onReady }: OfficeSceneParts) {
+  constructor({ office, world, popup, menu, log, cabinet, visits, idle, names, labelLayer, speechLayer, onReady }: OfficeSceneParts) {
     super('office');
     this.office = office;
     this.world = world;
@@ -112,6 +115,7 @@ export class OfficeScene extends Phaser.Scene {
     this.idle = idle;
     this.rng = idleRng(idle);
     this.names = names;
+    this.labelLayer = labelLayer;
     this.speechLayer = speechLayer;
     this.onReady = onReady;
   }
@@ -234,13 +238,13 @@ export class OfficeScene extends Phaser.Scene {
       this.activity.delete(key);
     }
     for (const c of this.world.creatures) {
-      if (!this.overlays.has(c.key)) this.overlays.set(c.key, new CreatureOverlay(this, this.addActor(`creature_${c.id}`, c.tile, c.facing), c.tile, this.speechLayer));
+      if (!this.overlays.has(c.key)) this.overlays.set(c.key, new CreatureOverlay(this, this.addActor(`creature_${c.id}`, c.tile, c.facing), c.tile, this.labelLayer, this.speechLayer));
     }
   }
 
   /** Draws what the world says, and opens the inspect card next to a busy creature unless a window is open. */
   private showStatus(delta: number): void {
-    for (const c of this.world.creatures) this.overlays.get(c.key)!.sync(c, creatureBadge(c.id, this.world.controller), delta);
+    for (const c of this.world.creatures) this.overlays.get(c.key)!.sync(c, creatureBadge(c.id, this.world.controller), projectLabel(c, this.world.projects), delta);
     const popup = this.openOne() ? null : inspectPopup(this.office, this.world, Date.now());
     // The dump and the card change in the same frame, so a test never sees one without the other.
     this.world.popup = popup;

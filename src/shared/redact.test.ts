@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SUMMARY_MAX_CHARS, redactHome, redactSecrets, redactText } from './redact.ts';
+import { SUMMARY_MAX_CHARS, folderName, redactHome, redactSecrets, redactText } from './redact.ts';
 
 const winHome = 'C:\\Users\\demo';
 
@@ -112,5 +112,21 @@ describe('review fixes (M2-U1)', () => {
     ['a scheme outside a header', 'curl -H "X-Auth: Token abc123def" x', 'curl -H "X-Auth: Token [REDACTED]" x'],
   ])('hides the whole credential of %s', (_name, input, expected) => {
     expect(redactSecrets(input)).toBe(expected);
+  });
+});
+
+describe('folderName (the project names the HUD and the cards show, M4 D7)', () => {
+  it.each([
+    ['a project folder', `${winHome}/projects/alpha`, 'alpha'],
+    ['a name that is already a folder name', 'beta', 'beta'],
+    ['the home folder itself', winHome, '~'],
+    ['a folder named like a key', `${winHome}/sk-test-secret-1234567890abcdef`, '[REDACTED]'],
+    ['a Git Bash path', '/c/Users/demo/projects/gamma', 'gamma'],
+  ])('keeps only the folder of %s', (_name, path, expected) => {
+    expect(folderName(path, winHome)).toBe(expected);
+  });
+
+  it('is null when nothing visible is left', () => {
+    expect(folderName('/', winHome)).toBeNull();
   });
 });

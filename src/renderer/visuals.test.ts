@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { DEMO_HOME, FAKE_KEY, GROK_COMMAND, bashOutput, permissionRequest, postToolUse, preToolUse, stop } from '../../fixtures/hook-payloads.ts';
 import { hookPayloadToPixelEvent } from '../shared/model-detector.ts';
 import { applyPixelEvent, buildOfficeSnapshot, createOfficeMachine } from '../shared/state-machine.ts';
-import { MONITOR_COLORS, type PopupDump, type TaskHistoryEntry } from '../shared/types.ts';
-import { MONITOR_SCREEN, STATE_CUE, STATE_LABEL, creatureBadge, formatDuration, popupLines, quotaBar } from './visuals.ts';
+import { MONITOR_COLORS, type PopupDump, type ProjectSnapshot, type TaskHistoryEntry } from '../shared/types.ts';
+import { MONITOR_SCREEN, PROJECT_LABEL_MAX_CHARS, STATE_CUE, STATE_LABEL, creatureBadge, formatDuration, labelLeft, popupLines, projectHud, projectLabel, quotaBar } from './visuals.ts';
 
 describe('STATE_CUE', () => {
   it('gives each busy state its own cue, idle none, and exhausted the countdown', () => {
@@ -186,5 +186,51 @@ describe('creatureBadge', () => {
     expect(creatureBadge('opus', 'agy:claude-sonnet-5-5-low')).toBe('agy');
     expect(creatureBadge('opus', 'claude')).toBeNull();
     for (const id of ['neon', 'hydrogen', 'grok', 'sonnet'] as const) expect(creatureBadge(id, 'agy:claude-opus-5-5-high')).toBeNull();
+  });
+});
+
+describe('the project HUD and labels (M4 D7)', () => {
+  const project = (name: string, sessions = 1): ProjectSnapshot => ({ name, sessions, grokExhausted: false });
+
+  it('lists the projects in order on the HUD, and shows nothing with none', () => {
+    expect(projectHud([])).toBeNull();
+    expect(projectHud([project('alpha', 0)])).toBe('專案：alpha');
+    expect(projectHud([project('alpha'), project('beta')])).toBe('專案：alpha · beta');
+  });
+
+  it('labels a busy creature with its project only while two or more projects have sessions', () => {
+    const busy = { activityState: 'working', project: 'beta' } as const;
+    const two = [project('alpha'), project('beta')];
+    expect(projectLabel(busy, two)).toBe('beta');
+    expect(projectLabel({ ...busy, activityState: 'waiting_user' }, two)).toBe('beta');
+    expect(projectLabel(busy, [project('beta')])).toBeNull();
+    // The bound project with no session is listed, but nobody works in it.
+    expect(projectLabel(busy, [project('alpha', 0), project('beta')])).toBeNull();
+    expect(projectLabel({ ...busy, activityState: 'idle' }, two)).toBeNull();
+    expect(projectLabel({ ...busy, project: null }, two)).toBeNull();
+  });
+
+  it('keeps the label short: a long name ends in an ellipsis', () => {
+    const two = [project('alpha'), project('beta')];
+    const long = 'a-very-long-project-name';
+    const label = projectLabel({ activityState: 'working', project: long }, two)!;
+    expect([...label]).toHaveLength(PROJECT_LABEL_MAX_CHARS);
+    expect(label).toBe(`${long.slice(0, PROJECT_LABEL_MAX_CHARS - 1)}…`);
+    expect(projectLabel({ activityState: 'working', project: '專案測試名稱很長的' }, two)).toBe('專案測試名稱很…');
+  });
+});
+
+describe('labelLeft (where a project tag goes, in screen pixels)', () => {
+  // A 16 px sprite at 3x in a 960 px window.
+  const at = (headX: number, labelWidth: number) => labelLeft(headX, 16, labelWidth, 3, 960);
+
+  it('right of the head when it fits', () => {
+    expect(at(8 * 16 + 8, 40)).toBe((8 * 16 + 8 + 8 + 1) * 3);
+  });
+
+  it('left of the head when it would run off the right edge, as on the last column', () => {
+    const left = at(18 * 16 + 8, 96);
+    expect(left + 96).toBeLessThanOrEqual((18 * 16 + 8 - 8 - 1) * 3);
+    expect(left).toBeGreaterThanOrEqual(0);
   });
 });

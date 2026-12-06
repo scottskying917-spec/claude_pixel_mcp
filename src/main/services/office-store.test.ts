@@ -110,6 +110,70 @@ describe('STATE.md quota block', () => {
     expect(await grokAfter(`## 額度\n- grok exhausted_at=${iso(Date.now() - 2 * MINUTE)} resets_at=${iso(Date.now() - MINUTE)}\n`)).toBe('unmeasured'));
 });
 
+describe('projects (M4 D7)', () => {
+  /** A project folder in the data dir with `quota` in its own `.ai/STATE.md`, among free text that must never show. */
+  const projectDir = (name: string, quota: string, root = data) => {
+    const cwd = join(root, name);
+    mkdirSync(join(cwd, '.ai'), { recursive: true });
+    writeFileSync(join(cwd, '.ai', 'STATE.md'), `# STATE\n\n## 目前任務\n- FREE-TEXT-MARKER\n\n## 額度\n${quota}\n`);
+    return cwd;
+  };
+  const grokOut = `- grok exhausted_at=${iso(Date.now())} resets_at=${iso(Date.now() + 30 * MINUTE)}`;
+  const work = (session: string, cwd: string, project: string | null = cwd) => event({ event: 'PreToolUse', tool_name: 'Edit', detected_model: 'opus', session_id: session, cwd, project });
+
+  it("lists the bound project first, then each session's, and reads Grok from the STATE.md of the project an event came from", async () => {
+    const alpha = projectDir('alpha', '');
+    const beta = projectDir('beta', grokOut);
+    const first = await start(isolated(), { projectDir: alpha }).initialLoad();
+    expect(first.projects).toEqual([{ name: 'alpha', sessions: 0, grokExhausted: false }]);
+    expect(creature(first, 'grok').quota.status).toBe('unknown');
+    appendFileSync(join(data, 'events.jsonl'), work('s-alpha', alpha) + work('s-beta', beta));
+    await expect.poll(() => latest().projects).toEqual([
+      { name: 'alpha', sessions: 1, grokExhausted: false },
+      { name: 'beta', sessions: 1, grokExhausted: true },
+    ]);
+    expect(creature(latest(), 'grok').quota.status).toBe('exhausted');
+    const text = JSON.stringify(pushed.at(-1));
+    expect(text).not.toContain('FREE-TEXT-MARKER');
+    expect(text).not.toContain(JSON.stringify(dir).slice(1, -1));
+  });
+
+  it("shows only a folder name for an event's project, masked like any shown text", async () => {
+    const home = join(dir, 'home');
+    appendFileSync(join(data, 'events.jsonl'), work('s-1', join(home, 'gamma'), join(home, 'projects', 'gamma')) + work('s-2', join(home, 'sk-test-secret-1234567890abcdef'), join(home, 'sk-test-secret-1234567890abcdef')));
+    const first = await start().initialLoad();
+    expect(first.projects.map((p) => p.name)).toEqual(['gamma', '[REDACTED]']);
+    expect(creature(first, 'opus').project).toBe('[REDACTED]');
+    expect(JSON.stringify(first)).not.toContain('sk-test-secret');
+  });
+
+  it('an event whose project is empty names no project', async () => {
+    appendFileSync(join(data, 'events.jsonl'), work('s-1', join(data, 'x'), ''));
+    const first = await start().initialLoad();
+    expect(first.projects).toEqual([]);
+    expect(creature(first, 'opus').project).toBeNull();
+  });
+
+  it('counts a session working outside the data dir, but never reads its STATE.md', async () => {
+    const outside = projectDir('outside', grokOut, dir);
+    writeFileSync(join(data, 'STATE.md'), '## 額度\n');
+    await start().initialLoad();
+    appendFileSync(join(data, 'events.jsonl'), work('s-out', outside));
+    await expect.poll(() => latest().projects).toEqual([{ name: 'outside', sessions: 1, grokExhausted: false }]);
+    await sleep(300);
+    expect(creature(latest(), 'grok').quota.status).toBe('unmeasured');
+  });
+
+  it("turns Grok back once a project's own reset passes, with no file change", async () => {
+    const beta = projectDir('beta', `- grok exhausted_at=${iso(Date.now())} resets_at=${iso(Date.now() + 1_500)}`);
+    writeFileSync(join(data, 'events.jsonl'), work('s-beta', beta));
+    const first = await start().initialLoad();
+    expect(first.projects).toEqual([{ name: 'beta', sessions: 1, grokExhausted: true }]);
+    await expect.poll(() => latest().projects[0].grokExhausted, { timeout: 5_000 }).toBe(false);
+    expect(creature(latest(), 'grok').quota.status).toBe('unmeasured');
+  });
+});
+
 describe('live changes', () => {
   it('pushes a snapshot when a quota file changes, and when an event is appended', async () => {
     writeFileSync(join(data, 'statusline-state.json'), statusline(40));

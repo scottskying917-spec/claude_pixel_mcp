@@ -5,8 +5,9 @@
 import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { expandHome, type DataPaths } from '../../shared/data-paths.ts';
-import { parseAgyUsage, parseStateQuota, parseStatusline } from '../../shared/formats.ts';
+import { parseAgyUsage, parseStatusline } from '../../shared/formats.ts';
 import { normalizeAllQuotas, type QuotaInputs } from '../../shared/quota-normalizer.ts';
+import { folderName } from '../../shared/redact.ts';
 import {
   applyPixelEvent,
   buildOfficeSnapshot,
@@ -14,6 +15,7 @@ import {
   createOfficeMachine,
   drainCalls,
   setController as applyController,
+  setGrokOutProjects,
   setQuotas,
   tickTimeouts,
 } from '../../shared/state-machine.ts';
@@ -21,11 +23,14 @@ import type { ControllerId, FindMeCall, OfficeSnapshot } from '../../shared/type
 import { AGY_POLL_MS, pollAgy, runAgyUsage, type AgyRunner } from '../watchers/agy-poller.ts';
 import { createEventsTailer, type TailerOptions } from '../watchers/events-tailer.ts';
 import { readTextOrNull, watchFile, withRetry, type WatchOptions } from '../watchers/file-watcher.ts';
+import { createProjectQuotas } from './project-quotas.ts';
 
 export interface OfficeStoreOptions {
   paths: DataPaths;
   /** Expands the `~` in background output paths. */
   homeDir: string;
+  /** The project the office was opened for: listed first, and its name only ever leaves main (M4 D7). */
+  projectDir?: string;
   onSnapshot(snapshot: OfficeSnapshot): void;
   /** Creatures coming to find the player (the notifier), raised after the first load only: a replay never calls. */
   onCalls?(calls: FindMeCall[]): void;
@@ -90,6 +95,7 @@ function isWithin(parent: string, child: string): boolean {
 export function startOfficeStore({
   paths,
   homeDir,
+  projectDir,
   onSnapshot,
   onCalls = () => {},
   onError = () => {},
@@ -103,7 +109,10 @@ export function startOfficeStore({
   tailer: tailerOptions,
 }: OfficeStoreOptions): OfficeStore {
   const { sources } = paths;
-  const m = createOfficeMachine();
+  const boundProject = projectDir === undefined ? null : folderName(projectDir, homeDir);
+  const m = createOfficeMachine({ boundProject });
+  // Every project's STATE.md feeds Grok's quota; isolated mode reads none outside the data dir (M4 D7).
+  const projects = createProjectQuotas({ homeDir, bound: { name: boundProject, file: sources.state }, confineTo: paths.mode === 'isolated' ? paths.dataDir : null });
   const inputs: QuotaInputs = { statusline: null, agyUsage: null, stateQuota: null };
   applyController(m, controller, inputs, Date.now());
   const eventsPath = sources.events!;
@@ -146,6 +155,12 @@ export function startOfficeStore({
     const nowMs = Date.now();
     setQuotas(m, normalizeAllQuotas(inputs, nowMs, m.controller), nowMs);
   };
+  /** Sets the quotas only when they differ: staleness and Grok's reset move with the clock, not only with the files. */
+  const updateQuotas = () => {
+    const nowMs = Date.now();
+    const quotas = normalizeAllQuotas(inputs, nowMs, m.controller);
+    if (JSON.stringify(quotas) !== JSON.stringify(m.quotas)) setQuotas(m, quotas, nowMs);
+  };
   const loaders = {
     async statusline() {
       inputs.statusline = (await readSource(sources.statusline, parseStatusline))?.value ?? null;
@@ -155,14 +170,26 @@ export function startOfficeStore({
       const usage = await readSource(sources.agyUsage, parseAgyUsage);
       inputs.agyUsage = usage && { data: usage.value, fetchedAtMs: usage.mtimeMs };
     },
-    async state() {
-      inputs.stateQuota = (await readSource(sources.state, parseStateQuota))?.value ?? null;
-    },
   };
+
+  /** Re-reads the STATE.md files that changed, one run at a time, then Grok's quota and each project's mark. */
+  let projectsRead = Promise.resolve();
+  const readProjects = () =>
+    (projectsRead = projectsRead.then(async () => {
+      await projects.refresh(Date.now());
+      inputs.stateQuota = projects.merged();
+      updateQuotas();
+      setGrokOutProjects(m, projects.grokOut(Date.now()));
+    }).catch(onError)); // the chain must outlive a failed run
 
   async function readEvents(): Promise<void> {
     try {
-      for (const event of await tailer.read()) applyPixelEvent(m, event);
+      for (const read of await tailer.read()) {
+        // A folder name only, masked like any shown text, whatever the line says (M4 D7).
+        const event = { ...read, project: read.project ? folderName(read.project, homeDir) : null };
+        applyPixelEvent(m, event);
+        if (event.cwd !== null) projects.touch(event.cwd, event.project, Date.parse(event.ts));
+      }
     } catch (error) {
       onError(error); // a locked or vanished file: the next change reads again from the same offset
     }
@@ -200,8 +227,11 @@ export function startOfficeStore({
   };
   watchSource(sources.statusline, reloadQuota(loaders.statusline));
   watchSource(sources.agyUsage, reloadQuota(loaders.agyUsage));
-  watchSource(sources.state, reloadQuota(loaders.state));
-  watchSource(eventsPath, readEvents);
+  watchSource(sources.state, readProjects);
+  watchSource(eventsPath, async () => {
+    await readEvents();
+    await readProjects();
+  });
 
   if (paths.mode === 'default') {
     const agyFile = sources.agyUsage!;
@@ -214,8 +244,9 @@ export function startOfficeStore({
   }
 
   const first = (async () => {
-    await Promise.all([loaders.statusline(), loaders.agyUsage(), loaders.state()]);
+    await Promise.all([loaders.statusline(), loaders.agyUsage()]);
     await readEvents();
+    await readProjects();
     // Replayed work whose deadline passed while the office was closed ends now, not on the first tick.
     tickTimeouts(m, Date.now());
     setAllQuotas();
@@ -231,10 +262,8 @@ export function startOfficeStore({
     try {
       await finishQuietOutputs();
       tickTimeouts(m, Date.now());
-      // Staleness and Grok's reset depend on the clock, not only on file changes.
-      const nowMs = Date.now();
-      const quotas = normalizeAllQuotas(inputs, nowMs, m.controller);
-      if (JSON.stringify(quotas) !== JSON.stringify(m.quotas)) setQuotas(m, quotas, nowMs);
+      // Polls the projects' STATE.md files too, and lets go of the idle ones.
+      await readProjects();
       handCalls();
       if (m.seq !== pushedSeq) changed();
       // A visible countdown moves every second even when nothing else does.

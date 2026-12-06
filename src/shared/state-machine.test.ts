@@ -19,7 +19,20 @@ import {
 import { parsePixelEvent, type PixelEvent } from './formats.ts';
 import { hookPayloadToPixelEvent } from './model-detector.ts';
 import { normalizeAllQuotas } from './quota-normalizer.ts';
-import { STOPPED_SUBAGENTS_REMEMBERED, TIMEOUT_MS, applyPixelEvent, buildOfficeSnapshot, completeBackgroundJob, createOfficeMachine, drainCalls, setController, setQuotas, tickTimeouts } from './state-machine.ts';
+import {
+  SESSION_TIMEOUT_MS,
+  STOPPED_SUBAGENTS_REMEMBERED,
+  TIMEOUT_MS,
+  applyPixelEvent,
+  buildOfficeSnapshot,
+  completeBackgroundJob,
+  createOfficeMachine,
+  drainCalls,
+  setController,
+  setGrokOutProjects,
+  setQuotas,
+  tickTimeouts,
+} from './state-machine.ts';
 import type { CreatureSnapshot, FindMeCall, ModelId } from './types.ts';
 
 const T0 = Date.parse('2026-12-04T01:00:00Z');
@@ -32,8 +45,8 @@ const grokFg = { command: 'grok -p "what do people say"' };
 const melo = (agent_id: string, agent_type = 'Explore') => ({ agent_id, agent_type });
 
 /** A fresh office fed hook payloads at offsets from T0, read back through snapshots. */
-function office() {
-  const m = createOfficeMachine();
+function office(options: Parameters<typeof createOfficeMachine>[0] = {}) {
+  const m = createOfficeMachine(options);
   const feed = (offsetMs: number, payload: Record<string, unknown>) => applyPixelEvent(m, hookPayloadToPixelEvent(payload, new Date(T0 + offsetMs), DEMO_HOME)!);
   const snapshot = (offsetMs: number) => {
     tickTimeouts(m, T0 + offsetMs);
@@ -1020,5 +1033,98 @@ describe('the tool on the desk monitor (M4 D2)', () => {
     expect(o.creature(2 * SEC, 'opus')).toMatchObject({ state: 'waiting_user', toolName: 'Grep' });
     emitted(3 * SEC, 'idle');
     expect(o.creature(4 * SEC, 'opus')).toMatchObject({ state: 'idle', toolName: null });
+  });
+});
+
+describe('sessions and projects (M4 D7)', () => {
+  /** `payload` as sent by session `session` working in the folder `folder` under the demo home. */
+  const from = (session: string, folder: string, payload: Record<string, unknown>) => ({ ...payload, session_id: session, cwd: `${DEMO_HOME}\\projects\\${folder}` });
+  const edit = (id: string) => preToolUse('Edit', { file_path: 'a.ts' }, id);
+  const projects = (o: ReturnType<typeof office>, offsetMs: number) => o.snapshot(offsetMs).projects;
+
+  it('lists no project in an office with no session and no bound project', () => {
+    expect(projects(office(), 0)).toEqual([]);
+  });
+
+  it('always lists the bound project first, with no session yet', () => {
+    expect(projects(office({ boundProject: 'alpha' }), 0)).toEqual([{ name: 'alpha', sessions: 0, grokExhausted: false }]);
+  });
+
+  it('adds a project per session from its events, the bound one first, then in the order they were first seen', () => {
+    const o = office({ boundProject: 'alpha' });
+    o.feed(0, from('s-gamma', 'gamma', edit('t1')));
+    o.feed(SEC, from('s-beta', 'beta', edit('t2')));
+    o.feed(2 * SEC, from('s-alpha', 'alpha', edit('t3')));
+    expect(projects(o, 3 * SEC)).toEqual([
+      { name: 'alpha', sessions: 1, grokExhausted: false },
+      { name: 'gamma', sessions: 1, grokExhausted: false },
+      { name: 'beta', sessions: 1, grokExhausted: false },
+    ]);
+  });
+
+  it('lists a project once however many sessions work in it, and counts them', () => {
+    const o = office();
+    o.feed(0, from('s-1', 'beta', edit('t1')));
+    o.feed(SEC, from('s-2', 'beta', edit('t2')));
+    o.feed(2 * SEC, from('s-1', 'beta', edit('t3')));
+    expect(projects(o, 3 * SEC)).toEqual([{ name: 'beta', sessions: 2, grokExhausted: false }]);
+  });
+
+  it("counts a subagent's events for its session, and a session with no folder for no project", () => {
+    const o = office();
+    o.feed(0, from('s-1', 'beta', subagentStart('agent-p1', 'Explore')));
+    o.feed(SEC, { ...edit('t1'), session_id: 's-2', cwd: undefined });
+    expect(projects(o, 2 * SEC)).toEqual([{ name: 'beta', sessions: 1, grokExhausted: false }]);
+  });
+
+  it('drops a session at its SessionEnd, keeping the bound project and the other sessions', () => {
+    const o = office({ boundProject: 'alpha' });
+    o.feed(0, from('s-alpha', 'alpha', edit('t1')));
+    o.feed(SEC, from('s-beta', 'beta', edit('t2')));
+    o.feed(2 * SEC, from('s-beta', 'beta', sessionEnd()));
+    expect(projects(o, 3 * SEC)).toEqual([{ name: 'alpha', sessions: 1, grokExhausted: false }]);
+    o.feed(4 * SEC, from('s-alpha', 'alpha', sessionEnd()));
+    expect(projects(o, 5 * SEC)).toEqual([{ name: 'alpha', sessions: 0, grokExhausted: false }]);
+  });
+
+  it('drops a session 30 minutes after its last event, counted from the event, and a newer event keeps it', () => {
+    expect(SESSION_TIMEOUT_MS).toBe(30 * MIN);
+    const o = office();
+    o.feed(0, from('s-1', 'beta', edit('t1')));
+    o.feed(10 * MIN, from('s-2', 'gamma', edit('t2')));
+    o.feed(20 * MIN, from('s-2', 'gamma', postToolUse('Edit', {}, 't2', {})));
+    expect(projects(o, 30 * MIN - 1).map((p) => p.name)).toEqual(['beta', 'gamma']);
+    expect(projects(o, 30 * MIN).map((p) => p.name)).toEqual(['gamma']);
+    expect(projects(o, 50 * MIN).map((p) => p.name)).toEqual([]);
+  });
+
+  it('ends sessions a replay left behind on the first tick, as it ends their work', () => {
+    const o = office({ boundProject: 'alpha' });
+    o.feed(0, from('s-old', 'beta', edit('t1')));
+    expect(tickTimeouts(o.m, T0 + 2 * 60 * MIN)).toBe(true);
+    expect(buildOfficeSnapshot(o.m, T0 + 2 * 60 * MIN).projects.map((p) => p.name)).toEqual(['alpha']);
+  });
+
+  it("marks each project whose own STATE.md says Grok is out, and changes seq only when that changes", () => {
+    const o = office({ boundProject: 'alpha' });
+    o.feed(0, from('s-beta', 'beta', edit('t1')));
+    const seq = o.m.seq;
+    setGrokOutProjects(o.m, new Set(['beta']));
+    expect(o.m.seq).toBe(seq + 1);
+    setGrokOutProjects(o.m, new Set(['beta']));
+    expect(o.m.seq).toBe(seq + 1);
+    expect(projects(o, SEC)).toEqual([
+      { name: 'alpha', sessions: 0, grokExhausted: false },
+      { name: 'beta', sessions: 1, grokExhausted: true },
+    ]);
+  });
+
+  it('carries no path or cwd in the snapshot, only folder names', () => {
+    const o = office({ boundProject: 'alpha' });
+    o.feed(0, from('s-beta', 'beta', edit('t1')));
+    o.feed(SEC, from('s-beta', 'beta', subagentStart('agent-p2', 'Explore')));
+    const text = JSON.stringify(o.snapshot(2 * SEC));
+    for (const leak of ['Users', 'demo\\\\', 'projects\\\\', '"cwd"']) expect(text).not.toContain(leak);
+    expect(o.creature(2 * SEC, 'subagent:agent-p2')!.project).toBe('beta');
   });
 });

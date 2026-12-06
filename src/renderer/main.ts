@@ -1,7 +1,7 @@
 import * as Phaser from 'phaser';
 import { idleSettings } from '../shared/idle-settings.ts';
 import { OFFICE_ROWS, parseOffice } from '../shared/office.ts';
-import type { FindMeEvent, ModelId } from '../shared/types.ts';
+import type { FindMeEvent, ModelId, OfficeSnapshot } from '../shared/types.ts';
 import type { Visits } from '../shared/visits.ts';
 import { answerFindMe, applySnapshot, createWorld, dumpState } from '../shared/world.ts';
 import { FileCabinet, cabinetLines } from './file-cabinet.ts';
@@ -10,6 +10,7 @@ import { BANNER_MS, countFindMe } from './find-me.ts';
 import { InspectPopup } from './inspect-popup.ts';
 import { ModelSwitchMenu, renderLines, renderMenu } from './model-switch-menu.ts';
 import { OfficeScene } from './office-scene.ts';
+import { projectHud } from './visuals.ts';
 
 const ZOOM = 3;
 /** Synthesized by scripts/build-sfx.ts and served from assets/. */
@@ -20,9 +21,19 @@ const visits: Visits = new Map();
 const names = new Map<string, string>();
 const nameOf = (id: ModelId) => names.get(`creature_${id}`) ?? id;
 
+const hudEl = document.getElementById('project-hud')!;
+
+/** Applies a snapshot, and lists the projects it names on the HUD at the top (M4 D7) as plain text. */
+function show(snapshot: OfficeSnapshot): void {
+  applySnapshot(world, office, snapshot);
+  const text = projectHud(world.projects);
+  hudEl.hidden = text === null;
+  if (text !== null && hudEl.textContent !== text) hudEl.textContent = text;
+}
+
 // Subscribe before asking, so a push that lands meanwhile is not missed; an older snapshot is ignored.
-window.pixelApi.onSnapshot((snapshot) => applySnapshot(world, office, snapshot));
-void window.pixelApi.getSnapshot().then((snapshot) => applySnapshot(world, office, snapshot));
+window.pixelApi.onSnapshot(show);
+void window.pixelApi.getSnapshot().then(show);
 
 const menuEl = document.getElementById('model-switch-menu')!;
 const menu: ModelSwitchMenu = new ModelSwitchMenu(window.pixelApi, (state) => {
@@ -105,6 +116,7 @@ new Phaser.Game({
     visits,
     idle: idleSettings(window.pixelApi.isolated, window.pixelApi.idleArgs),
     names,
+    labelLayer: document.getElementById('label-layer')!,
     speechLayer: document.getElementById('speech-layer')!,
     onReady: publishTestApi,
   }),

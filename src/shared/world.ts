@@ -20,6 +20,7 @@ import {
   type OfficeSnapshot,
   type OfficeStateDump,
   type PopupDump,
+  type ProjectSnapshot,
   type Tile,
   type VisitState,
 } from './types.ts';
@@ -69,6 +70,8 @@ export interface World {
   creatures: Creature[];
   /** Live subagents not drawn, in arrival order. */
   offstage: Offstage[];
+  /** The projects in the office (M4 D7), as the last snapshot listed them. */
+  projects: ProjectSnapshot[];
   /** The fixed creatures' idle walks (M4 D5); null until the window is ready. */
   idle: Idle | null;
   popup: PopupDump | null;
@@ -91,6 +94,7 @@ export function createWorld(office: Office): World {
       return { ...c, key: fixedInstanceId(c.id), seat: { ...seat }, tile: { ...seat }, facing: 'down', visit: 'seated', idle: 'none', speech: null, monitorColor: monitorColorOf(c.state, c.toolName), leaving: null, leftAtMs: null };
     }),
     offstage: [],
+    projects: [],
     idle: null,
     popup: null,
     snapshotSeq: 0,
@@ -144,6 +148,7 @@ export function applySnapshot(world: World, office: Office, snapshot: OfficeSnap
   const waiting = new Map(world.offstage.map((o) => [o.snapshot.instanceId, o.walksIn]));
   world.offstage = snapshot.creatures.filter((c) => c.subagent !== null && !drawn.has(c.instanceId)).map((c) => ({ snapshot: c, walksIn: waiting.get(c.instanceId) ?? walksIn }));
   world.controller = snapshot.controller;
+  world.projects = snapshot.projects;
   world.snapshotSeq = snapshot.seq;
 }
 
@@ -322,6 +327,7 @@ export function dumpState(world: World): OfficeStateDump {
       idle: c.idle,
     })),
     offstageSubagents: world.offstage.length,
+    projects: world.projects.map((p) => ({ ...p })),
     idleThresholdMs: world.idle && Number.isFinite(world.idle.thresholdMs) ? world.idle.thresholdMs : null,
     popup: world.popup && {
       ...world.popup,

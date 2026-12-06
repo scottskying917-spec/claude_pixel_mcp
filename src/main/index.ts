@@ -141,6 +141,7 @@ function startStore(projectDir: string | undefined, { notify }: { notify: boolea
   const office = startOfficeStore({
     paths,
     homeDir: HOME,
+    projectDir,
     controller: loadController(controllerFile),
     onSnapshot: (snapshot) => broadcast('office:snapshot', snapshot),
     onCalls: notify ? (calls) => findMe.notify(calls) : undefined,

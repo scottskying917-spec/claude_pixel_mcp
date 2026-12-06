@@ -204,6 +204,18 @@ export interface CreatureSnapshot {
   subagent: SubagentInfo | null;
 }
 
+/**
+ * A project in the office (M4 D7): the bound one, or one an active session works in. A folder name only, never a path,
+ * a cwd or anything a STATE.md says besides whether Grok is out.
+ */
+export interface ProjectSnapshot {
+  name: string;
+  /** Active sessions working in it; the bound project may have none. */
+  sessions: number;
+  /** Its own STATE.md's 額度 block says Grok is out. */
+  grokExhausted: boolean;
+}
+
 export interface OfficeSnapshot {
   /** Grows with every change. */
   seq: number;
@@ -212,6 +224,8 @@ export interface OfficeSnapshot {
   controller: ControllerId;
   /** The five fixed creatures first, then one per live subagent. */
   creatures: CreatureSnapshot[];
+  /** The bound project first (when the office was opened for one), then each active session's, once per name. */
+  projects: ProjectSnapshot[];
 }
 
 // ---- `window.__pixelOffice.state()` and `--dump-state` ----
@@ -299,6 +313,8 @@ export interface OfficeStateDump {
   creatures: CreatureDump[];
   /** Live subagents not drawn: every guest seat and waiting tile is taken (M4 D6). */
   offstageSubagents: number;
+  /** What the HUD lists (M4 D7): the bound project first, then each active session's, once per name. */
+  projects: ProjectSnapshot[];
   /** How long a creature has nothing to do before it dozes or heads for the pantry; null: never (isolated by default). */
   idleThresholdMs: number | null;
   popup: PopupDump | null;
