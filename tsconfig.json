@@ -12,5 +12,5 @@
     "erasableSyntaxOnly": true,
     "skipLibCheck": true
   },
-  "include": ["src/shared", "src/renderer", "src/main/**/*.test.ts", "src/hook/**/*.test.ts", "e2e", "scripts/emit.ts", "scripts/emit.test.ts", "scripts/build-sfx.ts", "scripts/build-sfx.test.ts", ".claude/skills/verify-pixel-office/scripts", "vite.config.ts", "vitest.config.ts", "playwright.config.ts"]
+  "include": ["src/shared", "src/renderer", "src/main/**/*.test.ts", "src/hook/**/*.test.ts", "e2e", "scripts/emit.ts", "scripts/emit.test.ts", "scripts/build-sfx.ts", "scripts/build-sfx.test.ts", "scripts/build-icon.ts", "scripts/build-icon.test.ts", "scripts/privacy-scan.ts", "scripts/privacy-scan.test.ts", "playwright.packaged.config.ts", "e2e-packaged", ".claude/skills/verify-pixel-office/scripts", "vite.config.ts", "vitest.config.ts", "playwright.config.ts"]
 }

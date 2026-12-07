@@ -4,11 +4,14 @@ import { lstatSync, readdirSync, readFileSync, statSync, writeFileSync, writeSyn
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { cabinetSpec } from '../shared/cabinet.ts';
-import { APP_USER_MODEL_ID, displayPath, resolveDataPaths } from '../shared/data-paths.ts';
+import { recordHookFromStdin } from '../hook/record-hook.ts';
+import { APP_USER_MODEL_ID, defaultUserDataDir, displayPath, resolveDataPaths } from '../shared/data-paths.ts';
+import { packagedHookSnippet } from '../shared/hook-snippet.ts';
 import { idleArgs } from '../shared/idle-settings.ts';
 import { redactHome } from '../shared/redact.ts';
 import { checkDataDir, formatDoctor, runDoctor, type FsReader } from '../shared/doctor.ts';
-import { loadLastProject, saveLastProject, switchLaunchPlan, type SpawnPlan } from '../shared/launcher.ts';
+import { loadLastProject, saveLastProject, switchLaunchPlan, writeTextAtomic, type SpawnPlan } from '../shared/launcher.ts';
+import { startMode } from '../shared/start-mode.ts';
 import type { ControllerId, FindMeEntry, OfficeStateDump } from '../shared/types.ts';
 import { parseManifest } from '../shared/manifest.ts';
 import { createAgyModelsService } from './services/agy-models-service.ts';
@@ -22,6 +25,13 @@ import { startOfficeStore, type OfficeStore } from './services/office-store.ts';
 const APP_ROOT = resolve(import.meta.dirname, '..', '..');
 const HOME = homedir();
 const DUMP_TIMEOUT_MS = 20_000;
+const MODE = startMode(process.argv, app.isPackaged);
+
+// An installed app's Claude Code hook (M6 D4): record the event and leave before any window, lock or setting.
+if (MODE === 'hook') {
+  recordHookFromStdin();
+  process.exit(0);
+}
 
 const diskReader: FsReader = {
   stat(path) {
@@ -74,6 +84,8 @@ const rawDataDir = process.env.PIXEL_OFFICE_DATA_DIR;
 const dataDir = rawDataDir ? resolve(rawDataDir) : undefined;
 const project = flagValue('--project') ?? process.env.PIXEL_OFFICE_PROJECT;
 const projectArg = project ? resolve(project) : undefined;
+// The package's productName would move userData to %APPDATA%\Pixel Office, away from the hook's folder (M6 D2).
+app.setPath('userData', defaultUserDataDir(process.platform, process.env, HOME));
 const USER_DATA = app.getPath('userData');
 /** `--launch` learns its project only from the folder dialog, so callers resolve paths for the project they have. */
 const dataPaths = (projectDir: string | undefined) => resolveDataPaths({ dataDir, homeDir: HOME, userDataDir: USER_DATA, projectDir });
@@ -329,7 +341,11 @@ async function launch(): Promise<void> {
   let dir = projectArg;
   if (dir === undefined) {
     const picked = await dialog.showOpenDialog({ title: 'Open a project in Claude Code', properties: ['openDirectory'], defaultPath: loadLastProject(configFile) });
-    if (picked.canceled || picked.filePaths.length === 0) return app.exit(0);
+    // A cancel still asks for the lock: an office already open hears `second-instance` and comes to the front.
+    if (picked.canceled || picked.filePaths.length === 0) {
+      if (!dataDir) app.requestSingleInstanceLock();
+      return app.exit(0);
+    }
     dir = picked.filePaths[0];
   }
   if (!diskReader.stat(dir)?.isDirectory) die(`--launch: not a folder: ${displayPath(dir, HOME)}`, 2);
@@ -339,6 +355,18 @@ async function launch(): Promise<void> {
   openOffice(dir);
 }
 
+/** An installed app keeps `hook-snippet.json` next to events.jsonl, rewritten each start, for the user to paste (M6 D5). */
+function writeHookSnippet(): void {
+  const snippet = packagedHookSnippet(process.execPath, Boolean(process.env.PORTABLE_EXECUTABLE_FILE));
+  if (!snippet) return;
+  try {
+    writeTextAtomic(join(dataDir ?? defaultUserDataDir(process.platform, process.env, HOME), 'hook-snippet.json'), `${JSON.stringify(snippet, null, 2)}
+`);
+  } catch (error) {
+    warn(`could not write the hook snippet: ${(error as Error).message}`);
+  }
+}
+
 // Toasts carry the app's id (D6), and the find-me sound plays before the player has clicked the window (D7).
 app.setAppUserModelId(APP_USER_MODEL_ID);
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -346,13 +374,15 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 const fatal = checkDataDir(dataDir, HOME, diskReader);
 if (fatal) {
   die(fatal, 2);
-} else if (process.argv.includes('--doctor')) {
+} else if (MODE === 'doctor') {
   finish(formatDoctor(runDoctor(app.getVersion(), dataPaths(projectArg), diskReader), HOME), 0);
 } else {
   if (dataDir) app.setPath('userData', join(dataDir, 'electron-user-data'));
-  if (process.argv.includes('--launch')) {
+  // Only the modes a user starts; --dump-state stays read-only.
+  if (app.isPackaged && (MODE === 'launch' || MODE === 'office')) writeHookSnippet();
+  if (MODE === 'launch') {
     launch().catch((error: unknown) => die(`--launch failed: ${(error as Error).message}`, 1));
-  } else if (process.argv.includes('--dump-state')) {
+  } else if (MODE === 'dump-state') {
     setTimeout(() => die(`the office did not publish its state within ${DUMP_TIMEOUT_MS} ms`, 1), DUMP_TIMEOUT_MS);
     app
       .whenReady()

@@ -160,7 +160,7 @@ function renderSheet(sprite: Sprite, scale = 1): { width: number; height: number
   return { width, height, pixels };
 }
 
-function encodePng(width: number, height: number, rgba: Buffer): Buffer {
+export function encodePng(width: number, height: number, rgba: Buffer): Buffer {
   const chunk = (tag: string, body: Buffer) => {
     const head = Buffer.alloc(4);
     head.writeUInt32BE(body.length);
@@ -263,4 +263,5 @@ function main(argv: string[]): number {
   return 0;
 }
 
-process.exitCode = main(process.argv.slice(2));
+// Only as a script: build-icon.ts imports encodePng from here.
+if (resolve(process.argv[1] ?? "").toLowerCase() === fileURLToPath(import.meta.url).toLowerCase()) process.exitCode = main(process.argv.slice(2));

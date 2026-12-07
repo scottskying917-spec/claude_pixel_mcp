@@ -6,3 +6,6 @@ assets/sprites/
 test-results/
 playwright-report/
 .claude/settings.local.json
+release/
+build-resources/
+.privacy-denylist.txt

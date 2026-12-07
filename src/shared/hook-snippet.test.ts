@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { HOOK_EVENTS, hookSnippet } from './hook-snippet.ts';
+import { HOOK_EVENTS, hookSnippet, packagedHookSnippet } from './hook-snippet.ts';
 
 const NODE = 'C:\\Program Files\\nodejs\\node.exe';
 const HOOK = 'C:\\Users\\demo\\my $HOME `x` "pixel" office\\dist-electron\\hook\\pixel-hook.js';
 
 describe('hookSnippet', () => {
   it('hooks every office event once, async with a 5 s ceiling and no matcher', () => {
-    const { hooks } = hookSnippet(NODE, HOOK);
+    const { hooks } = hookSnippet(NODE, [HOOK]);
     expect(Object.keys(hooks)).toEqual([...HOOK_EVENTS]);
     expect(HOOK_EVENTS).toEqual(['SessionStart', 'PreToolUse', 'PostToolUse', 'PermissionRequest', 'Notification', 'SubagentStart', 'SubagentStop', 'Stop', 'SessionEnd']);
     for (const event of HOOK_EVENTS) {
@@ -15,7 +15,21 @@ describe('hookSnippet', () => {
   });
 
   it('spawns node directly on the script (exec form), so no shell ever parses either path', () => {
-    const [{ hooks: [hook] }] = hookSnippet(NODE, HOOK).hooks.PreToolUse;
+    const [{ hooks: [hook] }] = hookSnippet(NODE, [HOOK]).hooks.PreToolUse;
     expect(hook).toMatchObject({ command: NODE, args: [HOOK] });
+  });
+});
+
+describe('packagedHookSnippet (M6)', () => {
+  const EXE = 'C:\\Users\\demo\\AppData\\Local\\Programs\\Pixel Office\\Pixel Office.exe';
+
+  it('runs the installed app itself with --hook: no node, no script path, no shell', () => {
+    const snippet = packagedHookSnippet(EXE, false)!;
+    expect(snippet).toEqual(hookSnippet(EXE, ['--hook']));
+    expect(snippet.hooks.Stop[0].hooks[0]).toMatchObject({ command: EXE, args: ['--hook'], async: true });
+  });
+
+  it('gives none for a portable build, whose exe lives in a temp folder that goes away', () => {
+    expect(packagedHookSnippet(EXE, true)).toBeNull();
   });
 });

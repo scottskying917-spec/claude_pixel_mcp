@@ -52,7 +52,7 @@ Preconditions:
 - The fixture's agy file is old by its mtime, so Neon and Hydrogen start gray. The first emit to any agy model, `agy-claude` included, rewrites the file and makes them fresh. Emit `neon` first when a check needs Neon and Hydrogen to stay unchanged, as the journey does.
 - Opening the menu asks main for the list again. Wait for `modelMenu.selectedController` before you press an arrow, or the key lands on a menu that has no rows yet.
 - Wait on `modelMenu.open`, `modelMenu.selectedController`, `modelMenu.busy` and `controller`. There is no badge field to wait on, because the badge follows from `controller`.
-- `--launch` always opens Claude Code, even when `controller.json` holds an agy model. Whether it should open the saved controller is not decided yet. It is open.
+- `--launch` always opens Claude Code, even when `controller.json` holds an agy model. The user decided this on 2026-12-07: switching to agy goes through the menu only.
 - The toast click for Opus running out (main sends `office:open-model-menu` after `bringToFront`) is covered by `e2e/m5-quota-switch.spec.ts` and the `onToastClick` unit test; a verify run never shows a real toast. Clicking a real toast is a manual check in default mode.
 - A restart that keeps the agy controller is covered by `e2e/m2.5-model-switch.spec.ts`, not by this journey. So are the no-wt console plan, refused ids, the busy menu, and the missing agy list.
 - While agy is the controller, the office shows nothing of what agy does. agy sessions have no Claude Code hooks (plan D7).

@@ -2,7 +2,8 @@
  * The work of Claude Code's async command hook (plan-m2 C1): one hook payload becomes one redacted line in the
  * events.jsonl the office tails. Imports only shared logic, so the hook starts fast and never loads Electron.
  */
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { defaultUserDataDir, resolveDataPaths } from '../shared/data-paths.ts';
 import { hookPayloadToPixelEvent } from '../shared/model-detector.ts';
@@ -57,4 +58,13 @@ export function recordHook(stdin: string, ctx: HookContext): string | null {
   const line = `${JSON.stringify(event)}\n`;
   append(path, line);
   return line;
+}
+
+/** The whole hook: reads the payload from stdin and records it; never throws, so Claude Code is never disturbed. */
+export function recordHookFromStdin(): void {
+  try {
+    recordHook(readFileSync(0, 'utf8'), { env: process.env, platform: process.platform, homeDir: homedir(), now: new Date() });
+  } catch {
+    // A missing data dir, a locked file, unreadable stdin: the event is lost, Claude Code is not disturbed.
+  }
 }

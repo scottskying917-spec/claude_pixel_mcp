@@ -1,0 +1,33 @@
+# Windows packaging (M6). `npm run pack` builds release/win-unpacked; `npm run dist` adds the NSIS installer and
+# the portable .exe after the privacy scan. The appId must equal APP_USER_MODEL_ID (src/shared/data-paths.ts):
+# the installer's Start Menu shortcut carries it, which is what lets Windows show and route the toasts.
+appId: com.claude-pixel-office.app
+productName: Pixel Office
+copyright: Copyright (c) 2026 scottskying917-spec
+directories:
+  output: release
+  buildResources: build-resources
+# Vite bundles Phaser into dist/, so the package needs no node_modules. art-src is the sprite source, not runtime.
+files:
+  - dist/**
+  - "!dist/art-src/**"
+  - dist-electron/**
+  - "!dist-electron/**/*.test.js"
+  - package.json
+electronDist: node_modules/electron/dist
+npmRebuild: false
+win:
+  icon: build-resources/icon.png
+  target:
+    - nsis
+    - portable
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createStartMenuShortcut: true
+  createDesktopShortcut: true
+  shortcutName: Pixel Office
+  artifactName: Pixel-Office-Setup-${version}.${ext}
+portable:
+  artifactName: Pixel-Office-Portable-${version}.${ext}

@@ -6,7 +6,7 @@
 - 哪個模型額度用完，那隻生物就變紅。
 
 ## 目前狀態（2026-12-07）
-M1～M5 已完成。
+M1～M6 已完成。
 
 現在能做的事：
 - **額度顏色**：額度快用完時變黃，用完時變紅並倒數重置時間；資料太舊時變灰。
@@ -21,6 +21,7 @@ M1～M5 已完成。
 - **子代理**：每個子代理都是自己的角色，從門口進來坐客座（滿了就在旁邊等），坐下後桌上的螢幕才會亮。做完後先來跟你說「做完了！」，再從門口離開。
 - **多個專案**：同時開好幾個專案時，畫面上方會列出所有專案。有兩個以上的專案在動時，忙碌的角色旁邊會標出它在做哪個專案。只要任一專案的 `.ai/STATE.md` 寫 Grok 額度用完，Grok 就會變紅。畫面上不會出現完整路徑或 STATE.md 的其他內容。
 - **自動驗證**：verify skill 會實際開起像素視窗、照劇本操作，證明上面這些功能都正常，一共 11 個劇本。
+- **Windows 安裝檔**：`npm run dist` 會產出安裝檔和免安裝版 `.exe`，App 名稱是 Pixel Office。安裝後雙擊圖示，選專案資料夾，就會在 Windows Terminal 開 Claude Code，同時開像素辦公室；辦公室開著時再雙擊一次，可以再開另一個專案。
 
 需求記在 [docs/request.md](docs/request.md)。
 
@@ -50,7 +51,21 @@ npm run e2e      # 建置後跑 Playwright 端對端測試
 ```
 `npm run launch -- --project <資料夾>` 可以跳過選資料夾的對話框。上次選的資料夾記在 Electron userData 的 `launcher.json`。
 
+## 安裝版（Windows）
+```sh
+npm run dist           # 先跑隱私掃描，再產出 release/Pixel-Office-Setup-<版本>.exe 和 release/Pixel-Office-Portable-<版本>.exe
+npm run pack           # 只產出 release/win-unpacked（不包成安裝檔），測試用
+npm run e2e:packaged   # 打包後，對 release/win-unpacked 跑安裝版的端對端測試
+npm run privacy-scan   # 只跑發布前的隱私掃描
+```
+- **安裝檔**：裝在你自己的帳號下（不需要管理員），會建立開始功能表和桌面捷徑。雙擊後選專案資料夾，會開 Windows Terminal 跑 `claude`，同時開像素辦公室。選資料夾時按「取消」，只會把已經開著的辦公室帶到最前面。
+- **免安裝版**：每次執行都會解壓到暫存資料夾，關掉就刪除，所以**不能拿來接 hook**。要看即時活動請用安裝檔。
+- **沒有程式碼簽章**：第一次執行時，Windows SmartScreen 可能顯示「無法辨識的應用程式」，按「其他資訊」→「仍要執行」。
+- **隱私掃描**：檢查要發布的檔案裡有沒有你的家目錄路徑、真實 email、金鑰樣式的字串，也檢查 commit 身分是否都是 GitHub 的 noreply 信箱。工作帳號之類不能出現的字，寫在 repo 根目錄的 `.privacy-denylist.txt`（一行一個，已被 gitignore，不會上傳），或設環境變數 `PIXEL_OFFICE_PRIVACY_DENYLIST`（逗號分隔）。全域 git 設定的 email 如果不是 noreply，會自動加進去。
+
 ## 接上 Claude Code（hook，手動安裝）
+**用安裝版的話**：每次開啟安裝版，都會把設定片段寫到 `%APPDATA%\claude-pixel-office\hook-snippet.json`，裡面填好安裝版 `Pixel Office.exe` 的路徑（以 `--hook` 模式執行，不需要另外裝 Node）。照下面第 2、3 步把它合併進 Claude Code 的設定即可。以下是從原始碼執行時的做法。
+
 像素視窗靠 Claude Code 的 hook 得知各模型在做什麼。hook 是一支很小的 Node 腳本（`dist-electron/hook/pixel-hook.js`）：
 - 每個事件把 hook 資料遮罩後（金鑰、prompt、家目錄路徑），附加一行到辦公室的 `events.jsonl`。
 - 設成 `async`，Claude Code 不會等它；視窗沒開也不會報錯，事件會在下次開視窗時重播。
@@ -62,15 +77,16 @@ npm run e2e      # 建置後跑 Playwright 端對端測試
    npm run -s hook-snippet
    ```
 2. 把輸出的 `"hooks"` 內容合併到 `~/.claude/settings.json`（全域）或專案的 `.claude/settings.json`。原本就有 `hooks` 時，把各事件的陣列合併，不要整段覆蓋。
-3. 重新開 Claude Code。之後執行 `npx electron . --doctor` 可以看到 `events` 的行數增加。
+3. 重新開 Claude Code。之後執行 `npx electron . --doctor` 可以看到 `events` 的行數增加。安裝版沒有 repo，改在 PowerShell 執行 `& "<安裝資料夾>\Pixel Office.exe" --doctor --out doctor.txt`，再打開 `doctor.txt` 看（安裝版是視窗程式，不加 `--out` 時終端機看不到輸出）。
 
 說明：
 - 片段掛 9 個事件：SessionStart、PreToolUse、PostToolUse、PermissionRequest、Notification、SubagentStart、SubagentStop、Stop、SessionEnd，全部 `"async": true, "timeout": 5`。
 - 片段用 exec 形式（`"command"` 是 node 的路徑，`"args"` 是 hook 腳本的路徑）。Claude Code 會直接執行 node，不經過任何 shell，所以 Windows 有沒有 Git Bash、會不會退回 PowerShell 都一樣能用，路徑裡有空格也不必加引號。
 - 事件檔的位置和 app 相同：有設 `PIXEL_OFFICE_DATA_DIR` 就寫到那裡（必須是已存在的資料夾），否則寫到 Electron 的 userData（Windows 是 `%APPDATA%\claude-pixel-office\events.jsonl`）。
-- 移動 repo 資料夾或換 node 之後，重新產生片段並替換。
-- 解除安裝：從設定檔刪掉這 9 個事件裡指向 `pixel-hook.js` 的項目。
+- 移動 repo 資料夾或換 node 之後，重新產生片段並替換。安裝版換了安裝資料夾的話，開一次新的安裝版，再用新的 `hook-snippet.json` 替換。
+- 解除安裝：從設定檔刪掉這 9 個事件裡指向 `pixel-hook.js`（原始碼版）或 `Pixel Office.exe` 加 `--hook`（安裝版）的項目。移除安裝版之前先刪，否則 Claude Code 每個事件都會找不到程式（不會擋住 Claude Code，但會一直失敗）。
 
 ## License
 - 程式碼：[MIT](LICENSE)。
 - 美術（`assets/` 裡的像素圖）：[CC BY 4.0](assets/LICENSE)。
+- 通知音效（`assets/sfx/find-me.wav`）：[MIT](LICENSE)，由 `scripts/build-sfx.ts` 用程式合成，沒有錄音素材。

@@ -1,6 +1,9 @@
 {
   "name": "claude-pixel-office",
   "version": "0.1.0",
+  "description": "A pixel office that shows what your AI models are doing and how much quota they have left.",
+  "author": "scottskying917-spec",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "main": "dist-electron/main/index.js",
@@ -13,14 +16,19 @@
     "launch": "npm run build && electron . --launch",
     "hook-snippet": "npm run build 1>&2 && node dist-electron/hook/print-snippet.js",
     "test": "npm run sprites && node scripts/build-sfx.ts --check && vitest run",
-    "e2e": "npm run build && playwright test"
-  },
-  "dependencies": {
-    "phaser": "^4.2.1"
+    "e2e": "npm run build && playwright test",
+    "icon": "node scripts/build-icon.ts",
+    "privacy-scan": "node scripts/privacy-scan.ts",
+    "pack": "npm run build && npm run icon && electron-builder --dir",
+    "dist": "npm run build && npm run icon && npm run privacy-scan && electron-builder --win nsis portable",
+    "e2e:packaged": "npm run pack && playwright test --config playwright.packaged.config.ts"
   },
   "devDependencies": {
+    "@electron/asar": "^4.3.4",
     "@playwright/test": "^1.65.2",
     "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "phaser": "^4.2.1",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",
     "vitest": "^5.1.2"

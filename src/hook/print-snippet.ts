@@ -5,4 +5,4 @@
 import { join } from 'node:path';
 import { hookSnippet } from '../shared/hook-snippet.ts';
 
-console.log(JSON.stringify(hookSnippet(process.execPath, join(import.meta.dirname, 'pixel-hook.js')), null, 2));
+console.log(JSON.stringify(hookSnippet(process.execPath, [join(import.meta.dirname, 'pixel-hook.js')]), null, 2));
