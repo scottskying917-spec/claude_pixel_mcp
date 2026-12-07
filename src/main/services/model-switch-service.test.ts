@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { parseAgyModels } from '../../shared/model-switch.ts';
-import type { ControllerId } from '../../shared/types.ts';
+import type { ControllerId, QuotaStatus } from '../../shared/types.ts';
 import type { AgyModelsList } from './agy-models-service.ts';
 import { createModelSwitch, type ModelSwitchDeps } from './model-switch-service.ts';
 
@@ -13,11 +13,13 @@ const AGY_OPUS = 'agy:claude-opus-5-5-high';
 /** What the switch did to the outside world, in order. */
 let effects: string[];
 let controller: ControllerId;
+let opusStatus: QuotaStatus;
 let deps: ModelSwitchDeps;
 
 beforeEach(() => {
   effects = [];
   controller = 'claude';
+  opusStatus = 'ok';
   const list: AgyModelsList = { models: FIXTURE_MODELS, source: 'fixture', warning: null };
   let loaded = false;
   deps = {
@@ -28,7 +30,7 @@ beforeEach(() => {
     knownProject: () => PROJECT,
     openTerminal: async (next, dir) => (effects.push(`open ${next} in ${dir}`), true),
     persist: (next) => void effects.push(`persist ${next}`),
-    store: { controller: () => controller, setController: (next) => void effects.push(`set ${(controller = next)}`) },
+    store: { snapshot: () => ({ controller, creatures: [{ instanceId: 'model:opus', quota: { status: opusStatus } }] }), setController: (next) => void effects.push(`set ${(controller = next)}`) },
   };
 });
 
@@ -47,6 +49,14 @@ describe('list', () => {
     deps.pickProject = async () => (effects.push('dialog'), PROJECT);
     expect((await createModelSwitch(deps).list()).projectName).toBeNull();
     expect(effects).toEqual([]);
+  });
+
+  it('prefers agy Opus only while Opus has run out under Claude Code, read from the same snapshot as the controller (M5)', async () => {
+    expect((await createModelSwitch(deps).list()).preferAgyOpus).toBe(false);
+    opusStatus = 'exhausted';
+    expect(await createModelSwitch(deps).list()).toMatchObject({ controller: 'claude', preferAgyOpus: true });
+    controller = AGY_OPUS;
+    expect(await createModelSwitch(deps).list()).toMatchObject({ controller: AGY_OPUS, preferAgyOpus: false });
   });
 });
 

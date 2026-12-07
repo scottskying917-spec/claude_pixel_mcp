@@ -4,7 +4,7 @@
  * source moved. Any failure leaves the controller as it was. No Electron import: index.ts wires the effects.
  */
 import { basename } from 'node:path';
-import { buildModelOptions, parseControllerId, validateControllerSelection } from '../../shared/model-switch.ts';
+import { buildModelOptions, parseControllerId, validateControllerSelection, prefersAgyOpus, type QuotaView } from '../../shared/model-switch.ts';
 import type { ControllerId, ModelSwitchMenuData, ModelSwitchResult } from '../../shared/types.ts';
 import type { AgyModelsService } from './agy-models-service.ts';
 
@@ -18,7 +18,7 @@ export interface ModelSwitchDeps {
   openTerminal(controller: ControllerId, projectDir: string): Promise<boolean>;
   /** Saves the controller for the next start (`controller.json`). */
   persist(controller: ControllerId): void;
-  store: { controller(): ControllerId; setController(controller: ControllerId): void };
+  store: { snapshot(): QuotaView; setController(controller: ControllerId): void };
 }
 
 export interface ModelSwitch {
@@ -69,7 +69,15 @@ export function createModelSwitch(deps: ModelSwitchDeps): ModelSwitch {
       const { models, source, warning } = await deps.agyModels.load();
       const project = deps.knownProject();
       // A drive root (C:\) has an empty basename, so it is shown whole.
-      return { controller: deps.store.controller(), options: buildModelOptions(models), projectName: project === undefined ? null : basename(project) || project, modelsSource: source, warning };
+      const office = deps.store.snapshot();
+      return {
+        controller: office.controller,
+        options: buildModelOptions(models),
+        projectName: project === undefined ? null : basename(project) || project,
+        modelsSource: source,
+        warning,
+        preferAgyOpus: prefersAgyOpus(office),
+      };
     },
     async select(raw) {
       if (busy) return failed('a switch is already under way');

@@ -95,6 +95,8 @@ export interface ModelSwitchMenuData {
   modelsSource: AgyModelsSource;
   /** A short note when agy's list could not be read; null otherwise. */
   warning: string | null;
+  /** Opus has run out under Claude Code: the cursor starts on agy's Opus (M5). Read with `controller`, from one snapshot. */
+  preferAgyOpus: boolean;
 }
 
 export type ModelSwitchResult = { ok: true; controller: ControllerId } | { ok: false; error: string };
@@ -299,6 +301,8 @@ export interface NotifyCounters {
 export interface BannerDump {
   model: ModelId;
   summary: string;
+  /** Opus ran out: the banner takes a click, which opens the model switch menu (M5). */
+  offersSwitch: boolean;
 }
 
 export interface LogViewDump {

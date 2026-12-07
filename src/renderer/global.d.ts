@@ -23,6 +23,8 @@ declare global {
       onFindMe(listener: (event: FindMeEvent) => void): () => void;
       /** The find-me log, newest first, at most 100. */
       listFindMe(): Promise<FindMeEntry[]>;
+      /** Main asks for the model switch menu after a toast click for Opus running out (M5). Returns the unsubscribe function. */
+      onOpenModelMenu(listener: () => void): () => void;
       /** Optional user-supplied Tier 1 sound bytes and MIME, or null; never returns a path. */
       getCustomSound(): Promise<CustomSoundData | null>;
       /** The read-only file cabinet: CLAUDE.md files, skills, and plugin skills by name and description only. */

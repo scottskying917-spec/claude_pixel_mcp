@@ -12,6 +12,7 @@ A small terminal stands on the floor at `{x:12,y:12}`. Next to it, Enter or Spac
 - `opus-agy-badge`: under agy, Opus shows `AGY` left of its quota bar. No state field holds the badge, so screenshots prove it.
 - `switch-back-claude`: choosing `Claude Code (claude)` starts a Claude Code terminal in the project, puts Opus back on its statusline, and removes the badge.
 - `persist-controller`: each switch writes `controller.json` in the app's userData, after its terminal started.
+- `quota-out-offer` (M5): when Opus's quota runs out while Claude Code is the controller, Opus comes over saying 「額度用完了，可以改用 agy Opus」. Its banner adds the hint 「點這裡（或按 M）打開切換選單」 and, unlike every other banner, takes a click. A click on it, a click on its toast, or `M` opens the menu with the cursor on `agy · Claude Opus 5.5 (High)` (or agy's first Opus row when there is no High one). Nothing switches until Enter. Main decides the preselection in `listModelOptions()` (`preferAgyOpus`) from the same snapshot as `controller`. Under an agy controller the summary is plain 「額度用完了」; its banner and toast still open the menu (to switch back to Claude Code, for example), with the cursor on the current controller. With another window open (log, cabinet), a banner or toast click changes nothing.
 - `list-only-smoke`: done by hand on 2026-12-06 at 01:55. The user opened the menu in default mode. It listed Claude Code and the six real `claude-*` models, with no warning. Do not repeat it in a verify run.
 
 ## How to get to it (user POV)
@@ -39,9 +40,10 @@ Preconditions:
   8. It walks back to the spawn, presses `m`, and waits for the cursor on `agy:claude-opus-5-5-high`. It presses ArrowUp three times and Enter, then waits for `controller=claude`.
   9. It checks that Opus reads normal at 45% again. See `NN-claude-again.png` and `NN-badge-gone-closeup.png`.
   10. It checks that `terminal-launches.jsonl` holds exactly two launches, agy Opus and then Claude Code, each with `cwd` set to the project. It checks that `controller.json` is `{ "controller": "claude" }`.
+  11. (M5) `emit:"quota --model opus --used 100"` runs Opus out under Claude Code. It waits for `banner.offersSwitch=true` and checks the summary and the hint line. It clicks `#find-me-banner` and waits for `modelMenu.selectedController=agy:claude-opus-5-5-high`, with still two launches. See `NN-quota-out-menu.png`. Esc closes the menu, and the controller is still `claude` with no third launch.
 - **By hand.** Run `D app --name switch-by-hand --mkdir "switch project; demo" --do "press:m wait-state:modelMenu.selectedController=claude press:ArrowDown press:ArrowDown press:ArrowDown wait-state:modelMenu.selectedController=agy:claude-opus-5-5-high press:Enter wait-state:controller=agy:claude-opus-5-5-high wait-state:creature:opus.quotaColor=gray shot:agy" -- --project "{tmp}/switch project; demo"`. It prints `RESULT PASS`, and the evidence dir holds one launch in `terminal-launches.jsonl` and `controller.json` with the agy id.
 - **Close-ups.** The journey's close-ups clip the page at `{x:150,y:90}`, 240 by 210 pixels. The clip frames Opus, its quota bar, the countdown when there is one, and the `AGY` badge.
-- **Proof.** Use `result.json` (each check with the state it read), `steps.jsonl` (every key with the player before and after, every `emit:` and `wait-state:`), `terminal-launches.jsonl`, `controller.json`, and the seven PNGs. `terminal.json` holds only the last launch, Claude Code.
+- **Proof.** Use `result.json` (each check with the state it read), `steps.jsonl` (every key with the player before and after, every `emit:` and `wait-state:`), `terminal-launches.jsonl`, `controller.json`, and the eight PNGs. `terminal.json` holds only the last launch, Claude Code.
 
 ## Gotchas
 
@@ -51,6 +53,7 @@ Preconditions:
 - Opening the menu asks main for the list again. Wait for `modelMenu.selectedController` before you press an arrow, or the key lands on a menu that has no rows yet.
 - Wait on `modelMenu.open`, `modelMenu.selectedController`, `modelMenu.busy` and `controller`. There is no badge field to wait on, because the badge follows from `controller`.
 - `--launch` always opens Claude Code, even when `controller.json` holds an agy model. Whether it should open the saved controller is not decided yet. It is open.
+- The toast click for Opus running out (main sends `office:open-model-menu` after `bringToFront`) is covered by `e2e/m5-quota-switch.spec.ts` and the `onToastClick` unit test; a verify run never shows a real toast. Clicking a real toast is a manual check in default mode.
 - A restart that keeps the agy controller is covered by `e2e/m2.5-model-switch.spec.ts`, not by this journey. So are the no-wt console plan, refused ids, the busy menu, and the missing agy list.
 - While agy is the controller, the office shows nothing of what agy does. agy sessions have no Claude Code hooks (plan D7).
 - The fake terminal proves the exact plan, not what Windows Terminal, PowerShell or agy do with it. Whether agy receives the Chinese hand-off prompt intact is a manual check outside verify runs.

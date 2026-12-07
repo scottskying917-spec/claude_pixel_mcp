@@ -202,6 +202,11 @@ export class OfficeScene extends Phaser.Scene {
     return this.windows.find((w) => w.isOpen);
   }
 
+  /** Opens the model switch menu from outside the keyboard (a banner or toast click, M5), unless a window is open. */
+  openModelMenu(): void {
+    if (!this.openOne()) this.openWindow(this.menu);
+  }
+
   /** A held arrow must not walk on once the window closes, and the inspect card must not sit under it. */
   private openWindow(modal: SceneWindow): void {
     this.held = [];

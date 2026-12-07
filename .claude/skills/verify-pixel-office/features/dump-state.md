@@ -30,7 +30,7 @@
 | `snapshotSeq` | The last data snapshot applied, 0 before the first. |
 | `controller`, `modelMenu` | The model switch: see `model-switch.md`. |
 | `notifications` | `{ tier1, tier2, toast, sound, lastSound }`: the calls that reached the player this run. `toast` counts a toast the call would show (isolated mode never shows one), `sound` counts a `play()` that succeeded, and `lastSound` is `'default'`, `'custom'` or `null` (before any sound played). All 0 / `null` at start, because calls replayed at start are dropped. |
-| `banner` | `{ model, summary }` while the Tier 1 banner shows (5 s), else null. |
+| `banner` | `{ model, summary, offersSwitch }` while the Tier 1 banner shows (5 s), else null. `offersSwitch` is true only for Opus's quota running out: that banner takes a click, which opens the model switch menu (M5). |
 | `logView` | `{ count, selectedIndex, error }` while the log window is open, else null. |
 | `cabinet` | `{ tab, selectedIndex, selectedId, viewingId, itemCount, error, scrollTop }` while the file cabinet is open, else null. `tab` is `claude_md`, `skills` or `plugins`. `selectedId` and `viewingId` are opaque ids from main; `viewingId` is null on the list. `scrollTop` is the first line of the open file in view, 0 on the list. |
 

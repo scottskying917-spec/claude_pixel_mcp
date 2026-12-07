@@ -5,6 +5,8 @@ import {
   agyModelOf,
   buildModelOptions,
   isValidAgyModelId,
+  opensModelMenu,
+  prefersAgyOpus,
   parseAgyModels,
   parseControllerId,
   validateControllerSelection,
@@ -155,5 +157,23 @@ describe('validateControllerSelection', () => {
     for (const raw of [undefined, null, 7, ['claude'], { controller: 'claude' }, 'agy:claude-opus-5-5-high ']) {
       expect(validateControllerSelection(raw, allowed), String(raw)).toBeNull();
     }
+  });
+});
+
+describe('opensModelMenu (M5)', () => {
+  it("opens the model menu only for Opus's quota running out", () => {
+    expect(opensModelMenu({ reason: 'opus_exhausted' })).toBe(true);
+    for (const reason of ['waiting_user', 'opus_stop', 'delegate_done', 'subagent_done', 'notify'] as const) expect(opensModelMenu({ reason })).toBe(false);
+  });
+});
+
+describe('prefersAgyOpus (M5)', () => {
+  const opus = (status: 'ok' | 'low' | 'exhausted' | 'unknown') => ({ instanceId: 'model:opus', quota: { status } });
+  const sonnet = { instanceId: 'model:sonnet', quota: { status: 'exhausted' as const } };
+
+  it('only while Opus has run out and Claude Code is still the controller', () => {
+    expect(prefersAgyOpus({ controller: 'claude', creatures: [opus('exhausted'), sonnet] })).toBe(true);
+    expect(prefersAgyOpus({ controller: 'agy:claude-opus-5-5-high', creatures: [opus('exhausted')] })).toBe(false);
+    for (const status of ['ok', 'low', 'unknown'] as const) expect(prefersAgyOpus({ controller: 'claude', creatures: [opus(status), sonnet] })).toBe(false);
   });
 });

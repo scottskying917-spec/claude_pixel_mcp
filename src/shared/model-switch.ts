@@ -2,7 +2,7 @@
  * The model switch menu's rules (plan correction 15, M2.5): which `agy models` lines become options,
  * and which controller ids are safe to launch. No Node or DOM imports: main and renderer share it.
  */
-import type { AgyModelEntry, ControllerId, ModelSwitchOption } from './types.ts';
+import type { AgyModelEntry, ControllerId, CreatureSnapshot, FindMeEntry, ModelSwitchOption, NormalizedQuota, OfficeSnapshot } from './types.ts';
 
 /**
  * What a new agy session is told to do. Fixed text, never user input. It holds none of `'"\`;%&|<>^$`,
@@ -55,4 +55,15 @@ export function validateControllerSelection(raw: unknown, allowedModelIds: Reado
   if (controller === null) return null;
   const model = agyModelOf(controller);
   return model === null || allowedModelIds.has(model) ? controller : null;
+}
+
+/** Opus's quota running out is the one call whose toast or banner opens the model switch menu (M5). */
+export const opensModelMenu = (entry: Pick<FindMeEntry, 'reason'>): boolean => entry.reason === 'opus_exhausted';
+
+/** What the menu needs from the office: the controller and each creature's quota status. */
+export type QuotaView = Pick<OfficeSnapshot, 'controller'> & { creatures: readonly (Pick<CreatureSnapshot, 'instanceId'> & { quota: Pick<NormalizedQuota, 'status'> })[] };
+
+/** Whether the menu should start on agy's Opus: Opus has run out while Claude Code is still the controller (M5). */
+export function prefersAgyOpus(view: QuotaView): boolean {
+  return view.controller === 'claude' && view.creatures.some((c) => c.instanceId === 'model:opus' && c.quota.status === 'exhausted');
 }

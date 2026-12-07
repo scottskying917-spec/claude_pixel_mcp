@@ -6,6 +6,7 @@ import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { formatFindMeLine, listFindMeLog, trimFindMeLog } from '../../shared/find-me-log.ts';
 import { writeTextAtomic } from '../../shared/launcher.ts';
+import { opensModelMenu } from '../../shared/model-switch.ts';
 import type { FindMeCall, FindMeEntry, FindMeEvent } from '../../shared/types.ts';
 
 export interface NotifierDeps {
@@ -106,4 +107,18 @@ export function bringToFront(win: FrontableWindow | null | undefined): void {
   win.focus();
   win.moveTop();
   win.setAlwaysOnTop(false);
+}
+
+/** The channel main sends on a toast click that should open the model switch menu (M5). */
+export const OPEN_MODEL_MENU = 'office:open-model-menu';
+
+export interface ToastTarget extends FrontableWindow {
+  webContents: { isDestroyed(): boolean; send(channel: string): void };
+}
+
+/** A toast click: brings the office forward, and for Opus running out asks it to open the model switch menu. */
+export function onToastClick(entry: Pick<FindMeEntry, 'reason'>, win: ToastTarget | null | undefined): void {
+  if (!win || win.isDestroyed()) return;
+  bringToFront(win);
+  if (opensModelMenu(entry) && !win.webContents.isDestroyed()) win.webContents.send(OPEN_MODEL_MENU);
 }

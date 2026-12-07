@@ -56,8 +56,7 @@ function reduce(state: MenuState, event: MenuEvent): MenuState {
       return state.kind === 'closed' ? { kind: 'loading', request: event.request } : state;
     case 'loaded':
       if (state.kind !== 'loading' || state.request !== event.request) return state;
-      // The cursor starts on the current controller (D3).
-      return { kind: 'ready', data: event.data, index: Math.max(0, event.data.options.findIndex((o) => o.controller === event.data.controller)), error: null };
+      return { kind: 'ready', data: event.data, index: startIndex(event.data), error: null };
     case 'load-failed':
       return state.kind === 'loading' && state.request === event.request ? { kind: 'failed', error: event.error } : state;
     case 'switched':
@@ -66,6 +65,19 @@ function reduce(state: MenuState, event: MenuEvent): MenuState {
     case 'key':
       return onKey(state, event.action);
   }
+}
+
+const isAgyOpus = (controller: ControllerId) => controller.startsWith('agy:claude-opus-');
+
+/** The current controller (D3), or agy's Opus when main prefers it and lists one: the High one first, else agy's first (M5). */
+function startIndex(data: ModelSwitchMenuData): number {
+  const at = (match: (c: ControllerId) => boolean) => data.options.findIndex((o) => match(o.controller));
+  if (data.preferAgyOpus) {
+    const high = at((c) => isAgyOpus(c) && c.endsWith('-high'));
+    const index = high >= 0 ? high : at(isAgyOpus);
+    if (index >= 0) return index;
+  }
+  return Math.max(0, at((c) => c === data.controller));
 }
 
 function onKey(state: MenuState, action: MenuAction): MenuState {

@@ -32,6 +32,12 @@ contextBridge.exposeInMainWorld('pixelApi', {
     return () => ipcRenderer.removeListener('office:find-me', relay);
   },
   listFindMe: (): Promise<FindMeEntry[]> => ipcRenderer.invoke('find-me:list'),
+  /** A toast click for Opus running out: open the model switch menu (M5). Returns the unsubscribe function. */
+  onOpenModelMenu(listener: () => void): () => void {
+    const relay = () => listener();
+    ipcRenderer.on('office:open-model-menu', relay);
+    return () => ipcRenderer.removeListener('office:open-model-menu', relay);
+  },
   /** Custom Tier 1 notification sound bytes and MIME, or null when none is configured. Never returns a path. */
   getCustomSound: (): Promise<CustomSoundData | null> => ipcRenderer.invoke('find-me:sound'),
   listCabinet: (): Promise<CabinetListData> => ipcRenderer.invoke('cabinet:list'),

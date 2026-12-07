@@ -16,7 +16,7 @@ import { listCabinet, readCabinetItem } from './services/cabinet-reader.ts';
 import { loadController, saveController } from './services/controller-store.ts';
 import { createCustomSoundReader, type CustomSoundReader } from './services/custom-sound.ts';
 import { createModelSwitch, type ModelSwitch } from './services/model-switch-service.ts';
-import { bringToFront, createNotifier, findMeToast, type Notifier } from './services/notifier.ts';
+import { bringToFront, createNotifier, findMeToast, onToastClick, type Notifier } from './services/notifier.ts';
 import { startOfficeStore, type OfficeStore } from './services/office-store.ts';
 
 const APP_ROOT = resolve(import.meta.dirname, '..', '..');
@@ -97,11 +97,11 @@ const CREATURE_NAMES: ReadonlyMap<string, string> = (() => {
 /** Shown toasts, held so Windows keeps their click handler alive; the oldest are let go. */
 const liveToasts: Notification[] = [];
 
-/** A silent Tier 1 toast (D6); a click brings the office to the front. Never called in isolated mode. */
+/** A silent Tier 1 toast (D6); a click brings the office to the front, and opens the model menu for Opus running out (M5). Never called in isolated mode. */
 function showToast(entry: FindMeEntry): void {
   if (!Notification.isSupported()) return;
   const toast = new Notification({ ...findMeToast(entry, CREATURE_NAMES), silent: true });
-  toast.on('click', () => bringToFront(mainWindow));
+  toast.on('click', () => onToastClick(entry, mainWindow));
   liveToasts.push(toast);
   if (liveToasts.length > 10) liveToasts.shift();
   toast.show();
@@ -169,7 +169,7 @@ function startStore(projectDir: string | undefined, { notify }: { notify: boolea
     openTerminal: (controller: ControllerId, dir: string) =>
       spawnTerminal(switchLaunchPlan({ projectDir: dir, controller, env: process.env, execPath: process.execPath, exists: linkExists })),
     persist: (controller) => saveController(controllerFile, controller),
-    store: { controller: () => office.snapshot().controller, setController: (controller) => office.setController(controller) },
+    store: { snapshot: () => office.snapshot(), setController: (controller) => office.setController(controller) },
   });
   return office;
 }

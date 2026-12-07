@@ -1,5 +1,6 @@
 import * as Phaser from 'phaser';
 import { idleSettings } from '../shared/idle-settings.ts';
+import { opensModelMenu } from '../shared/model-switch.ts';
 import { OFFICE_ROWS, parseOffice } from '../shared/office.ts';
 import type { FindMeEvent, ModelId, OfficeSnapshot } from '../shared/types.ts';
 import type { Visits } from '../shared/visits.ts';
@@ -54,13 +55,28 @@ const cabinet: FileCabinet = new FileCabinet(window.pixelApi, (state) => {
 });
 
 const bannerEl = document.getElementById('find-me-banner')!;
+const SWITCH_HINT = '點這裡（或按 M）打開切換選單';
 let bannerTimer: number | undefined;
 
-/** The in-window stand-in for the toast (D6): `<name>：<summary>` at the bottom right for BANNER_MS. */
-function showBanner({ model, summary }: FindMeEvent): void {
-  bannerEl.textContent = `${nameOf(model)}：${summary}`;
+/**
+ * The in-window stand-in for the toast (D6): `<name>：<summary>` at the bottom right for BANNER_MS. For Opus running
+ * out it adds a hint line and takes a click, which opens the model switch menu (M5); every other banner ignores the mouse.
+ */
+function showBanner(event: FindMeEvent): void {
+  const { model, summary } = event;
+  const offersSwitch = opensModelMenu(event);
+  const text = document.createTextNode(`${nameOf(model)}：${summary}`);
+  if (offersSwitch) {
+    const hint = document.createElement('div');
+    hint.className = 'hint';
+    hint.textContent = SWITCH_HINT;
+    bannerEl.replaceChildren(text, hint);
+  } else {
+    bannerEl.replaceChildren(text);
+  }
+  bannerEl.classList.toggle('switch', offersSwitch);
   bannerEl.hidden = false;
-  world.banner = { model, summary };
+  world.banner = { model, summary, offersSwitch };
   window.clearTimeout(bannerTimer);
   bannerTimer = window.setTimeout(() => {
     bannerEl.hidden = true;
@@ -121,6 +137,27 @@ const publishTestApi = () => {
   Object.defineProperty(window, '__pixelOffice', { value: Object.freeze({ state: () => dumpState(world) }) });
 };
 
+const scene = new OfficeScene({
+  office,
+  world,
+  popup: new InspectPopup(document.getElementById('inspect-popup')!, ZOOM),
+  menu,
+  log,
+  cabinet,
+  visits,
+  idle: idleSettings(window.pixelApi.isolated, window.pixelApi.idleArgs),
+  names,
+  labelLayer: document.getElementById('label-layer')!,
+  speechLayer: document.getElementById('speech-layer')!,
+  onReady: publishTestApi,
+});
+
+// Opus running out: a click on its banner, or on its toast (main brings the office forward first), opens the menu.
+bannerEl.addEventListener('click', () => {
+  if (world.banner?.offersSwitch) scene.openModelMenu();
+});
+window.pixelApi.onOpenModelMenu(() => scene.openModelMenu());
+
 new Phaser.Game({
   type: Phaser.AUTO,
   parent: 'game',
@@ -130,18 +167,5 @@ new Phaser.Game({
   pixelArt: true,
   roundPixels: true,
   backgroundColor: '#1d1b26',
-  scene: new OfficeScene({
-    office,
-    world,
-    popup: new InspectPopup(document.getElementById('inspect-popup')!, ZOOM),
-    menu,
-    log,
-    cabinet,
-    visits,
-    idle: idleSettings(window.pixelApi.isolated, window.pixelApi.idleArgs),
-    names,
-    labelLayer: document.getElementById('label-layer')!,
-    speechLayer: document.getElementById('speech-layer')!,
-    onReady: publishTestApi,
-  }),
+  scene,
 });

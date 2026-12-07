@@ -797,10 +797,18 @@ describe('AI 找我: who comes to find the player (D2)', () => {
       setQuotas(o.m, opusQuota(40), T0);
       setQuotas(o.m, opusQuota(0), T0 + SEC);
       setQuotas(o.m, opusQuota(0), T0 + 2 * SEC);
-      expect(said(drainCalls(o.m))).toEqual([{ model: 'opus', instanceId: 'model:opus', tier: 1, reason: 'opus_exhausted', summary: '額度用完了' }]);
+      expect(said(drainCalls(o.m))).toEqual([{ model: 'opus', instanceId: 'model:opus', tier: 1, reason: 'opus_exhausted', summary: '額度用完了，可以改用 agy Opus' }]);
       setQuotas(o.m, opusQuota(30, T0 + 7_200 * SEC), T0 + 3 * SEC);
       setQuotas(o.m, opusQuota(0, T0 + 7_200 * SEC), T0 + 4 * SEC);
       expect(drainCalls(o.m).map((c) => c.reason)).toEqual(['opus_exhausted']);
+    });
+
+    it('offers agy Opus only while Claude Code is the controller: under agy it just says the quota ran out (M5)', () => {
+      const o = office();
+      o.m.controller = 'agy:claude-opus-5-5-high';
+      setQuotas(o.m, opusQuota(40), T0);
+      setQuotas(o.m, opusQuota(0), T0 + SEC);
+      expect(said(drainCalls(o.m))).toEqual([{ model: 'opus', instanceId: 'model:opus', tier: 1, reason: 'opus_exhausted', summary: '額度用完了' }]);
     });
 
     it('another creature running out of quota never comes', () => {

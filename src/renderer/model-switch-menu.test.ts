@@ -14,6 +14,7 @@ const DATA: ModelSwitchMenuData = {
   projectName: 'demo project',
   modelsSource: 'fixture',
   warning: null,
+  preferAgyOpus: false,
 };
 
 /** A promise the test settles by hand, to hold the menu in a state. */
@@ -247,5 +248,36 @@ describe('menuLines', () => {
 
   it('draws nothing when closed', () => {
     expect(menuLines({ kind: 'closed' })).toEqual([]);
+  });
+});
+
+describe('the cursor when main prefers agy Opus (M5)', () => {
+  const out: ModelSwitchMenuData = { ...DATA, controller: 'claude', preferAgyOpus: true };
+
+  it('starts on agy Opus, the High one first, and switches only on Enter', async () => {
+    const t = await opened(out);
+    expect(t.dump()).toMatchObject({ open: true, selectedController: 'agy:claude-opus-5-5-high' });
+    expect(t.switches).toEqual([]);
+    t.press('Enter');
+    expect(t.switches.map((s) => s.controller)).toEqual(['agy:claude-opus-5-5-high']);
+  });
+
+  it('takes the first agy Opus when there is no High one', async () => {
+    expect((await opened({ ...out, options: DATA.options.slice(0, 2) })).dump()).toMatchObject({ selectedController: 'agy:claude-opus-5-5-low' });
+  });
+
+  it('stays on the current controller with no agy Opus to offer, or when main does not prefer it', async () => {
+    expect((await opened({ ...out, options: [DATA.options[0]] })).dump()).toMatchObject({ selectedController: 'claude' });
+    expect((await opened({ ...out, preferAgyOpus: false })).dump()).toMatchObject({ selectedController: 'claude' });
+  });
+
+  it('follows each fresh list, so a quota that ran out since the last open counts', async () => {
+    const t = await opened({ ...out, preferAgyOpus: false });
+    expect(t.dump()).toMatchObject({ selectedController: 'claude' });
+    t.press('Escape');
+    t.menu.open();
+    t.lists[1].resolve(out);
+    await flush();
+    expect(t.dump()).toMatchObject({ selectedController: 'agy:claude-opus-5-5-high' });
   });
 });

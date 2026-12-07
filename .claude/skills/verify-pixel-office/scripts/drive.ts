@@ -780,6 +780,21 @@ async function modelSwitch(s: Session): Promise<void> {
     both,
   );
   check(s, 'controller.json says claude', show(saved()) === show({ controller: 'claude' }), saved());
+
+  // M5: Opus running out under Claude Code offers agy's Opus; a click on the banner opens the menu on it.
+  await emit('quota', '--model', 'opus', '--used', '100');
+  await waitState('banner.offersSwitch=true');
+  const out = await readState(s);
+  const hint = await s.page.evaluate(() => document.querySelector('#find-me-banner .hint')?.textContent ?? null);
+  check(s, "Opus running out under Claude Code: the banner offers agy Opus, with a hint line", out.banner?.model === 'opus' && out.banner.summary === '額度用完了，可以改用 agy Opus' && hint === '點這裡（或按 M）打開切換選單', { banner: out.banner, hint });
+  await s.page.locator('#find-me-banner').click();
+  await waitState('modelMenu.open=true');
+  await waitState(`modelMenu.selectedController=${AGY_OPUS}`);
+  check(s, 'a click on that banner opens the menu with agy Opus 5.5 High picked, and starts no terminal', (await launched(2)).length === 2, launches());
+  await shot('quota-out-menu');
+  await press('Escape');
+  await waitState('modelMenu.open=false');
+  check(s, 'Esc closes it with the controller still Claude Code and no third launch', (await readState(s)).controller === 'claude' && launches().length === 2, launches());
 }
 
 /** What the boundary guards saw: toasts main tried to show, and every sound the page played with the volume the app set. */
@@ -861,7 +876,7 @@ async function findMe(s: Session): Promise<void> {
   const [talking, onScreen, counted] = [await readState(s), await screen(), await sideEffects(s)];
   const opus = creatureOf(talking, 'opus');
   check(s, 'Opus stands next to the player, faces them and says 找你！, on screen too', nextTo(opus.tile, player) && opus.facing === facingTo(opus.tile, player) && opus.speech === '找你！' && show(onScreen.speech) === show(['找你！']), { opus, speech: onScreen.speech });
-  check(s, 'the banner shows Koru：這輪做完了', show(talking.banner) === show({ model: 'opus', summary: '這輪做完了' }) && !onScreen.banner.hidden && onScreen.banner.text === 'Koru：這輪做完了', { banner: talking.banner, dom: onScreen.banner });
+  check(s, 'the banner shows Koru：這輪做完了', show(talking.banner) === show({ model: 'opus', summary: '這輪做完了', offersSwitch: false }) && !onScreen.banner.hidden && onScreen.banner.text === 'Koru：這輪做完了', { banner: talking.banner, dom: onScreen.banner });
   check(s, 'the call counts once as Tier 1 with a toast and a sound', show(talking.notifications) === show({ tier1: 1, tier2: 0, toast: 1, sound: 1, lastSound: 'default' }), talking.notifications);
   check(s, 'isolated: no real toast, and the one sound played at volume 0', counted.realToasts === 0 && counted.plays.length === 1 && counted.plays[0].volume === 0 && counted.plays[0].src.endsWith('/sfx/find-me.wav'), counted);
   await shot('opus-talking');

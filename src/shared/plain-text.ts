@@ -34,6 +34,8 @@ export const SUBAGENT_FINISHED = '子代理完成工作';
 /** What Opus says when it comes over at the end of a turn, and when its quota runs out (M3 D3). */
 export const TURN_DONE = '這輪做完了';
 export const QUOTA_OUT = '額度用完了';
+/** The same, while Claude Code is the controller: agy's Opus is the way on (M5). */
+export const QUOTA_OUT_SWITCH = '額度用完了，可以改用 agy Opus';
 /** What a creature says in its speech bubble once it reaches the player (M3 D5). */
 export const FIND_ME_SPEECH: Readonly<Record<FindMeTier, string>> = { 1: '找你！', 2: '做完了！' };
 export const REPLY = '等你回覆';

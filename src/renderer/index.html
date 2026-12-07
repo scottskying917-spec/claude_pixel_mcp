@@ -154,6 +154,9 @@
         user-select: none;
       }
       #find-me-banner[hidden] { display: none; }
+      /* Opus ran out (M5): this banner alone takes a click, which opens the model switch menu. */
+      #find-me-banner.switch { pointer-events: auto; cursor: pointer; }
+      #find-me-banner .hint { color: #ffe066; }
       /* A creature's speech bubble (D5): over its head, its tail on the head's center; plain text, never focused or clicked. */
       #speech-layer .speech {
         position: absolute;

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FAKE_KEY } from '../../../fixtures/hook-payloads.ts';
 import type { FindMeCall, FindMeEntry, FindMeEvent } from '../../shared/types.ts';
-import { bringToFront, createNotifier, findMeToast, type FrontableWindow, type NotifierDeps } from './notifier.ts';
+import { bringToFront, createNotifier, findMeToast, type FrontableWindow, type NotifierDeps, onToastClick, OPEN_MODEL_MENU, type ToastTarget } from './notifier.ts';
 
 const HOME = 'C:\\Users\\demo';
 
@@ -221,6 +221,49 @@ describe('bringToFront', () => {
     bringToFront(null);
     bringToFront(undefined);
     bringToFront(win);
+    expect(ops).toEqual([]);
+  });
+});
+
+describe('onToastClick (M5)', () => {
+  const target = (destroyed = false, contentsGone = false) => {
+    const ops: string[] = [];
+    const win: ToastTarget = {
+      isDestroyed: () => destroyed,
+      isMinimized: () => false,
+      restore: () => void ops.push('restore'),
+      show: () => void ops.push('show'),
+      setAlwaysOnTop: (flag) => void ops.push(`setAlwaysOnTop:${flag}`),
+      focus: () => void ops.push('focus'),
+      moveTop: () => void ops.push('moveTop'),
+      webContents: { isDestroyed: () => contentsGone, send: (channel) => void ops.push(`send:${channel}`) },
+    };
+    return { win, ops };
+  };
+
+  it('brings the office forward, then asks it to open the model menu, for Opus running out', () => {
+    const { win, ops } = target();
+    onToastClick({ reason: 'opus_exhausted' }, win);
+    expect(ops).toEqual(['show', 'setAlwaysOnTop:true', 'focus', 'moveTop', 'setAlwaysOnTop:false', `send:${OPEN_MODEL_MENU}`]);
+  });
+
+  it('only brings the office forward for any other call', () => {
+    const { win, ops } = target();
+    onToastClick({ reason: 'opus_stop' }, win);
+    expect(ops).not.toContain(`send:${OPEN_MODEL_MENU}`);
+    expect(ops).toContain('focus');
+  });
+
+  it('sends nothing once the page is gone, while the window closes', () => {
+    const { win, ops } = target(false, true);
+    onToastClick({ reason: 'opus_exhausted' }, win);
+    expect(ops).not.toContain(`send:${OPEN_MODEL_MENU}`);
+  });
+
+  it('does nothing without a live window', () => {
+    const { win, ops } = target(true);
+    onToastClick({ reason: 'opus_exhausted' }, win);
+    onToastClick({ reason: 'opus_exhausted' }, null);
     expect(ops).toEqual([]);
   });
 });

@@ -7,7 +7,7 @@
  */
 import type { PixelEvent, PixelSubagent } from './formats.ts';
 import { AGENT_TOOLS, BASH_TOOLS } from './model-detector.ts';
-import { QUOTA_OUT, REPLY, SUBAGENT_FINISHED, SUBAGENT_STARTED, TURN_DONE, plainPhrase } from './plain-text.ts';
+import { QUOTA_OUT, QUOTA_OUT_SWITCH, REPLY, SUBAGENT_FINISHED, SUBAGENT_STARTED, TURN_DONE, plainPhrase } from './plain-text.ts';
 import { UNKNOWN_QUOTA, countdownSec, normalizeAllQuotas, type QuotaInputs } from './quota-normalizer.ts';
 import {
   DELEGATE_MODELS,
@@ -506,11 +506,12 @@ export function tickTimeouts(m: OfficeMachine, nowMs: number): boolean {
   return changed;
 }
 
-/** Opus's quota running out brings Opus over, once per running out. */
+/** Opus's quota running out brings Opus over, once per running out; under Claude Code it offers agy's Opus (M5). */
 export function setQuotas(m: OfficeMachine, quotas: Readonly<Record<ModelId, NormalizedQuota>>, nowMs: number): void {
   const ranOut = m.quotas.opus.status !== 'exhausted' && quotas.opus.status === 'exhausted';
   m.quotas = quotas;
-  if (ranOut) call(m, fixed(m, 'opus'), 'opus_exhausted', String(quotas.opus.resetsAtEpochMs ?? nowMs), nowMs, QUOTA_OUT);
+  const summary = m.controller === 'claude' ? QUOTA_OUT_SWITCH : QUOTA_OUT;
+  if (ranOut) call(m, fixed(m, 'opus'), 'opus_exhausted', String(quotas.opus.resetsAtEpochMs ?? nowMs), nowMs, summary);
   m.seq++;
 }
 
