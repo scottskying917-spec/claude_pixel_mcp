@@ -1,12 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { parseAgyModels } from '../../shared/model-switch.ts';
+import { menuModels, parseAgyModels } from '../../shared/model-switch.ts';
 import type { ControllerId, QuotaStatus } from '../../shared/types.ts';
 import type { AgyModelsList } from './agy-models-service.ts';
 import { createModelSwitch, type ModelSwitchDeps } from './model-switch-service.ts';
 
-const FIXTURE_MODELS = parseAgyModels(readFileSync(resolve(import.meta.dirname, '..', '..', '..', 'fixtures', 'demo-data', 'agy-models.txt'), 'utf8'));
+const FIXTURE_MODELS = menuModels(parseAgyModels(readFileSync(resolve(import.meta.dirname, '..', '..', '..', 'fixtures', 'demo-data', 'agy-models.txt'), 'utf8')));
 const PROJECT = 'C:\\Users\\demo\\work\\demo project';
 const AGY_OPUS = 'agy:claude-opus-5-5-high';
 
@@ -37,7 +37,7 @@ beforeEach(() => {
 const select = (raw: unknown) => createModelSwitch(deps).select(raw);
 
 describe('list', () => {
-  it('lists Claude Code, then the claude-* models in agy order, with the current controller and the folder name only', async () => {
+  it('lists Claude Code, then the menu models (Opus, Sonnet, Neon, Carbon at Medium and High), with the current controller and the folder name only', async () => {
     controller = AGY_OPUS;
     const menu = await createModelSwitch(deps).list();
     expect(menu.options.map((o) => o.controller)).toEqual(['claude', ...FIXTURE_MODELS.map((m) => `agy:${m.id}`)]);
@@ -72,7 +72,7 @@ describe('select', () => {
     expect(effects).toEqual([`open claude in ${PROJECT}`, 'persist claude', 'set claude']);
   });
 
-  it.each([AGY_OPUS.replace('high', 'xhigh'), 'agy:claude-opus;calc', 'agy:gemini-4-neon-high', 'gemini', '', null, 42, { controller: AGY_OPUS }, [AGY_OPUS]])(
+  it.each([AGY_OPUS.replace('high', 'xhigh'), 'agy:claude-opus;calc', 'agy:gemini-4-neon-low', 'agy:claude-opus-5-5-low', 'gemini', '', null, 42, { controller: AGY_OPUS }, [AGY_OPUS]])(
     'refuses %j: no terminal, nothing saved, controller unchanged',
     async (raw) => {
       expect(await select(raw)).toEqual({ ok: false, error: expect.any(String) });

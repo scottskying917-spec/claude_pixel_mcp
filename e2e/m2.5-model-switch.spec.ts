@@ -12,7 +12,8 @@ const SHOTS = join(ROOT, 'test-results', 'm2.5-model-switch');
 const office = parseOffice(OFFICE_ROWS);
 const AGY_OPUS: ControllerId = 'agy:claude-opus-5-5-high';
 const AGY_SONNET: ControllerId = 'agy:claude-sonnet-5-5-high';
-const FIXTURE_OPTIONS = ['claude', ...['opus-5-5-low', 'opus-5-5-medium', 'opus-5-5-high', 'sonnet-5-5-low', 'sonnet-5-5-medium', 'sonnet-5-5-high'].map((m) => `agy:claude-${m}`)];
+/** The menu from the fixture (12/8): Claude Code, then Opus, Sonnet, Neon and Carbon at Medium and High. */
+const FIXTURE_OPTIONS = ['claude', ...['opus-5-5-medium', 'opus-5-5-high', 'sonnet-5-5-medium', 'sonnet-5-5-high'].map((m) => `agy:claude-${m}`), ...['neon-medium', 'neon-high', 'carbon-medium', 'carbon-high'].map((m) => `agy:gemini-4-${m}`)];
 /** The time a walking key needs to finish its step, or to prove it did nothing. */
 const SETTLE_MS = 400;
 
@@ -133,14 +134,15 @@ test('M2.5-U3 the terminal and M open the menu; an open menu takes every key; on
     await shot('terminal-tile');
   });
 
-  await test.step('Enter beside the terminal opens the menu: Claude Code, then the six claude-* models, the folder name only', async () => {
+  await test.step('Enter beside the terminal opens the menu: Claude Code, then Opus, Sonnet, Neon and Carbon at Medium and High, the folder name only', async () => {
     await press('Enter');
     await expect.poll(menu).toEqual({ open: true, selectedIndex: 0, selectedController: 'claude', options: FIXTURE_OPTIONS, busy: false, error: null });
     await expect(menuBox()).toBeVisible();
     await expect(menuBox()).toContainText('專案 switch project; demo');
     await expect(menuBox()).toContainText('▶ Claude Code (claude)（目前）');
     const text = await menuBox().textContent();
-    expect(text).not.toContain('gemini');
+    expect(text).toContain('agy · Gemini 4 Carbon (High)');
+    expect(text).not.toMatch(/\(Low\)|XHigh|Hydrogen|Orchestrator/i);
     expect(text).not.toContain(dir);
     await shot('menu-open');
     // A long folder name wraps inside the border instead of running past it.
@@ -191,9 +193,9 @@ test('M2.5-U3 the terminal and M open the menu; an open menu takes every key; on
 
   await test.step('in the menu, arrows move only the cursor; after Escape they walk at once', async () => {
     // A burst inside one frame: each press moves the cursor once, though Phaser hands the scene some events twice.
-    for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowDown');
+    for (let i = 0; i < 8; i++) await page.keyboard.press('ArrowDown');
     await page.waitForTimeout(SETTLE_MS);
-    expect(await menu()).toMatchObject({ selectedIndex: 6, selectedController: FIXTURE_OPTIONS[6] });
+    expect(await menu()).toMatchObject({ selectedIndex: 8, selectedController: FIXTURE_OPTIONS[8] });
     await press('ArrowDown'); // wraps to the top
     await press('ArrowDown');
     await press('ArrowDown');
@@ -305,7 +307,7 @@ test('M2.5-U3 without wt the switch opens a console window with the project only
 
   await test.step('ids the menu never lists are refused straight from the page: no terminal, no saved change', async () => {
     rmSync(record);
-    for (const bad of ['agy:gemini-4-neon-high', 'agy:claude-opus;calc', 'claude; calc', 'agy:claude-opus-9-9-high', '']) {
+    for (const bad of ['agy:gemini-4-neon-low', 'agy:claude-opus-5-5-low', 'agy:claude-opus;calc', 'claude; calc', 'agy:claude-opus-9-9-high', '']) {
       expect(await page.evaluate((c) => window.pixelApi.switchController(c as ControllerId), bad), bad).toEqual({ ok: false, error: expect.any(String) });
     }
     expect(existsSync(record)).toBe(false);

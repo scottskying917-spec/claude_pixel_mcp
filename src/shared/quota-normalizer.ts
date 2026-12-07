@@ -3,6 +3,7 @@
  * Claude reports percent used, agy reports the fraction left, Grok only says "exhausted until".
  */
 import { findAgyGroup, type AgyUsage, type QuotaLine, type StatuslineState } from './formats.ts';
+import { agyModelOf } from './model-switch.ts';
 import type { ControllerId, ModelId, NormalizedQuota, QuotaStatus, QuotaWindow } from './types.ts';
 
 /** Older Claude statusline data is gray, never reused (plan 4.5). */
@@ -91,12 +92,14 @@ export function normalizeGrokQuota(stateQuota: QuotaLine[] | null, nowMs: number
 
 /**
  * One quota per creature. Neon and Hydrogen share one object. Sonnet always reads the statusline; Opus does too
- * under Claude Code, and reads agy's Claude group while agy is the controller (D1).
+ * under Claude Code. While agy is the controller, Opus's seat reads the agy group its model runs on: the Claude group,
+ * or the Gemini group for Neon and Carbon (D1, 12/8).
  */
 export function normalizeAllQuotas(inputs: QuotaInputs, nowMs: number, controller: ControllerId = 'claude'): Readonly<Record<ModelId, NormalizedQuota>> {
   const claude = normalizeClaudeQuota(inputs.statusline, nowMs);
   const gemini = normalizeGeminiQuota(inputs.agyUsage, nowMs);
-  const opus = controller === 'claude' ? claude : normalizeAgyClaudeQuota(inputs.agyUsage, nowMs);
+  const model = agyModelOf(controller);
+  const opus = model === null ? claude : model.startsWith('gemini-') ? gemini : normalizeAgyClaudeQuota(inputs.agyUsage, nowMs);
   return { opus, sonnet: claude, neon: gemini, hydrogen: gemini, grok: normalizeGrokQuota(inputs.stateQuota, nowMs) };
 }
 

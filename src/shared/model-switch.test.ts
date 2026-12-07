@@ -5,6 +5,7 @@ import {
   agyModelOf,
   buildModelOptions,
   isValidAgyModelId,
+  menuModels,
   opensModelMenu,
   prefersAgyOpus,
   parseAgyModels,
@@ -14,6 +15,8 @@ import {
 
 const FIXTURE = readFileSync(new URL('../../fixtures/demo-data/agy-models.txt', import.meta.url), 'utf8');
 const CLAUDE_IDS = ['claude-opus-5-5-low', 'claude-opus-5-5-medium', 'claude-opus-5-5-high', 'claude-sonnet-5-5-low', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-high'];
+/** What the menu offers from the fixture (12/8): Opus, Sonnet, Neon and Carbon, each at Medium then High. */
+const MENU_IDS = ['claude-opus-5-5-medium', 'claude-opus-5-5-high', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-high', 'gemini-4-neon-medium', 'gemini-4-neon-high', 'gemini-4-carbon-medium', 'gemini-4-carbon-high'];
 
 describe('HANDOFF_PROMPT', () => {
   it('holds no character that wt, cmd or PowerShell would read (D6)', () => {
@@ -25,13 +28,14 @@ describe('HANDOFF_PROMPT', () => {
 });
 
 describe('isValidAgyModelId', () => {
-  it('accepts claude-* ids of lowercase letters, digits and dashes', () => {
-    for (const id of CLAUDE_IDS) expect(isValidAgyModelId(id), id).toBe(true);
+  it('accepts claude-* and gemini-* ids of lowercase letters, digits and dashes', () => {
+    for (const id of [...CLAUDE_IDS, ...MENU_IDS, 'gemini-pro-orchestrator']) expect(isValidAgyModelId(id), id).toBe(true);
   });
 
   it.each([
-    ['another vendor', 'gemini-4-neon-high'],
+    ['another vendor', 'gpt-5-high'],
     ['no model after the prefix', 'claude-'],
+    ['no model after gemini-', 'gemini-'],
     ['a semicolon', 'claude-opus;calc'],
     ['a space', 'claude-opus 5'],
     ['uppercase', 'Claude-opus-5-5-high'],
@@ -50,19 +54,18 @@ describe('isValidAgyModelId', () => {
 
   it('allows up to 64 characters', () => {
     expect(isValidAgyModelId(`claude-${'a'.repeat(57)}`)).toBe(true);
+    expect(isValidAgyModelId(`gemini-${'a'.repeat(57)}`)).toBe(true);
+    expect(isValidAgyModelId(`gemini-${'a'.repeat(58)}`)).toBe(false);
   });
 });
 
 describe('parseAgyModels', () => {
-  it('reads the real `agy models` format: the claude-* lines, in agy order (D3)', () => {
-    expect(parseAgyModels(FIXTURE)).toEqual([
-      { id: 'claude-opus-5-5-low', name: 'Claude Opus 5.5 (Low)' },
-      { id: 'claude-opus-5-5-medium', name: 'Claude Opus 5.5 (Medium)' },
-      { id: 'claude-opus-5-5-high', name: 'Claude Opus 5.5 (High)' },
-      { id: 'claude-sonnet-5-5-low', name: 'Claude Sonnet 5.5 (Low)' },
-      { id: 'claude-sonnet-5-5-medium', name: 'Claude Sonnet 5.5 (Medium)' },
-      { id: 'claude-sonnet-5-5-high', name: 'Claude Sonnet 5.5 (High)' },
-    ]);
+  it('reads the real `agy models` format: every claude-* and gemini-* line, in agy order (D3)', () => {
+    const models = parseAgyModels(FIXTURE);
+    expect(models.map((m) => m.id)).toEqual(FIXTURE.split('\n').filter((l) => l.includes('\t')).map((l) => l.split('\t')[0]));
+    expect(models).toHaveLength(20);
+    expect(models[0]).toEqual({ id: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' });
+    expect(models.at(-1)).toEqual({ id: 'claude-sonnet-5-5-high', name: 'Claude Sonnet 5.5 (High)' });
   });
 
   it('ignores lines without a tab, CRLF endings, and the Fetching line wherever it lands', () => {
@@ -73,12 +76,13 @@ describe('parseAgyModels', () => {
   it('drops ids that fail the whitelist, whatever their name says', () => {
     const text = [
       'gemini-4-neon-high\tGemini 4 Neon (High)',
+      'gpt-5-high\tGPT 5 (High)',
       'claude-opus;calc\tClaude Opus',
       'claude-opus 5\tClaude Opus',
       'Claude-Opus-5-5-high\tClaude Opus',
       'claude-ok\tOK',
     ].join('\n');
-    expect(parseAgyModels(text).map((m) => m.id)).toEqual(['claude-ok']);
+    expect(parseAgyModels(text).map((m) => m.id)).toEqual(['gemini-4-neon-high', 'claude-ok']);
   });
 
   it('keeps the first of a repeated id, trims both columns, strips control characters, and falls back to the id for a blank name', () => {
@@ -97,12 +101,38 @@ describe('parseAgyModels', () => {
   });
 });
 
+describe('menuModels (12/8)', () => {
+  it('offers Opus, Sonnet, Neon and Carbon at Medium and High, in that order', () => {
+    const menu = menuModels(parseAgyModels(FIXTURE));
+    expect(menu.map((m) => m.id)).toEqual(MENU_IDS);
+    expect(menu.at(-1)).toEqual({ id: 'gemini-4-carbon-high', name: 'Gemini 4 Carbon (High)' });
+  });
+
+  it('drops Low, XHigh, Hydrogen, the orchestrators and other models, and orders the rest whatever agy order is', () => {
+    const shuffled = [...parseAgyModels(FIXTURE)].reverse();
+    expect(menuModels(shuffled).map((m) => m.id)).toEqual(MENU_IDS);
+    const extra = ['gemini-4-neon-xhigh', 'gemini-4-hydrogen-high', 'gemini-pro-orchestrator-neon', 'claude-opus-5-5-low', 'claude-haiku-5-5-high', 'claude-opus-5-5-higher'];
+    expect(menuModels(extra.map((id) => ({ id, name: id })))).toEqual([]);
+  });
+
+  it('takes version numbers as dash-separated digit groups, for Claude and Gemini alike', () => {
+    const ids = ['claude-opus---high', 'claude-opus-5--5-high', 'claude-sonnet-5-high', 'gemini-4-5-neon-high', 'gemini--neon-high'];
+    expect(menuModels(ids.map((id) => ({ id, name: id }))).map((m) => m.id)).toEqual(['claude-sonnet-5-high', 'gemini-4-5-neon-high']);
+  });
+
+  it('keeps a newer version beside the old one, so a model agy renames never empties the menu', () => {
+    const ids = ['claude-opus-5-5-high', 'claude-opus-6-0-high', 'claude-opus-6-0-medium'];
+    expect(menuModels(ids.map((id) => ({ id, name: id }))).map((m) => m.id)).toEqual(['claude-opus-6-0-medium', 'claude-opus-5-5-high', 'claude-opus-6-0-high']);
+  });
+});
+
 describe('buildModelOptions', () => {
   it('puts Claude Code first, then each agy model in the order given', () => {
-    const options = buildModelOptions(parseAgyModels(FIXTURE));
-    expect(options.map((o) => o.controller)).toEqual(['claude', ...CLAUDE_IDS.map((id) => `agy:${id}`)]);
+    const options = buildModelOptions(menuModels(parseAgyModels(FIXTURE)));
+    expect(options.map((o) => o.controller)).toEqual(['claude', ...MENU_IDS.map((id) => `agy:${id}`)]);
     expect(options[0].label).toBe('Claude Code (claude)');
-    expect(options[3].label).toBe('agy · Claude Opus 5.5 (High)');
+    expect(options[2].label).toBe('agy · Claude Opus 5.5 (High)');
+    expect(options[8].label).toBe('agy · Gemini 4 Carbon (High)');
   });
 
   it('offers Claude Code alone when agy lists nothing', () => {
@@ -114,10 +144,11 @@ describe('parseControllerId', () => {
   it('accepts claude and agy:<valid id>', () => {
     expect(parseControllerId('claude')).toBe('claude');
     expect(parseControllerId('agy:claude-opus-5-5-high')).toBe('agy:claude-opus-5-5-high');
+    expect(parseControllerId('agy:gemini-4-carbon-high')).toBe('agy:gemini-4-carbon-high');
   });
 
   it.each([
-    ['another vendor', 'agy:gemini-4-neon-high'],
+    ['another vendor', 'agy:gpt-5-high'],
     ['an injection', 'agy:claude-opus;calc'],
     ['a bare model id', 'claude-opus-5-5-high'],
     ['no model', 'agy:'],
@@ -150,7 +181,7 @@ describe('validateControllerSelection', () => {
 
   it('rejects an injection even when the allowed set holds it', () => {
     expect(validateControllerSelection('agy:claude-opus;calc', new Set(['claude-opus;calc']))).toBeNull();
-    expect(validateControllerSelection('agy:gemini-4-neon-high', new Set(['gemini-4-neon-high']))).toBeNull();
+    expect(validateControllerSelection('agy:gpt-5-high', new Set(['gpt-5-high']))).toBeNull();
   });
 
   it('rejects anything that is not a controller id', () => {

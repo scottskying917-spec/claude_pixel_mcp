@@ -8,7 +8,8 @@ const execFile = vi.hoisted(() => vi.fn());
 vi.mock('node:child_process', () => ({ execFile }));
 
 const FIXTURE = readFileSync(resolve(import.meta.dirname, '..', '..', '..', 'fixtures', 'demo-data', 'agy-models.txt'), 'utf8');
-const FIXTURE_IDS = ['claude-opus-5-5-low', 'claude-opus-5-5-medium', 'claude-opus-5-5-high', 'claude-sonnet-5-5-low', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-high'];
+/** The menu's models in the fixture (12/8): Opus, Sonnet, Neon, Carbon at Medium then High. */
+const FIXTURE_IDS = ['claude-opus-5-5-medium', 'claude-opus-5-5-high', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-high', 'gemini-4-neon-medium', 'gemini-4-neon-high', 'gemini-4-carbon-medium', 'gemini-4-carbon-high'];
 const MINUTE = 60_000;
 
 let dir: string;
@@ -100,10 +101,10 @@ describe('default mode', () => {
     expect([...models.allowedIds()]).toEqual(FIXTURE_IDS);
   });
 
-  it('an answer with no claude model counts as a failure and never overwrites the disk cache', async () => {
+  it('an answer with no menu model counts as a failure and never overwrites the disk cache', async () => {
     await service('default', runner(async () => FIXTURE)).load();
     const cached = readFileSync(cachePath, 'utf8');
-    const list = await service('default', runner(async () => 'Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\n')).load();
+    const list = await service('default', runner(async () => 'Fetching available models...\ngemini-4-neon-low\tGemini 4 Neon (Low)\nclaude-opus-5-5-low\tClaude Opus 5.5 (Low)\n')).load();
     expect(list.source).toBe('cache');
     expect(readFileSync(cachePath, 'utf8')).toBe(cached);
   });

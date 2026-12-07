@@ -8,7 +8,9 @@ import type { ControllerId, CreatureDump, ModelId } from '../src/shared/types.ts
 
 const ROOT = resolve(import.meta.dirname, '..');
 const AGY_OPUS = 'agy:claude-opus-5-5-high';
-const FIXTURE_AGY_IDS = ['claude-opus-5-5-low', 'claude-opus-5-5-medium', 'claude-opus-5-5-high', 'claude-sonnet-5-5-low', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-high'];
+const AGY_CARBON = 'agy:gemini-4-carbon-high';
+/** The fixture's menu models (12/8): Opus, Sonnet, Neon, Carbon at Medium then High. */
+const FIXTURE_AGY_IDS = ['claude-opus-5-5-medium', 'claude-opus-5-5-high', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-high', 'gemini-4-neon-medium', 'gemini-4-neon-high', 'gemini-4-carbon-medium', 'gemini-4-carbon-high'];
 
 let dir: string;
 let dataDir: string;
@@ -70,15 +72,15 @@ test('M2.5-U2 the model switch IPC opens a new terminal, then moves the controll
   await open();
   await expectCreature('opus', { quotaColor: 'normal', remainingPct: 45 });
 
-  await test.step('the menu lists Claude Code and the fixture claude-* models, no gemini, with the folder name only', async () => {
+  await test.step('the menu lists Claude Code and the fixture menu models, no Low, XHigh, Hydrogen or orchestrator, with the folder name only', async () => {
     const menu = await page.evaluate(() => window.pixelApi.listModelOptions());
     expect(menu.options.map((o) => o.controller)).toEqual(['claude', ...FIXTURE_AGY_IDS.map((id) => `agy:${id}`)]);
-    expect(JSON.stringify(menu.options)).not.toContain('gemini');
+    expect(JSON.stringify(menu.options)).not.toMatch(/-low|xhigh|hydrogen|orchestrator/i);
     expect(menu).toMatchObject({ controller: 'claude', projectName: 'demo project', modelsSource: 'fixture', warning: null });
   });
 
   await test.step('an invalid id is refused: no terminal, no file, nothing changes', async () => {
-    for (const bad of ['agy:claude-opus;calc', 'agy:gemini-4-neon-high']) expect(await switchTo(bad)).toEqual({ ok: false, error: expect.any(String) });
+    for (const bad of ['agy:claude-opus;calc', 'agy:gemini-4-neon-low', 'agy:gemini-4-hydrogen-high']) expect(await switchTo(bad)).toEqual({ ok: false, error: expect.any(String) });
     expect(existsSync(record)).toBe(false);
     expect(existsSync(controllerFile())).toBe(false);
     expect((await state()).controller).toBe('claude');
@@ -103,6 +105,18 @@ test('M2.5-U2 the model switch IPC opens a new terminal, then moves the controll
     await open();
     expect((await state()).controller).toBe(AGY_OPUS);
     await expectCreature('opus', { quotaColor: 'yellow', remainingPct: 5 });
+  });
+
+  await test.step("switching to agy Carbon opens agy with that model, and Opus's seat reads the Gemini group like Neon (12/8)", async () => {
+    rmSync(record);
+    expect(await switchTo(AGY_CARBON)).toEqual({ ok: true, controller: AGY_CARBON });
+    await expect.poll(() => existsSync(record)).toBe(true);
+    expect(terminal()).toEqual({ plan: realPlan(AGY_CARBON), cwd: project });
+    expect(JSON.parse(readFileSync(controllerFile(), 'utf8'))).toEqual({ controller: AGY_CARBON });
+    const neon = await creature('neon');
+    // Not the agy Claude group's 5% from the step above.
+    expect(neon.remainingPct).not.toBe(5);
+    await expectCreature('opus', { quotaColor: neon.quotaColor, remainingPct: neon.remainingPct });
   });
 
   await test.step('switching back to Claude Code opens claude and puts the statusline back', async () => {

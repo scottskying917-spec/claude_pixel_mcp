@@ -1,13 +1,13 @@
 /**
- * The `claude-*` models agy can run, for the model switch menu (D8). Isolated mode reads only the data dir's
- * `agy-models.txt` and never runs agy. Default mode runs `agy models`, which spends no tokens, at most once per
+ * The agy models the switch menu offers (D8; since 12/8 Opus, Sonnet, Neon and Carbon at Medium and High, `menuModels`).
+ * Isolated mode reads only the data dir's `agy-models.txt` and never runs agy. Default mode runs `agy models`, which spends no tokens, at most once per
  * five minutes, and keeps its last good answer on disk for when agy fails.
  */
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import type { DataMode } from '../../shared/data-paths.ts';
 import { writeTextAtomic } from '../../shared/launcher.ts';
-import { parseAgyModels } from '../../shared/model-switch.ts';
+import { menuModels, parseAgyModels } from '../../shared/model-switch.ts';
 import type { AgyModelEntry, AgyModelsSource } from '../../shared/types.ts';
 
 /** Resolves with agy's stdout. Injectable so tests never run agy. */
@@ -35,10 +35,13 @@ export const runAgyModels: AgyModelsRunner = () =>
     execFile('agy', ['models'], { timeout: 10_000, windowsHide: true }, (error, stdout) => (error ? fail(error) : done(stdout)));
   });
 
-/** The models in `path`; none when the file is missing or unreadable. */
+/** The menu's models in `agy models` text. */
+const menuFrom = (text: string): AgyModelEntry[] => menuModels(parseAgyModels(text));
+
+/** The menu's models in `path`; none when the file is missing or unreadable. */
 function readModels(path: string): AgyModelEntry[] {
   try {
-    return parseAgyModels(readFileSync(path, 'utf8'));
+    return menuFrom(readFileSync(path, 'utf8'));
   } catch {
     return [];
   }
@@ -67,8 +70,8 @@ export function createAgyModelsService({ mode, cachePath, run = runAgyModels, tt
   }
 
   async function ask(): Promise<AgyModelsList> {
-    const models = await run().then(parseAgyModels, () => []);
-    // Missing, slow or failing agy, or an answer with no claude model: the last good answer stands in.
+    const models = await run().then(menuFrom, () => []);
+    // Missing, slow or failing agy, or an answer with no menu model: the last good answer stands in.
     if (models.length === 0) return fromFile('cache', 'agy models failed; showing the last list');
     try {
       writeTextAtomic(cachePath, models.map((m) => `${m.id}\t${m.name}`).join('\n'));

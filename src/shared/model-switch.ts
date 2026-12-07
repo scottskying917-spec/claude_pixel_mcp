@@ -10,15 +10,18 @@ import type { AgyModelEntry, ControllerId, CreatureSnapshot, FindMeEntry, ModelS
  */
 export const HANDOFF_PROMPT = '讀 .ai/STATE.md（如果有 .ai/HANDOFF-agy.md 也讀），接續未完成的工作。';
 
-/** A `claude-*` id of lowercase letters, digits and dashes, at most 64 characters: safe on any command line. */
-const AGY_MODEL_ID = /^claude-[a-z0-9-]{1,57}$/;
+/** A `claude-*` or `gemini-*` id of lowercase letters, digits and dashes, at most 64 characters: safe on any command line. */
+const AGY_MODEL_ID = /^(?:claude|gemini)-[a-z0-9-]{1,57}$/;
+/** The menu's models (12/8): Opus and Sonnet of any version, Neon and Carbon of any generation, at Medium or High. */
+const MENU_MODEL = /^(?:claude-(opus|sonnet)-[0-9]+(?:-[0-9]+)*|gemini-[0-9]+(?:-[0-9]+)*-(neon|carbon))-(medium|high)$/;
+const MENU_FAMILIES = ['opus', 'sonnet', 'neon', 'carbon'];
 const AGY_PREFIX = 'agy:';
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/g;
 
 export const isValidAgyModelId = (id: string): boolean => AGY_MODEL_ID.test(id);
 
 /**
- * The `claude-*` models in `agy models` output, in agy's order (D3). Only `id<TAB>name` lines count,
+ * The `claude-*` and `gemini-*` models in `agy models` output, in agy's order (D3). Only `id<TAB>name` lines count,
  * so the `Fetching available models...` line is skipped wherever it lands. A repeated id keeps its first line.
  */
 export function parseAgyModels(text: string): AgyModelEntry[] {
@@ -32,6 +35,22 @@ export function parseAgyModels(text: string): AgyModelEntry[] {
     models.set(id, { id, name: name || id });
   }
   return [...models.values()];
+}
+
+/**
+ * The models the switch menu offers (12/8): Opus, Sonnet, Neon, then Carbon, each Medium before High. No Low,
+ * XHigh, Hydrogen or orchestrator. Two versions of one model both stay, in agy's order, so a rename never empties it.
+ */
+export function menuModels(models: readonly AgyModelEntry[]): AgyModelEntry[] {
+  const rank = (id: string) => {
+    const match = MENU_MODEL.exec(id);
+    return match ? MENU_FAMILIES.indexOf(match[1] ?? match[2]) * 2 + (match[3] === 'high' ? 1 : 0) : -1;
+  };
+  return models
+    .map((model) => ({ model, rank: rank(model.id) }))
+    .filter((m) => m.rank >= 0)
+    .sort((a, b) => a.rank - b.rank)
+    .map((m) => m.model);
 }
 
 /** Claude Code first, then one option per agy model. */

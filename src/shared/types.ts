@@ -66,10 +66,10 @@ export interface NormalizedQuota {
 
 // ---- Model switch (M2.5) ----
 
-/** Who takes over the work: Claude Code, or agy running one of its `claude-*` models. Parse with `parseControllerId`. */
+/** Who takes over the work: Claude Code, or agy running one of its `claude-*` or `gemini-*` models. Parse with `parseControllerId`. */
 export type ControllerId = 'claude' | `agy:${string}`;
 
-/** One `claude-*` line of `agy models`, its id already through the whitelist. */
+/** One `claude-*` or `gemini-*` line of `agy models`, its id already through the whitelist. */
 export interface AgyModelEntry {
   id: string;
   /** Plain text for display. */
@@ -88,7 +88,7 @@ export type AgyModelsSource = 'live' | 'cache' | 'fixture' | 'unavailable';
 /** What the main process gives the renderer to draw the menu. */
 export interface ModelSwitchMenuData {
   controller: ControllerId;
-  /** Claude Code first, then agy's models in agy's order. */
+  /** Claude Code first, then the menu's agy models (`menuModels`: Opus, Sonnet, Neon, Carbon, Medium before High). */
   options: ModelSwitchOption[];
   /** The bound folder's name only, never its full path; null when no project is bound. */
   projectName: string | null;
@@ -232,7 +232,7 @@ export interface OfficeSnapshot {
   /** Grows with every change. */
   seq: number;
   generatedAtMs: number;
-  /** While agy is the controller, Opus's quota comes from agy's Claude group. */
+  /** While agy is the controller, Opus's quota comes from the agy group its model runs on: Claude, or Gemini for Neon and Carbon. */
   controller: ControllerId;
   /** The five fixed creatures first, then one per live subagent. */
   creatures: CreatureSnapshot[];

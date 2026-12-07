@@ -25,7 +25,7 @@ it('round-trips the controller as {"controller": id}, creating the folder, and l
   expect(readdirSync(join(dir, 'user-data'))).toEqual(['controller.json']);
 });
 
-it.each(['{"controller": "agy:claude-op', 'null', '[]', '"agy:claude-opus-5-5-high"', '{"controller": 7}', '{"controller": "agy:claude-opus;calc"}', '{"controller": "agy:gemini-4-neon-high"}'])(
+it.each(['{"controller": "agy:claude-op', 'null', '[]', '"agy:claude-opus-5-5-high"', '{"controller": 7}', '{"controller": "agy:claude-opus;calc"}', '{"controller": "agy:gpt-5-high"}'])(
   'a corrupt or invalid file %j means Claude Code',
   (text) => {
     mkdirSync(join(dir, 'user-data'));

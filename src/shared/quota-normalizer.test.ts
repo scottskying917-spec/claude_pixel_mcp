@@ -250,6 +250,16 @@ describe('normalizeAllQuotas with a controller (D1)', () => {
     expect(back).toEqual(claude);
   });
 
+  it("gives the controller's seat agy's Gemini group when Neon or Carbon runs it (12/8)", () => {
+    const claude = normalizeAllQuotas(inputs, NOW);
+    for (const controller of ['agy:gemini-4-neon-high', 'agy:gemini-4-carbon-medium'] as const) {
+      const quotas = normalizeAllQuotas(inputs, NOW, controller);
+      expect(quotas.opus, controller).toEqual(claude.neon);
+      expect(quotas.opus.remainingPct, controller).toBe(50);
+      expect({ ...quotas, opus: claude.opus }, controller).toEqual(claude);
+    }
+  });
+
   it('shows Opus gray under agy when agy has no Claude data, even with statusline quota left', () => {
     const fixture = { statusline: statusline(20, 30), agyUsage: { data: parseAgyUsage(demo('agy-usage.json')), fetchedAtMs: NOW }, stateQuota: [] };
     expect(QUOTA_COLOR[normalizeAllQuotas(fixture, NOW, 'agy:claude-sonnet-5-5-high').opus.status]).toBe('gray');

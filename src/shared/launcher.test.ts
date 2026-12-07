@@ -126,7 +126,7 @@ describe('switchTerminalCommand', () => {
     expect(args.join(' ')).not.toContain('work');
   });
 
-  it.each(['agy:claude-opus;calc', 'agy:x&calc', 'agy:gemini-4-neon-high', 'agy:', 'agy:claude-opus\n'])('refuses the unchecked controller %j before it reaches a command line', (controller) => {
+  it.each(['agy:claude-opus;calc', 'agy:x&calc', 'agy:gpt-5-high', 'agy:', 'agy:claude-opus\n'])('refuses the unchecked controller %j before it reaches a command line', (controller) => {
     for (const wtPath of [WT, null]) {
       expect(() => switchTerminalCommand({ projectDir, wtPath, controller: controller as ControllerId })).toThrow(/invalid controller/);
     }
