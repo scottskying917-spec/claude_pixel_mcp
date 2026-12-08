@@ -1,8 +1,9 @@
 import * as Phaser from 'phaser';
 import { idleSettings } from '../shared/idle-settings.ts';
 import { opensModelMenu } from '../shared/model-switch.ts';
-import { OFFICE_ROWS, parseOffice } from '../shared/office.ts';
-import type { FindMeEvent, ModelId, OfficeSnapshot } from '../shared/types.ts';
+import { OFFICE_ROWS, TILE_SIZE, parseOffice } from '../shared/office.ts';
+import type { FindMeEvent, ModelId, OfficeSnapshot, UpdateState } from '../shared/types.ts';
+import { bannerShown, updateBannerText, updateStartable } from '../shared/update.ts';
 import type { Visits } from '../shared/visits.ts';
 import { answerFindMe, applySnapshot, createWorld, dumpState } from '../shared/world.ts';
 import { FileCabinet, cabinetLines } from './file-cabinet.ts';
@@ -52,6 +53,52 @@ const cabinetEl = document.getElementById('file-cabinet')!;
 const cabinet: FileCabinet = new FileCabinet(window.pixelApi, (state) => {
   renderLines(cabinetEl, cabinetLines(state));
   world.cabinet = cabinet.dump();
+});
+
+const updateEl = document.getElementById('update-banner')!;
+const updateTextEl = updateEl.querySelector<HTMLElement>('.text')!;
+const updateCloseEl = updateEl.querySelector<HTMLElement>('.close')!;
+const boxLabelEl = document.getElementById('update-box-label')!;
+// 「新版本」 sits on the wall just under the box's tile.
+boxLabelEl.style.left = `${(office.updateBox.x + 0.5) * TILE_SIZE * ZOOM}px`;
+boxLabelEl.style.top = `${(office.updateBox.y + 1) * TILE_SIZE * ZOOM + 4}px`;
+let update: UpdateState = { phase: 'none' };
+/** The version whose banner the player closed with ✕: it stays away this run while it only offers or failed. */
+let closedVersion: string | null = null;
+
+/** Shows the update as main pushes it: the banner, the box (the scene draws it from `world.update`) and its label. */
+function showUpdate(state: UpdateState): void {
+  update = state;
+  const shown = bannerShown(state, closedVersion);
+  world.update = { ...state, bannerShown: shown };
+  updateEl.hidden = !shown;
+  updateTextEl.textContent = updateBannerText(state) ?? '';
+  updateEl.classList.toggle('startable', updateStartable(state));
+  updateEl.classList.toggle('failed', state.phase === 'failed');
+  boxLabelEl.hidden = state.phase === 'none';
+}
+
+/** A click on the banner or the box, or Enter by the box: main downloads and installs, if one is offered or failed. */
+function startUpdate(): void {
+  if (!updateStartable(update)) return;
+  closedVersion = null;
+  void window.pixelApi.startUpdate();
+}
+
+// Subscribe before asking; an answer that comes after a push is older than it.
+let updatePushed = false;
+window.pixelApi.onUpdate((state) => {
+  updatePushed = true;
+  showUpdate(state);
+});
+void window.pixelApi.getUpdate().then((state) => {
+  if (!updatePushed) showUpdate(state);
+});
+updateCloseEl.addEventListener('click', (event) => {
+  event.stopPropagation();
+  if (update.phase === 'none') return;
+  closedVersion = update.version;
+  showUpdate(update);
 });
 
 const bannerEl = document.getElementById('find-me-banner')!;
@@ -150,13 +197,23 @@ const scene = new OfficeScene({
   labelLayer: document.getElementById('label-layer')!,
   speechLayer: document.getElementById('speech-layer')!,
   onReady: publishTestApi,
+  onUpdateBox: startUpdate,
 });
 
 // Opus running out: a click on its banner, or on its toast (main brings the office forward first), opens the menu.
 bannerEl.addEventListener('click', () => {
   if (world.banner?.offersSwitch) scene.openModelMenu();
 });
+// The update banner sits over every window, but like the box it waits for an open one to close.
+updateEl.addEventListener('click', () => {
+  if (!scene.isWindowOpen()) startUpdate();
+});
 window.pixelApi.onOpenModelMenu(() => scene.openModelMenu());
+// A click on the project name switches the project: main asks for the folder and restarts there. Not while a window is
+// open, nor while an update downloads or installs, which the restart would cut short.
+hudEl.addEventListener('click', () => {
+  if (!scene.isWindowOpen() && update.phase !== 'downloading' && update.phase !== 'installing') void window.pixelApi.switchProject();
+});
 
 new Phaser.Game({
   type: Phaser.AUTO,

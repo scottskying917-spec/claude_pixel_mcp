@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, win32 } from 'node:path';
+import { dirname, isAbsolute, posix, win32 } from 'node:path';
 import { HANDOFF_PROMPT, agyModelOf, parseControllerId } from './model-switch.ts';
 import { launchChoiceFor } from './conversations.ts';
 import type { ControllerId, SwitchLaunchChoice } from './types.ts';
@@ -83,6 +83,40 @@ export function switchLaunchPlan({ projectDir, controller, launch, env, execPath
   if (isolated && !fake && controller !== 'claude') throw new Error('isolated mode launches agy only through PIXEL_OFFICE_TERMINAL');
   if (!fake) return { ...real, env: {} };
   return { file: execPath, args: [fake, JSON.stringify(real)], cwd: projectDir, env: { ELECTRON_RUN_AS_NODE: '1' } };
+}
+
+/** What a launch opens: the folder (undefined: none yet), whether to ask for one first, and whether Claude Code opens there. */
+export interface LaunchTarget {
+  dir: string | undefined;
+  ask: boolean;
+  terminal: boolean;
+}
+
+/**
+ * `--launch`, and a double-click: `--project`, else the last project (the caller passes it only while it is still a
+ * folder), else the folder dialog, which so only the first start shows. The installer restarts the app with `--updated`
+ * after an update: that reopens the office alone, with no second Claude Code and never a dialog.
+ */
+export function launchTarget({ projectArg, lastProject, updated }: { projectArg: string | undefined; lastProject: string | undefined; updated: boolean }): LaunchTarget {
+  const dir = projectArg ?? lastProject;
+  return { dir, ask: dir === undefined && !updated, terminal: !updated };
+}
+
+/** Whether two paths name one folder: resolved, and on Windows without regard to case or the slash direction. */
+export function sameFolder(a: string, b: string | undefined, platform: NodeJS.Platform): boolean {
+  if (b === undefined) return false;
+  if (platform !== 'win32') return posix.resolve(a) === posix.resolve(b);
+  return win32.resolve(a).toLowerCase() === win32.resolve(b).toLowerCase();
+}
+
+/**
+ * The arguments that restart the app on `dir` (a click on the project name): what it started with (the app folder in
+ * development), less every `--project <value>`, `--launch` and `--updated`, then `--launch --project <dir>`, so the old
+ * folder never wins and Claude Code opens in the new one.
+ */
+export function relaunchArgs(argv: readonly string[], dir: string): string[] {
+  const kept = argv.filter((arg, i) => arg !== '--project' && argv[i - 1] !== '--project' && arg !== '--launch' && arg !== '--updated');
+  return [...kept, '--launch', '--project', dir];
 }
 
 /** The folder the last launch used, if `launcher.json` holds a usable one. A missing, corrupt or odd file means none. */

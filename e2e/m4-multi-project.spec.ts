@@ -157,8 +157,8 @@ test('M4-U5 two projects in one office: the HUD lists both, busy creatures carry
     expect(s.projects).toEqual([{ name: 'alpha', sessions: 0, grokExhausted: false }]);
     expect(s.creatures.find((c) => c.id === 'grok')!.quotaColor).toBe('normal');
     await expect(visibleLabels()).toHaveCount(0);
-    // It never takes the mouse or a tab stop, and sits on the top wall, where nothing else is drawn.
-    expect(await hud().evaluate((el) => [getComputedStyle(el).pointerEvents, el.tabIndex, el.childElementCount])).toEqual(['none', -1, 0]);
+    // It takes a click (which switches the project) but never a tab stop, and sits on the top wall, where nothing else is drawn.
+    expect(await hud().evaluate((el) => [getComputedStyle(el).pointerEvents, getComputedStyle(el).cursor, el.tabIndex, el.childElementCount, el.getAttribute('title')])).toEqual(['auto', 'pointer', -1, 0, '點這裡換專案資料夾']);
     const box = (await hud().boundingBox())!;
     expect(box.y).toBeGreaterThanOrEqual(0);
     expect(box.y + box.height).toBeLessThanOrEqual(ROW);

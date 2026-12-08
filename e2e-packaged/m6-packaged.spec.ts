@@ -57,14 +57,71 @@ const state = () => page.evaluate(() => window.__pixelOffice.state());
 const snippetFile = () => join(dataDir, 'hook-snippet.json');
 const eventLines = () => readFileSync(join(dataDir, 'events.jsonl'), 'utf8').trim().split('\n');
 
-test('M6 the package holds only what runs: no sprite source, no tests, no node_modules, no src', () => {
+/** A package's name from its folder path: what follows the last `node_modules/`, scope included. */
+const packageName = (path: string) => path.slice(path.lastIndexOf('node_modules/') + 'node_modules/'.length);
+
+/**
+ * The names of the packages `npm install --omit=dev` would install (electron-updater and what it needs). By name, not
+ * path: electron-builder lifts a nested runtime package to the top of the asar's node_modules.
+ */
+const RUNTIME_PACKAGES: ReadonlySet<string> = (() => {
+  const lock = JSON.parse(readFileSync(join(ROOT, 'package-lock.json'), 'utf8')) as { packages: Record<string, { dev?: boolean }> };
+  return new Set(Object.entries(lock.packages).filter(([path, entry]) => path.startsWith('node_modules/') && !entry.dev).map(([path]) => packageName(path)));
+})();
+
+test('M6 the package holds only what runs: no sprite source, no tests, no src, and only the runtime node_modules', () => {
   const files = listPackage(join(UNPACKED, 'resources', 'app.asar'), { isPack: false }).map((f) => f.replace(/\\/g, '/'));
   expect(files).toContain('/dist-electron/main/index.js');
   expect(files).toContain('/dist/index.html');
   expect(files).toContain('/dist/sfx/find-me.wav');
   expect(files).toContain('/dist/sprites/manifest.json');
-  for (const banned of ['/dist/art-src/', '/node_modules/', '/src/', '/.ai/', '/fixtures/']) expect(files.filter((f) => f.includes(banned)), banned).toEqual([]);
-  expect(files.filter((f) => f.endsWith('.test.js'))).toEqual([]);
+  expect(files).toContain('/node_modules/electron-updater/out/main.js');
+  const ours = files.filter((f) => !f.startsWith('/node_modules/'));
+  for (const banned of ['/dist/art-src/', '/src/', '/.ai/', '/fixtures/']) expect(ours.filter((f) => f.startsWith(banned)), banned).toEqual([]);
+  expect(ours.filter((f) => f.endsWith('.test.js'))).toEqual([]);
+  // Every package in the asar, scoped or nested, by name: each one a runtime package, none a dev tool.
+  const packages = new Set(files.flatMap((f) => [...f.matchAll(/\/node_modules\/(?:@[^/]+\/)?[^/]+(?=\/)/g)].map((m) => packageName(m[0].slice(1)))));
+  expect(packages.size).toBeGreaterThan(1);
+  expect([...packages].filter((name) => !RUNTIME_PACKAGES.has(name))).toEqual([]);
+  for (const dev of ['phaser', 'electron', 'electron-builder', 'vite', 'vitest', 'typescript', '@playwright/test']) expect(packages.has(dev), dev).toBe(false);
+});
+
+test('M7 the packaged app opens the last project on a plain start, and offers an update from the isolated fake', async () => {
+  mkdirSync(join(dataDir, 'electron-user-data'), { recursive: true });
+  writeFileSync(join(dataDir, 'electron-user-data', 'launcher.json'), JSON.stringify({ lastProject: project }));
+  writeFileSync(join(dataDir, 'fake-update.json'), JSON.stringify({ version: '9.9.9' }));
+  app = await electron.launch({ executablePath: EXE, args: [], env });
+  page = await app.firstWindow();
+  await page.waitForFunction(() => window.__pixelOffice !== undefined && window.__pixelOffice.state().snapshotSeq > 0);
+
+  await test.step('no dialog: Claude Code opened in the last project, and the window is bound to it', async () => {
+    await expect.poll(() => existsSync(record)).toBe(true);
+    expect(JSON.parse(readFileSync(record, 'utf8')).cwd).toBe(project);
+    expect(await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.getTitle()))).toEqual(['Pixel Office: alpha']);
+  });
+
+  await test.step('the update banner and box show, and a click on the banner ends in the install record', async () => {
+    await expect.poll(async () => (await state()).update).toEqual({ phase: 'available', version: '9.9.9', bannerShown: true });
+    await page.screenshot({ path: join(SHOTS, 'packaged-update.png') });
+    await page.locator('#update-banner').click();
+    await expect.poll(() => existsSync(join(dataDir, 'update-install.json'))).toBe(true);
+    expect(JSON.parse(readFileSync(join(dataDir, 'update-install.json'), 'utf8'))).toEqual({ version: '9.9.9', silent: true, runAfter: true });
+  });
+
+  await test.step("the real backend loads electron-updater from the asar through the app's own import, and turns off its automatic download (no check, no network)", async () => {
+    const loaded = await app!.evaluate(async () => {
+      const builtin = (process as unknown as { getBuiltinModule(id: string): unknown }).getBuiltinModule;
+      const { createRequire } = builtin('node:module') as typeof import('node:module');
+      const { join: joinPath } = builtin('node:path') as typeof import('node:path');
+      const fromApp = createRequire(joinPath(process.resourcesPath, 'app.asar', 'package.json'));
+      // The compiled update service, as main runs it; `electronUpdaterBackend` does the `import('electron-updater')`.
+      const service = fromApp('./dist-electron/main/services/update-service.js') as typeof import('../src/main/services/update-service.ts');
+      const backend = await service.electronUpdaterBackend({ log: () => undefined });
+      const updater = (fromApp('electron-updater') as { autoUpdater: { autoDownload: boolean; autoInstallOnAppQuit: boolean; constructor: { name: string } } }).autoUpdater;
+      return { backend: Object.keys(backend).sort(), updater: updater.constructor.name, autoDownload: updater.autoDownload, autoInstallOnAppQuit: updater.autoInstallOnAppQuit };
+    });
+    expect(loaded).toEqual({ backend: ['check', 'download', 'install'], updater: 'NsisUpdater', autoDownload: false, autoInstallOnAppQuit: false });
+  });
 });
 
 test('M6 with no mode flag the packaged app launches: Claude Code in the project, then the office, and a hook snippet', async () => {

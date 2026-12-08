@@ -1,13 +1,15 @@
-# Windows packaging (M6). `npm run pack` builds release/win-unpacked; `npm run dist` adds the NSIS installer and
-# the portable .exe after the privacy scan. The appId must equal APP_USER_MODEL_ID (src/shared/data-paths.ts):
-# the installer's Start Menu shortcut carries it, which is what lets Windows show and route the toasts.
+# Windows packaging (M6). `npm run pack` builds release/win-unpacked; `npm run dist` adds the NSIS installer after
+# the privacy scan. There is no portable build: the installed app is the Claude Code hook, and it updates itself.
+# The appId must equal APP_USER_MODEL_ID (src/shared/data-paths.ts): the installer's Start Menu shortcut carries it,
+# which is what lets Windows show and route the toasts.
 appId: com.claude-pixel-office.app
 productName: Pixel Office
 copyright: Copyright (c) 2026 scottskying917-spec
 directories:
   output: release
   buildResources: build-resources
-# Vite bundles Phaser into dist/, so the package needs no node_modules. art-src is the sprite source, not runtime.
+# Vite bundles Phaser into dist/; the package's node_modules holds only electron-updater and what it needs, which
+# electron-builder adds from `dependencies`. art-src is the sprite source, not runtime.
 files:
   - dist/**
   - "!dist/art-src/**"
@@ -16,11 +18,19 @@ files:
   - package.json
 electronDist: node_modules/electron/dist
 npmRebuild: false
+# Where the installed app looks for new versions: electron-updater reads resources/app-update.yml, written from this.
+# A public repo needs no token to read. `npm run dist` never uploads (--publish never); scripts/release.ts does, with --confirm.
+publish:
+  provider: github
+  owner: scottskying917-spec
+  repo: claude_pixel_mcp
 win:
   icon: build-resources/icon.png
+  # There is no code signing certificate. With this off, app-update.yml has no publisherName, and electron-updater 6
+  # then skips the Authenticode check (NsisUpdater.verifySignature returns null) and relies on latest.yml's sha512.
+  verifyUpdateCodeSignature: false
   target:
     - nsis
-    - portable
 nsis:
   oneClick: false
   perMachine: false
@@ -29,5 +39,3 @@ nsis:
   createDesktopShortcut: true
   shortcutName: Pixel Office
   artifactName: Pixel-Office-Setup-${version}.${ext}
-portable:
-  artifactName: Pixel-Office-Portable-${version}.${ext}

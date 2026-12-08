@@ -1,6 +1,6 @@
 {
   "name": "claude-pixel-office",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A pixel office that shows what your AI models are doing and how much quota they have left.",
   "author": "scottskying917-spec",
   "license": "MIT",
@@ -20,7 +20,7 @@
     "icon": "node scripts/build-icon.ts",
     "privacy-scan": "node scripts/privacy-scan.ts",
     "pack": "npm run build && npm run icon && electron-builder --dir",
-    "dist": "npm run build && npm run icon && npm run privacy-scan && electron-builder --win nsis portable",
+    "dist": "npm run build && npm run icon && npm run privacy-scan && electron-builder --win nsis --publish never",
     "e2e:packaged": "npm run pack && playwright test --config playwright.packaged.config.ts"
   },
   "devDependencies": {
@@ -32,5 +32,8 @@
     "typescript": "^7.0.2",
     "vite": "^8.4.1",
     "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

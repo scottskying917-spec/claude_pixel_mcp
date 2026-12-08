@@ -723,3 +723,39 @@ describe('answerFindMe for the fixed creatures', () => {
     expect(visits.size).toBe(0);
   });
 });
+
+describe('the update box blocks the player only while an update shows it', () => {
+  const box = office.updateBox;
+  const at = (tile: Tile) => {
+    const world = createWorld(office);
+    world.player.tile = { ...tile };
+    return world;
+  };
+
+  it('with no update the box tile is plain floor: the player walks onto it', () => {
+    expect(stepTarget(office, at({ x: box.x + 1, y: box.y }), 'left')).toEqual(box);
+  });
+
+  it('with an update the player cannot walk onto it, from any side', () => {
+    for (const [from, facing] of [[{ x: box.x + 1, y: box.y }, 'left'], [{ x: box.x - 1, y: box.y }, 'right'], [{ x: box.x, y: box.y - 1 }, 'down']] as const) {
+      const world = at(from);
+      world.update = { phase: 'available', version: '0.2.1', bannerShown: true };
+      expect(stepTarget(office, world, facing), JSON.stringify(from)).toBeNull();
+    }
+  });
+
+  it('a player it showed up under walks off freely', () => {
+    const world = at(box);
+    world.update = { phase: 'downloading', version: '0.2.1', percent: 10, bannerShown: true };
+    expect(stepTarget(office, world, 'right')).toEqual({ x: box.x + 1, y: box.y });
+  });
+
+  it('the dump reports the update and whether its banner shows, as a copy', () => {
+    const world = createWorld(office);
+    expect(dumpState(world).update).toEqual({ phase: 'none', bannerShown: false });
+    world.update = { phase: 'failed', version: '0.2.1', message: '網路連不上', bannerShown: false };
+    const dump = dumpState(world);
+    expect(dump.update).toEqual({ phase: 'failed', version: '0.2.1', message: '網路連不上', bannerShown: false });
+    expect(dump.update).not.toBe(world.update);
+  });
+});

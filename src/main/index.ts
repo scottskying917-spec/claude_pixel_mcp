@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, Notification } from 'electron';
 import { spawn } from 'node:child_process';
-import { lstatSync, readdirSync, readFileSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { appendFileSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { cabinetSpec } from '../shared/cabinet.ts';
@@ -10,9 +10,9 @@ import { packagedHookSnippet } from '../shared/hook-snippet.ts';
 import { idleArgs } from '../shared/idle-settings.ts';
 import { redactHome } from '../shared/redact.ts';
 import { checkDataDir, formatDoctor, runDoctor, type FsReader } from '../shared/doctor.ts';
-import { loadLastProject, saveLastProject, switchLaunchPlan, writeTextAtomic, type SpawnPlan } from '../shared/launcher.ts';
+import { launchTarget, loadLastProject, relaunchArgs, sameFolder, saveLastProject, switchLaunchPlan, writeTextAtomic, type SpawnPlan } from '../shared/launcher.ts';
 import { startMode } from '../shared/start-mode.ts';
-import type { ControllerId, FindMeEntry, OfficeStateDump, SwitchLaunchChoice } from '../shared/types.ts';
+import type { ControllerId, FindMeEntry, OfficeStateDump, SwitchLaunchChoice, UpdateState } from '../shared/types.ts';
 import { parseManifest } from '../shared/manifest.ts';
 import { createAgyConversationsService } from './services/agy-conversations-service.ts';
 import { createClaudeConversationsService } from './services/claude-conversations-service.ts';
@@ -23,6 +23,7 @@ import { createCustomSoundReader, type CustomSoundReader } from './services/cust
 import { createModelSwitch, type ModelSwitch } from './services/model-switch-service.ts';
 import { bringToFront, createNotifier, findMeToast, onToastClick, type Notifier } from './services/notifier.ts';
 import { startOfficeStore, type OfficeStore } from './services/office-store.ts';
+import { UPDATE_CHECK_MS, createUpdateService, electronUpdaterBackend, fakeUpdateBackend, updaterLog, type UpdateService } from './services/update-service.ts';
 
 const APP_ROOT = resolve(import.meta.dirname, '..', '..');
 const HOME = homedir();
@@ -93,10 +94,13 @@ const USER_DATA = app.getPath('userData');
 const dataPaths = (projectDir: string | undefined) => resolveDataPaths({ dataDir, homeDir: HOME, userDataDir: USER_DATA, projectDir });
 
 let mainWindow: BrowserWindow | null = null;
+/** The project the office is bound to, which a click on its name swaps. */
+let officeProject: string | undefined;
 let store: OfficeStore | undefined;
 let modelSwitch: ModelSwitch | undefined;
 let notifier: Notifier | undefined;
 let customSound: CustomSoundReader | undefined;
+let updates: UpdateService | undefined;
 /** The project the cabinet lists, from the same source as the model switch's `knownProject`. */
 let cabinetProject: () => string | undefined = () => projectArg;
 
@@ -170,10 +174,7 @@ function startStore(projectDir: string | undefined, { notify }: { notify: boolea
   const agyModels = createAgyModelsService({ mode: paths.mode, cachePath: paths.agyModels });
   void agyModels.load(); // warm, so the first menu opens without waiting on agy
   const launcherFile = userDataFile('launcher.json');
-  const knownProject = () => {
-    const last = loadLastProject(launcherFile);
-    return projectDir ?? (last !== undefined && diskReader.stat(last)?.isDirectory ? last : undefined);
-  };
+  const knownProject = () => projectDir ?? lastFolder(launcherFile);
   cabinetProject = knownProject;
   modelSwitch = createModelSwitch({
     agyModels,
@@ -192,11 +193,32 @@ function startStore(projectDir: string | undefined, { notify }: { notify: boolea
   return office;
 }
 
+/** The last project, while it is still a folder. */
+function lastFolder(launcherFile: string): string | undefined {
+  const last = loadLastProject(launcherFile);
+  return last !== undefined && diskReader.stat(last)?.isDirectory ? last : undefined;
+}
+
+/**
+ * The folder dialog, over the office when it is open; undefined on cancel. Isolated runs never show one: they read the
+ * folder from `<dataDir>/pick-folder.txt`, and no such file is a cancel.
+ */
+async function pickFolder(title: string, defaultPath: string | undefined): Promise<string | undefined> {
+  if (dataDir) {
+    try {
+      return readFileSync(join(dataDir, 'pick-folder.txt'), 'utf8').trim() || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  const options = { title, properties: ['openDirectory' as const], defaultPath };
+  const picked = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+  return picked.canceled ? undefined : picked.filePaths[0];
+}
+
 /** Asks for the folder a new terminal opens in, and remembers it as the last project. */
 async function pickProject(launcherFile: string): Promise<string | undefined> {
-  const options = { title: 'Open the project in the new terminal', properties: ['openDirectory' as const], defaultPath: loadLastProject(launcherFile) };
-  const picked = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
-  const dir = picked.canceled ? undefined : picked.filePaths[0];
+  const dir = await pickFolder('選擇新終端機要開啟的專案資料夾', loadLastProject(launcherFile));
   if (dir !== undefined) rememberProject(launcherFile, dir);
   return dir;
 }
@@ -238,6 +260,48 @@ ipcMain.handle('find-me:sound', () => customSound?.read() ?? null);
 const currentCabinet = () => cabinetSpec({ dataDir, homeDir: HOME, projectDir: cabinetProject() });
 ipcMain.handle('cabinet:list', () => listCabinet(currentCabinet(), HOME));
 ipcMain.handle('cabinet:read', (_event, id: unknown) => readCabinetItem(currentCabinet(), HOME, id));
+
+/** An update downloading or installing, which a restart would cut short. */
+const updating = () => {
+  const phase = updates?.state().phase;
+  return phase === 'downloading' || phase === 'installing';
+};
+
+/**
+ * A click on the project name: asks for a folder (the current one first), remembers it, and restarts the app there,
+ * which opens Claude Code in it and the office for it. A cancel, the same folder, a click while one is being asked, or
+ * an update downloading or installing (checked here too, not only by the renderer) change nothing. An isolated run
+ * appends the restart's arguments to `<dataDir>/relaunches.jsonl` and keeps running.
+ */
+let switchingProject = false;
+ipcMain.handle('project:switch', async (): Promise<boolean> => {
+  if (switchingProject || updating()) return false;
+  switchingProject = true;
+  try {
+    const launcherFile = userDataFile('launcher.json');
+    const picked = await pickFolder('選擇要換到的專案資料夾', officeProject ?? loadLastProject(launcherFile));
+    if (picked === undefined || updating()) return false;
+    const dir = resolve(picked);
+    if (sameFolder(dir, officeProject, process.platform) || !diskReader.stat(dir)?.isDirectory) return false;
+    rememberProject(launcherFile, dir);
+    const args = relaunchArgs(process.argv.slice(1), dir);
+    if (dataDir) {
+      appendFileSync(join(dataDir, 'relaunches.jsonl'), `${JSON.stringify(args)}\n`);
+      return true;
+    }
+    // Let go of the lock first, or the new start could find this one still holding it and quit.
+    app.releaseSingleInstanceLock();
+    app.relaunch({ args });
+    app.quit();
+    return true;
+  } finally {
+    switchingProject = false;
+  }
+});
+
+// A new version (auto-update): the renderer asks once, then follows 'office:update' pushes; a click or Enter starts it.
+ipcMain.handle('update:get', (): UpdateState => updates?.state() ?? { phase: 'none' });
+ipcMain.handle('update:start', () => updates?.begin());
 
 // The preload asks once at startup; later changes are pushed as 'window-focus'.
 ipcMain.on('window-focus-get', (event) => {
@@ -295,19 +359,32 @@ async function dumpState(): Promise<void> {
   finish(JSON.stringify({ office, dataDir: paths.dataDir && displayPath(paths.dataDir, HOME), mode: paths.mode }), 0);
 }
 
-/** Opens the office for `projectDir`, or focuses the window already open (one window until M4). */
-function openOffice(projectDir: string | undefined): void {
-  // Isolated runs skip the lock so they never touch the user's window.
-  if (!dataDir && !app.requestSingleInstanceLock()) {
-    app.quit();
-    return;
+/**
+ * Looks for new versions: GitHub Releases for the installed app in default mode, the test's fake in isolated mode, and
+ * none in a development checkout. Problems go to `updater.log` in userData, never on screen.
+ */
+async function startUpdates(): Promise<void> {
+  if (!dataDir && !app.isPackaged) return;
+  const log = updaterLog({ file: userDataFile('updater.log'), homeDir: HOME });
+  try {
+    const backend = dataDir ? fakeUpdateBackend({ dataDir }) : await electronUpdaterBackend({ log });
+    updates = createUpdateService({ backend, intervalMs: UPDATE_CHECK_MS, log, onState: (state) => broadcast('office:update', state) });
+    updates.start();
+    app.once('before-quit', () => updates?.stop());
+  } catch (error) {
+    log(`the updater did not start: ${(error as Error).message}`);
   }
-  app.on('second-instance', () => bringToFront(mainWindow));
+}
+
+/** Opens the office for `projectDir`. The start already holds the one-window lock. */
+function openOffice(projectDir: string | undefined): void {
+  officeProject = projectDir;
   app.on('window-all-closed', () => app.quit());
   void app.whenReady().then(() => {
     startStore(projectDir, { notify: true });
     mainWindow = createWindow(true, projectDir);
     mainWindow.on('closed', () => (mainWindow = null));
+    void startUpdates();
   });
 }
 
@@ -341,33 +418,30 @@ function spawnTerminal({ file, args, cwd, env }: SpawnPlan): Promise<boolean> {
   });
 }
 
-/** `--launch`: picks a project (`--project` or a folder dialog), opens Claude Code there in a terminal, then the office for it. */
+/**
+ * `--launch`, and a double-click: opens Claude Code in a terminal in the project, then the office for it. The project is
+ * `--project`, else the last one, else (the first start) a folder dialog, whose cancel quits. A restart after an update
+ * (`--updated`) opens the office only.
+ */
 async function launch(): Promise<void> {
   await app.whenReady();
   const configFile = userDataFile('launcher.json');
-  let dir = projectArg;
-  if (dir === undefined) {
-    const picked = await dialog.showOpenDialog({ title: 'Open a project in Claude Code', properties: ['openDirectory'], defaultPath: loadLastProject(configFile) });
-    // A cancel still asks for the lock: an office already open hears `second-instance` and comes to the front.
-    if (picked.canceled || picked.filePaths.length === 0) {
-      if (!dataDir) app.requestSingleInstanceLock();
-      return app.exit(0);
-    }
-    dir = picked.filePaths[0];
+  const target = launchTarget({ projectArg, lastProject: lastFolder(configFile), updated: process.argv.includes('--updated') });
+  const dir = target.ask ? await pickFolder('選擇要用 Claude Code 開啟的專案資料夾', undefined) : target.dir;
+  if (target.ask && dir === undefined) return app.exit(0);
+  if (dir !== undefined) {
+    if (!diskReader.stat(dir)?.isDirectory) die(`--launch: not a folder: ${displayPath(dir, HOME)}`, 2);
+    rememberProject(configFile, dir);
+    // A failed terminal only warns: the office is still useful.
+    if (target.terminal) await spawnTerminal(switchLaunchPlan({ projectDir: dir, controller: 'claude', env: process.env, execPath: process.execPath, exists: linkExists }));
   }
-  if (!diskReader.stat(dir)?.isDirectory) die(`--launch: not a folder: ${displayPath(dir, HOME)}`, 2);
-  rememberProject(configFile, dir);
-  // A failed terminal only warns: the office is still useful.
-  await spawnTerminal(switchLaunchPlan({ projectDir: dir, controller: 'claude', env: process.env, execPath: process.execPath, exists: linkExists }));
   openOffice(dir);
 }
 
 /** An installed app keeps `hook-snippet.json` next to events.jsonl, rewritten each start, for the user to paste (M6 D5). */
 function writeHookSnippet(): void {
-  const snippet = packagedHookSnippet(process.execPath, Boolean(process.env.PORTABLE_EXECUTABLE_FILE));
-  if (!snippet) return;
   try {
-    writeTextAtomic(join(dataDir ?? defaultUserDataDir(process.platform, process.env, HOME), 'hook-snippet.json'), `${JSON.stringify(snippet, null, 2)}
+    writeTextAtomic(join(dataDir ?? defaultUserDataDir(process.platform, process.env, HOME), 'hook-snippet.json'), `${JSON.stringify(packagedHookSnippet(process.execPath), null, 2)}
 `);
   } catch (error) {
     warn(`could not write the hook snippet: ${(error as Error).message}`);
@@ -383,7 +457,12 @@ if (fatal) {
   die(fatal, 2);
 } else if (MODE === 'doctor') {
   finish(formatDoctor(runDoctor(app.getVersion(), dataPaths(projectArg), diskReader), HOME), 0);
+} else if (MODE !== 'dump-state' && !dataDir && !app.requestSingleInstanceLock()) {
+  // An office is open already: it comes to the front, and this start opens nothing, not even a dialog or a terminal.
+  // Isolated runs skip the lock so they never touch the user's window.
+  app.quit();
 } else {
+  app.on('second-instance', () => bringToFront(mainWindow));
   if (dataDir) app.setPath('userData', join(dataDir, 'electron-user-data'));
   // Only the modes a user starts; --dump-state stays read-only.
   if (app.isPackaged && (MODE === 'launch' || MODE === 'office')) writeHookSnippet();

@@ -22,6 +22,7 @@ import {
   type PopupDump,
   type ProjectSnapshot,
   type Tile,
+  type UpdateDump,
   type VisitState,
 } from './types.ts';
 import { callVisitor, tickVisits, walkTo, type Visits } from './visits.ts';
@@ -87,6 +88,8 @@ export interface World {
   banner: BannerDump | null;
   logView: LogViewDump | null;
   cabinet: CabinetViewDump | null;
+  /** A new version: while there is one its box stands on `office.updateBox` and blocks the player. */
+  update: UpdateDump;
 }
 
 /** Everyone at their seat, idle, quota unknown: what an empty office machine reports. */
@@ -109,6 +112,7 @@ export function createWorld(office: Office): World {
     banner: null,
     logView: null,
     cabinet: null,
+    update: { phase: 'none', bannerShown: false },
   };
 }
 
@@ -262,10 +266,14 @@ export function isWalkable(office: Office, tile: Tile, occupied: readonly Tile[]
  */
 const seatedTiles = (creatures: readonly Pick<Creature, 'visit' | 'idle' | 'tile'>[]): Tile[] => creatures.filter((c) => blocksPlayer(c.visit, c.idle)).map((c) => c.tile);
 
-/** Where the player lands when stepping toward `facing`, or null when blocked (then the player only turns). */
+/**
+ * Where the player lands when stepping toward `facing`, or null when blocked (then the player only turns). The update
+ * box blocks while it stands; only the step onto it, so a player it showed up under walks off.
+ */
 export function stepTarget(office: Office, world: World, facing: Facing): Tile | null {
   const target = stepTile(world.player.tile, facing);
-  return isWalkable(office, target, seatedTiles(world.creatures)) ? target : null;
+  const box = world.update.phase === 'none' ? [] : [office.updateBox];
+  return isWalkable(office, target, [...seatedTiles(world.creatures), ...box]) ? target : null;
 }
 
 /**
@@ -355,5 +363,6 @@ export function dumpState(world: World): OfficeStateDump {
     banner: world.banner && { ...world.banner },
     logView: world.logView && { ...world.logView },
     cabinet: world.cabinet && { ...world.cabinet },
+    update: { ...world.update },
   };
 }

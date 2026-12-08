@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ControllerId, SwitchLaunchChoice } from './types.ts';
-import { findWindowsTerminal, loadLastProject, saveLastProject, switchLaunchPlan, switchTerminalCommand } from './launcher.ts';
+import { findWindowsTerminal, launchTarget, loadLastProject, relaunchArgs, sameFolder, saveLastProject, switchLaunchPlan, switchTerminalCommand } from './launcher.ts';
 
 /** Claude Code, as --launch opens it. */
 const claudeTerminal = (opts: { projectDir: string; wtPath: string | null; claudeCommand?: string }) => switchTerminalCommand({ ...opts, controller: 'claude' });
@@ -213,5 +213,64 @@ describe('switchTerminalCommand with a launch choice (12/8)', () => {
     const env = { PIXEL_OFFICE_DATA_DIR: 'C:\\data', PIXEL_OFFICE_TERMINAL: 'C:\\fake.js', PATH: 'C:\\Apps\\WindowsApps' };
     const plan = switchLaunchPlan({ ...base, controller: 'agy:gemini-4-carbon-high', env, launch: { kind: 'resume', id: ID } });
     expect(JSON.parse(plan.args[1]).args.at(-1)).toBe(`agy --model gemini-4-carbon-high --conversation ${ID}`);
+  });
+});
+
+describe('launchTarget (a double-click asks for a folder only the first time)', () => {
+  const ALPHA = 'C:\\work\\alpha';
+  const BETA = 'C:\\work\\beta';
+
+  it('--project wins over the last project, and Claude Code opens there', () => {
+    expect(launchTarget({ projectArg: ALPHA, lastProject: BETA, updated: false })).toEqual({ dir: ALPHA, ask: false, terminal: true });
+  });
+
+  it('with no --project the last project opens straight away, with no dialog', () => {
+    expect(launchTarget({ projectArg: undefined, lastProject: BETA, updated: false })).toEqual({ dir: BETA, ask: false, terminal: true });
+  });
+
+  it('the first time, with neither, it asks', () => {
+    expect(launchTarget({ projectArg: undefined, lastProject: undefined, updated: false })).toEqual({ dir: undefined, ask: true, terminal: true });
+  });
+
+  it('a restart after an update (--updated) reopens the office only: no second Claude Code, and never a dialog', () => {
+    expect(launchTarget({ projectArg: undefined, lastProject: BETA, updated: true })).toEqual({ dir: BETA, ask: false, terminal: false });
+    expect(launchTarget({ projectArg: ALPHA, lastProject: BETA, updated: true })).toEqual({ dir: ALPHA, ask: false, terminal: false });
+    expect(launchTarget({ projectArg: undefined, lastProject: undefined, updated: true })).toEqual({ dir: undefined, ask: false, terminal: false });
+  });
+});
+
+describe('sameFolder (picking the folder the office already shows changes nothing; Neon review)', () => {
+  it('on Windows ignores case, a trailing separator and the slash direction', () => {
+    expect(sameFolder('C:\\work\\alpha', 'c:\\Work\\ALPHA\\', 'win32')).toBe(true);
+    expect(sameFolder('C:/work/alpha', 'C:\\work\\alpha', 'win32')).toBe(true);
+    expect(sameFolder('C:\\work\\alpha', 'C:\\work\\alpha\\..\\alpha', 'win32')).toBe(true);
+    expect(sameFolder('C:\\work\\alpha', 'C:\\work\\beta', 'win32')).toBe(false);
+  });
+
+  it('elsewhere case counts', () => {
+    expect(sameFolder('/work/alpha', '/work/alpha/', 'linux')).toBe(true);
+    expect(sameFolder('/work/alpha', '/work/Alpha', 'linux')).toBe(false);
+  });
+
+  it('a folder never matches none', () => {
+    expect(sameFolder('C:\\work\\alpha', undefined, 'win32')).toBe(false);
+  });
+});
+
+describe('relaunchArgs (a click on the project name switches the project)', () => {
+  const NEW = 'C:/work/new project';
+
+  it('drops the old --project and its value, and launches in the new folder', () => {
+    expect(relaunchArgs(['--project', 'C:/work/old'], NEW)).toEqual(['--launch', '--project', NEW]);
+  });
+
+  it('keeps what else the app started with (the app folder in development), and drops --updated and a second --launch', () => {
+    expect(relaunchArgs(['.', '--launch', '--project', 'C:/work/old', '--updated'], NEW)).toEqual(['.', '--launch', '--project', NEW]);
+    expect(relaunchArgs(['--updated'], NEW)).toEqual(['--launch', '--project', NEW]);
+    expect(relaunchArgs([], NEW)).toEqual(['--launch', '--project', NEW]);
+  });
+
+  it('drops every --project, so the old one can never win on the next start', () => {
+    expect(relaunchArgs(['--project', 'C:/a', '--project', 'C:/b'], NEW)).toEqual(['--launch', '--project', NEW]);
   });
 });

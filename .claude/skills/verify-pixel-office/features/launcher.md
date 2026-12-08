@@ -1,6 +1,6 @@
 # Launcher
 
-`--launch --project <folder>` opens Claude Code in a terminal in that folder, then the office window titled for the folder, and remembers the folder for next time. A missing folder fails at once and starts nothing.
+`--launch --project <folder>` opens Claude Code in a terminal in that folder, then the office window titled for the folder, and remembers the folder for next time. A missing folder fails at once and starts nothing. With no `--project`, it opens the last project straight away; only the very first start (no last project, or it is gone) asks with a folder dialog, whose cancel quits. A restart after an update (`--updated`) opens the office on the last project with no second Claude Code. A packaged app with no flags runs the same launch, so a double-click asks for a folder only once.
 
 ## Sub-features
 
@@ -8,6 +8,10 @@
 - `launch-remember` writes `launcher.json` with `lastProject` in the app's userData.
 - `launch-hostile-name` keeps a folder name with `;` and spaces intact (wt splits on `;`, so it is passed as `\;`).
 - `launch-missing` exits 2 with `--launch: not a folder: <path>` and starts no terminal.
+- `launch-last` with no `--project` opens the last project from `launcher.json`, with no dialog.
+- `launch-first` with no last project asks for the folder: a cancel exits 0 with nothing started, a pick launches there and is remembered.
+- `launch-updated` (`--updated`, the installer restarting the app) opens the office on the last project and no terminal.
+- `launch-one-window` (default mode): every start takes the single-instance lock before anything else, so with the office open a double-click only brings it to the front, with no dialog and no terminal. Switch projects with a click on the project name (`multi-project.md`).
 
 ## How to get to it (user POV)
 
@@ -28,7 +32,7 @@ Preconditions:
 
 ## Gotchas
 
-- `--launch` without `--project` opens a modal folder dialog that blocks the run, so the driver refuses it. The dialog path is not covered.
+- The driver refuses `--launch` without `--project`. In isolated mode the app never shows the folder dialog: it reads the folder from `<dataDir>/pick-folder.txt`, and no file is a cancel. `e2e/m1-u3.spec.ts` covers the last project, the first start (cancel and pick) and `--updated` that way.
 - Never use `D cli` for a `--launch` that succeeds. The office stays open until the 60 s cap kills it. Use `D app`.
 - The fake terminal proves the exact plan, not what Windows Terminal, PowerShell or the IME do with it. Opening a real terminal is out of bounds for verify runs.
 - The seams (`PIXEL_OFFICE_TERMINAL`, `PIXEL_OFFICE_CLAUDE_CMD`, `PIXEL_OFFICE_NO_WT`) work only with `PIXEL_OFFICE_DATA_DIR` set. The driver strips every inherited `PIXEL_OFFICE_*` variable, so the plan always follows whether wt is really installed. The no-wt branch is covered only by `src/shared/launcher.test.ts` today.

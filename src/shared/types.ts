@@ -372,6 +372,17 @@ export interface CabinetViewDump {
   scrollTop: number;
 }
 
+/** A new version of the app (auto-update): main owns it, the renderer only shows it. */
+export type UpdateState =
+  | { phase: 'none' }
+  | { phase: 'available'; version: string }
+  | { phase: 'downloading'; version: string; percent: number }
+  | { phase: 'installing'; version: string }
+  | { phase: 'failed'; version: string; message: string };
+
+/** The update as the office shows it: the box stands while there is one, the banner until the player closes it. */
+export type UpdateDump = UpdateState & { bannerShown: boolean };
+
 export interface OfficeStateDump {
   player: { tile: Tile; facing: Facing; moving: boolean; frame: number };
   /** The five fixed creatures, then the subagents drawn, in arrival order. */
@@ -395,4 +406,5 @@ export interface OfficeStateDump {
   logView: LogViewDump | null;
   /** Null while closed. */
   cabinet: CabinetViewDump | null;
+  update: UpdateDump;
 }

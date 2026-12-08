@@ -1,4 +1,4 @@
-import type { CabinetListData, CabinetReadResult, ControllerId, ConversationMenuData, CustomSoundData, FindMeEntry, FindMeEvent, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot, OfficeStateDump, SwitchLaunchChoice } from '../shared/types.ts';
+import type { CabinetListData, CabinetReadResult, ControllerId, ConversationMenuData, CustomSoundData, FindMeEntry, FindMeEvent, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot, OfficeStateDump, SwitchLaunchChoice, UpdateState } from '../shared/types.ts';
 
 declare global {
   interface Window {
@@ -33,6 +33,14 @@ declare global {
       listCabinet(): Promise<CabinetListData>;
       /** One item by its id from `listCabinet`; plugin skills and anything else are refused. */
       readCabinetItem(id: string): Promise<CabinetReadResult>;
+      /** Main asks for a project folder and restarts the app there (a click on the project name); false: nothing changed. */
+      switchProject(): Promise<boolean>;
+      /** The new version on offer and how its update goes (main owns it). */
+      getUpdate(): Promise<UpdateState>;
+      /** Returns the unsubscribe function. */
+      onUpdate(listener: (state: UpdateState) => void): () => void;
+      /** Downloads and installs the version on offer; ignored unless one is offered or failed. */
+      startUpdate(): Promise<void>;
     };
   }
 }

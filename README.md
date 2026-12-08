@@ -5,8 +5,8 @@
 - 你自己是一個獨立角色，用方向鍵走動，走到模型面前就能看到它在做什麼。
 - 哪個模型額度用完，那隻生物就變紅。
 
-## 目前狀態（2026-12-07）
-M1～M6 已完成。
+## 目前狀態（2026-12-08）
+M1～M6 已完成；0.2.0 加上雙擊直接開上次的專案、點專案名稱換專案和自動更新。
 
 現在能做的事：
 - **額度顏色**：額度快用完時變黃，用完時變紅並倒數重置時間；資料太舊時變灰。
@@ -20,8 +20,10 @@ M1～M6 已完成。
 - **閒置**：沒事做 20 秒後，角色會在座位上打瞌睡，或走到茶水間。有新工作時會回到座位。
 - **子代理**：每個子代理都是自己的角色，從門口進來坐客座（滿了就在旁邊等），坐下後桌上的螢幕才會亮。做完後先來跟你說「做完了！」，再從門口離開。
 - **多個專案**：同時開好幾個專案時，畫面上方會列出所有專案。有兩個以上的專案在動時，忙碌的角色旁邊會標出它在做哪個專案。只要任一專案的 `.ai/STATE.md` 寫 Grok 額度用完，Grok 就會變紅。畫面上不會出現完整路徑或 STATE.md 的其他內容。
-- **自動驗證**：verify skill 會實際開起像素視窗、照劇本操作，證明上面這些功能都正常，一共 11 個劇本。
-- **Windows 安裝檔**：`npm run dist` 會產出安裝檔和免安裝版 `.exe`，App 名稱是 Pixel Office。安裝後雙擊圖示，選專案資料夾，就會在 Windows Terminal 開 Claude Code，同時開像素辦公室；辦公室開著時再雙擊一次，可以再開另一個專案。
+- **換專案**：點畫面上方的專案名稱，選另一個資料夾，App 會重新開啟到那個專案（在那裡開 Claude Code，辦公室也換過去）。按取消或選同一個資料夾則什麼都不變。
+- **自動更新**：開啟時（之後每 6 小時）到 GitHub Releases 看有沒有新版本。有的話，右下角出現「有新版本 x.y.z，點這裡更新」，辦公室門口左邊會出現一個發光的「新版本」禮物箱。點通知條、點箱子，或走到箱子旁按 Enter，就會下載、安裝到原本的資料夾並重新開啟，不會問任何資料夾。沒網路時不打擾你；下載失敗時通知條會說原因，再點一次可以重試；按 ✕ 可以關掉通知條（箱子還在）。
+- **自動驗證**：verify skill 會實際開起像素視窗、照劇本操作，證明上面這些功能都正常，一共 12 個劇本。
+- **Windows 安裝檔**：`npm run dist` 會產出安裝檔，App 名稱是 Pixel Office。安裝後雙擊圖示，第一次選專案資料夾，之後雙擊就直接開上次的專案：在 Windows Terminal 開 Claude Code，同時開像素辦公室。辦公室開著時再雙擊，只會把它帶到最前面。
 
 需求記在 [docs/request.md](docs/request.md)。
 
@@ -44,23 +46,26 @@ M1～M6 已完成。
 ## Run it
 ```sh
 npm install
-npm run launch   # 選專案資料夾，在 Windows Terminal 開 Claude Code，同時開像素視窗
+npm run launch   # 開上次的專案（第一次會問資料夾），在 Windows Terminal 開 Claude Code，同時開像素視窗
 npm start        # 只開像素視窗（要先 npm run build）
 npm test         # 單元測試
 npm run e2e      # 建置後跑 Playwright 端對端測試
 ```
-`npm run launch -- --project <資料夾>` 可以跳過選資料夾的對話框。上次選的資料夾記在 Electron userData 的 `launcher.json`。
+`npm run launch -- --project <資料夾>` 指定專案資料夾。上次的資料夾記在 Electron userData 的 `launcher.json`，沒給 `--project` 時就開它，只有第一次（或那個資料夾不見了）才會跳出選資料夾的對話框。
 
 ## 安裝版（Windows）
 ```sh
-npm run dist           # 先跑隱私掃描，再產出 release/Pixel-Office-Setup-<版本>.exe 和 release/Pixel-Office-Portable-<版本>.exe
+npm run dist           # 先跑隱私掃描，再產出 release/Pixel-Office-Setup-<版本>.exe、.blockmap 和 latest.yml（不上傳）
 npm run pack           # 只產出 release/win-unpacked（不包成安裝檔），測試用
 npm run e2e:packaged   # 打包後，對 release/win-unpacked 跑安裝版的端對端測試
 npm run privacy-scan   # 只跑發布前的隱私掃描
+node scripts/release.ts             # 發布前檢查（dry run，不上傳）
+node scripts/release.ts --confirm   # 真的發布到 GitHub Releases
 ```
-- **安裝檔**：裝在你自己的帳號下（不需要管理員），會建立開始功能表和桌面捷徑。雙擊後選專案資料夾，會開 Windows Terminal 跑 `claude`，同時開像素辦公室。選資料夾時按「取消」，只會把已經開著的辦公室帶到最前面。
-- **免安裝版**：每次執行都會解壓到暫存資料夾，關掉就刪除，所以**不能拿來接 hook**。要看即時活動請用安裝檔。
-- **沒有程式碼簽章**：第一次執行時，Windows SmartScreen 可能顯示「無法辨識的應用程式」，按「其他資訊」→「仍要執行」。
+- **安裝檔**：裝在你自己的帳號下（不需要管理員），會建立開始功能表和桌面捷徑。第一次雙擊時選專案資料夾，會開 Windows Terminal 跑 `claude`，同時開像素辦公室；之後雙擊就直接開上次的專案。第一次選資料夾時按「取消」就什麼都不開。要換專案，點辦公室上方的專案名稱。
+- **更新**：新版本由 App 自己更新（見上面的「自動更新」），會裝回原本的資料夾，hook 的路徑不變。從 0.1.0 升級時，0.1.0 還沒有更新功能，要手動執行一次 0.2.0 的安裝檔：選資料夾那一頁會預填原本的資料夾，保留它直接按下一步即可。更新時遇到問題，看 `%APPDATA%\claude-pixel-office\updater.log`。
+- **沒有程式碼簽章**：第一次執行時，Windows SmartScreen 可能顯示「無法辨識的應用程式」，按「其他資訊」→「仍要執行」。自動更新不驗證簽章，改用 `latest.yml` 裡的 sha512 確認下載的檔案完整。
+- **發布新版**：先把 `package.json` 的版本號加一，commit 並 push 到 `origin/main`，再執行 `node scripts/release.ts`。它會檢查工作區乾淨、`gh` 登入的帳號就是 `electron-builder.yml` 的 `publish.owner`、版本比 GitHub 上最新的大，接著跑 `npm run dist`（含隱私掃描），最後確認三個檔案都在。檢查都通過後，加 `--confirm` 才會用 `gh release create` 上傳。要用哪個 `gh` 帳號，由呼叫的人用 `GH_CONFIG_DIR` 環境變數指定。
 - **隱私掃描**：檢查要發布的檔案裡有沒有你的家目錄路徑、真實 email、金鑰樣式的字串，也檢查 commit 身分是否都是 GitHub 的 noreply 信箱。工作帳號之類不能出現的字，寫在 repo 根目錄的 `.privacy-denylist.txt`（一行一個，已被 gitignore，不會上傳），或設環境變數 `PIXEL_OFFICE_PRIVACY_DENYLIST`（逗號分隔）。全域 git 設定的 email 如果不是 noreply，會自動加進去。
 
 ## 接上 Claude Code（hook，手動安裝）

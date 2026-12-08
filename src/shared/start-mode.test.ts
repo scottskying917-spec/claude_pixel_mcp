@@ -14,6 +14,8 @@ describe('startMode (M6 D3)', () => {
   it('a packaged app with no mode flag launches: a double-click picks a project and opens Claude Code', () => {
     expect(startMode(argv(), true)).toBe('launch');
     expect(startMode(argv('--project', 'C:\\work\\alpha'), true)).toBe('launch');
+    // The installer restarts the app with --updated after an update: launch decides what that opens.
+    expect(startMode(argv('--updated'), true)).toBe('launch');
   });
 
   it('in development only --launch launches; anything else opens the office', () => {

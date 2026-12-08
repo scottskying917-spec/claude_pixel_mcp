@@ -19,7 +19,7 @@ Preconditions:
 
 - The baseline from the README holds.
 
-- **Healthy.** Run `D cli --name doctor --expect-code 0 -- --doctor`. stdout starts with `Pixel Office 0.1.0 doctor` and `mode: isolated`, shows five `[ok]` blocks whose `path:` lines start with the temp data dir (shown with `~`), and ends with `all sources ok`.
+- **Healthy.** Run `D cli --name doctor --expect-code 0 -- --doctor`. stdout starts with `Pixel Office 0.2.0 doctor` and `mode: isolated`, shows five `[ok]` blocks whose `path:` lines start with the temp data dir (shown with `~`), and ends with `all sources ok`.
 - **Missing data dir.** Run `D cli --name doctor-missing --missing-data-dir --expect-code 2 -- --doctor`. It shows exit code 2, empty stdout, and stderr `pixel-office: PIXEL_OFFICE_DATA_DIR does not exist: ~\...\missing`.
 - **Corrupt file.** Run `D cli --name doctor-corrupt --set "agy-usage.json={broken" --expect-code 0 -- --doctor`. The value has no inner quotes, so the command works as written in PowerShell, cmd and Git Bash. It shows `[warn] agyUsage` with a `not JSON` summary and `1 warning(s)`.
 - **Injected data.** Run `D cli --name emit --emit "quota --model neon --remaining 0" --emit "notify --model opus --summary done" --expect-code 0 -- --doctor`. The agyUsage summary reads `Neon/Hydrogen 0% remaining`, and the events summary reads `6 lines, 0 unparsable` with a last event of `Notification`.

@@ -4,7 +4,8 @@ Sessions from several projects share one office (M4 D7). A HUD on the top wall l
 
 ## Sub-features
 
-- `projects-hud`: `#project-hud` reads `專案：<names>` in `state().projects` order: the bound project first, even with no session, then each active session's project. It never takes the mouse or the focus.
+- `projects-hud`: `#project-hud` reads `專案：<names>` in `state().projects` order: the bound project first, even with no session, then each active session's project. It never takes the focus.
+- `projects-switch`: a click on `#project-hud` (pointer cursor, its border lights on hover, title `點這裡換專案資料夾`) asks for a folder, the bound one first, remembers it in `launcher.json`, and restarts the app with `--launch --project <folder>`: Claude Code opens there and the office is bound to it. A cancel, the same folder, a click while the menu, the log or the cabinet is open, or one while an update downloads or installs change nothing. In isolated mode the dialog reads `<dataDir>/pick-folder.txt` (no file: a cancel) and the restart appends its arguments to `<dataDir>/relaunches.jsonl` instead of quitting; `e2e/m7-project-switch.spec.ts` covers it.
 - `projects-tags`: with two or more projects active, each busy creature with a project shows `#label-layer .project-label`, beside its head and below the top of the head. One project, or idle creatures: no tags.
 - `projects-card`: each card shows `專案：<its project>`.
 - `projects-grok`: Grok turns red when any watched project's STATE.md 額度 block says Grok is out; `projects[].grokExhausted` marks which one.

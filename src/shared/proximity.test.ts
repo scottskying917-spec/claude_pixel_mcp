@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { OFFICE_HEIGHT, OFFICE_ROWS, OFFICE_WIDTH, parseOffice, tileAt } from './office.ts';
-import { findNearbyWorkingCreature, inspectPopup, isAdjacentToCabinet, isAdjacentToFile, isAdjacentToTerminal } from './proximity.ts';
+import { findNearbyWorkingCreature, inspectPopup, isAdjacentToCabinet, isAdjacentToFile, isAdjacentToTerminal, isByUpdateBox } from './proximity.ts';
 import type { ActivityState, Facing, ModelId, Tile } from './types.ts';
 import { createWorld, type World } from './world.ts';
 
@@ -115,6 +115,18 @@ describe('inspectPopup', () => {
     sonnet.history = [{ ts: '2026-12-04T00:55:00Z', summary: 'only', outcome: 'done' }];
     inspectPopup(office, world, T0)!.history.pop();
     expect(sonnet.history).toHaveLength(1);
+  });
+});
+
+describe('isByUpdateBox', () => {
+  const { x, y } = office.updateBox;
+
+  it('is true next to the box, and on it (the box can show up under a player standing there)', () => {
+    for (const tile of [{ x, y: y - 1 }, { x: x - 1, y }, { x: x + 1, y }, { x, y }]) expect(isByUpdateBox(office, tile), JSON.stringify(tile)).toBe(true);
+  });
+
+  it('is false diagonally, two tiles away, and at spawn', () => {
+    for (const tile of [{ x: x - 1, y: y - 1 }, { x: x + 1, y: y - 1 }, { x, y: y - 2 }, { x: x + 2, y }, office.spawn]) expect(isByUpdateBox(office, tile), JSON.stringify(tile)).toBe(false);
   });
 });
 

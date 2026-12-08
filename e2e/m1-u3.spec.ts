@@ -87,3 +87,55 @@ test('--launch --project with a missing folder exits 2 and starts nothing', () =
   expect(existsSync(record)).toBe(false);
   expect(existsSync(join(dataDir, 'electron-user-data', 'launcher.json'))).toBe(false);
 });
+
+/** Writes the isolated userData's launcher.json, as an earlier launch would have. */
+const rememberLast = (folder: string) => {
+  mkdirSync(join(dataDir, 'electron-user-data'), { recursive: true });
+  writeFileSync(join(dataDir, 'electron-user-data', 'launcher.json'), JSON.stringify({ lastProject: folder }));
+};
+const titles = () => app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.getTitle()));
+
+test('--launch with no --project opens the last project straight away: no folder dialog, Claude Code there', async () => {
+  const project = join(dir, 'alpha');
+  mkdirSync(project);
+  rememberLast(project);
+  // No pick-folder.txt: had it asked, the isolated stand-in for the dialog would have cancelled and quit.
+  app = await electron.launch({ args: ['.', '--launch'], cwd: ROOT, env: env as Record<string, string> });
+  const page = await app.firstWindow();
+  await page.waitForLoadState('domcontentloaded');
+  expect(await titles()).toEqual(['Pixel Office: alpha']);
+  await expect.poll(() => existsSync(record)).toBe(true);
+  expect(JSON.parse(readFileSync(record, 'utf8')).cwd).toBe(project);
+});
+
+test('--launch --updated (the installer restarting the app after an update) reopens the office on the last project, with no second Claude Code', async () => {
+  const project = join(dir, 'alpha');
+  mkdirSync(project);
+  rememberLast(project);
+  app = await electron.launch({ args: ['.', '--launch', '--updated'], cwd: ROOT, env: env as Record<string, string> });
+  const page = await app.firstWindow();
+  await page.waitForFunction(() => window.__pixelOffice !== undefined && window.__pixelOffice.state().snapshotSeq > 0);
+  expect(await titles()).toEqual(['Pixel Office: alpha']);
+  expect(existsSync(record)).toBe(false);
+});
+
+test('the first --launch asks for the folder: a cancel quits with nothing started, a pick opens Claude Code there and is remembered', async () => {
+  await test.step('cancel (no pick-folder.txt): exit 0, no terminal, nothing remembered', () => {
+    const r = spawnSync(ELECTRON, ['.', '--launch'], { cwd: ROOT, env, encoding: 'utf8', timeout: 60_000 });
+    expect(r.status, r.stderr).toBe(0);
+    expect(existsSync(record)).toBe(false);
+    expect(existsSync(join(dataDir, 'electron-user-data', 'launcher.json'))).toBe(false);
+  });
+
+  await test.step('a pick: the terminal opens in that folder, and launcher.json remembers it', async () => {
+    const project = join(dir, 'picked');
+    mkdirSync(project);
+    writeFileSync(join(dataDir, 'pick-folder.txt'), project);
+    app = await electron.launch({ args: ['.', '--launch'], cwd: ROOT, env: env as Record<string, string> });
+    await (await app.firstWindow()).waitForLoadState('domcontentloaded');
+    expect(await titles()).toEqual(['Pixel Office: picked']);
+    await expect.poll(() => existsSync(record)).toBe(true);
+    expect(JSON.parse(readFileSync(record, 'utf8')).cwd).toBe(project);
+    expect(JSON.parse(readFileSync(join(dataDir, 'electron-user-data', 'launcher.json'), 'utf8'))).toEqual({ lastProject: project });
+  });
+});

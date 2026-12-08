@@ -34,8 +34,6 @@ export function hookSnippet(command: string, args: readonly string[]): HookSnipp
 
 /**
  * The installed app runs the hook itself, `<exe> --hook` (M6 D4): it may have no node, and Claude Code's command
- * hook cannot set ELECTRON_RUN_AS_NODE. A portable build gets none: its exe lives in a temp folder that goes away.
+ * hook cannot set ELECTRON_RUN_AS_NODE.
  */
-export function packagedHookSnippet(execPath: string, portable: boolean): HookSnippet | null {
-  return portable ? null : hookSnippet(execPath, ['--hook']);
-}
+export const packagedHookSnippet = (execPath: string): HookSnippet => hookSnippet(execPath, ['--hook']);

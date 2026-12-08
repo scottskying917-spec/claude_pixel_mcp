@@ -1,6 +1,6 @@
 // Sandboxed preloads cannot load ES modules, so this file compiles to CommonJS (index.cjs).
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
-import type { CabinetListData, CabinetReadResult, ControllerId, ConversationMenuData, CustomSoundData, FindMeEntry, FindMeEvent, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot, SwitchLaunchChoice } from '../shared/types.ts';
+import type { CabinetListData, CabinetReadResult, ControllerId, ConversationMenuData, CustomSoundData, FindMeEntry, FindMeEvent, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot, SwitchLaunchChoice, UpdateState } from '../shared/types.ts';
 
 // The native window's focus, owned by the main process. Playwright's focus emulation keeps
 // `document.hasFocus()` true even when another window has focus, so the page cannot ask the DOM.
@@ -45,4 +45,16 @@ contextBridge.exposeInMainWorld('pixelApi', {
   listCabinet: (): Promise<CabinetListData> => ipcRenderer.invoke('cabinet:list'),
   /** By an id from `listCabinet` only; main refuses anything else. */
   readCabinetItem: (id: string): Promise<CabinetReadResult> => ipcRenderer.invoke('cabinet:read', id),
+  /** A click on the project name: main asks for the folder and restarts the app there. Resolves whether it switched. */
+  switchProject: (): Promise<boolean> => ipcRenderer.invoke('project:switch'),
+  /** The new version on offer and how its update goes; main owns it. */
+  getUpdate: (): Promise<UpdateState> => ipcRenderer.invoke('update:get'),
+  /** Returns the unsubscribe function. */
+  onUpdate(listener: (state: UpdateState) => void): () => void {
+    const relay = (_event: IpcRendererEvent, state: UpdateState) => listener(state);
+    ipcRenderer.on('office:update', relay);
+    return () => ipcRenderer.removeListener('office:update', relay);
+  },
+  /** Downloads and installs the version on offer; main ignores it unless one is offered or failed. */
+  startUpdate: (): Promise<void> => ipcRenderer.invoke('update:start'),
 });

@@ -1,6 +1,6 @@
 import * as Phaser from 'phaser';
 import { TILES, TILE_SIZE, type Office } from '../shared/office.ts';
-import { inspectPopup, isAdjacentToCabinet, isAdjacentToFile, isAdjacentToTerminal } from '../shared/proximity.ts';
+import { inspectPopup, isAdjacentToCabinet, isAdjacentToFile, isAdjacentToTerminal, isByUpdateBox } from '../shared/proximity.ts';
 import type { CreatureKey, Facing, Tile } from '../shared/types.ts';
 import { createIdle } from '../shared/idle.ts';
 import { idleRng, type IdleSettings } from '../shared/idle-settings.ts';
@@ -14,7 +14,7 @@ import { opensLog, type FindMeLogView } from './find-me-log-view.ts';
 import { headsBackForNewWork, speechOf, type SeenActivity } from './find-me.ts';
 import type { InspectPopup } from './inspect-popup.ts';
 import { parseManifest } from '../shared/manifest.ts';
-import { opensMenu, type KeyInput, type ModelSwitchMenu } from './model-switch-menu.ts';
+import { hasModifier, isConfirm, opensMenu, type KeyInput, type ModelSwitchMenu } from './model-switch-menu.ts';
 import { creatureBadge, projectLabel } from './visuals.ts';
 
 const TILE_CHARS = Object.keys(TILES);
@@ -51,6 +51,27 @@ const TERMINAL_ART = [
 ];
 const TERMINAL_PALETTE: Readonly<Record<string, string>> = { '.': cssColor(TILES['.'].color), k: '#23212e', c: '#5ee8f0', b: '#1f7f8c', w: '#f4ecd8' };
 
+/** The new version, a gift box with a red ribbon and bow, drawn over the floor ('.' stays clear) while one waits. */
+const UPDATE_BOX_ART = [
+  '................',
+  '....kkk..kkk....',
+  '...krrrkkrrrk...',
+  '....kkrrrrkk....',
+  '.kkkkkkrrkkkkkk.',
+  '.kyyyyyrryyyyyk.',
+  '.kyyyyyrryyyyyk.',
+  '.kkkkkkrrkkkkkk.',
+  '..kwoooorrooook.',
+  '..kwoooorrooook.',
+  '..kwoooorrooook.',
+  '..kwoooorrooook.',
+  '..kooooorrooook.',
+  '..kooooorrooook.',
+  '..kkkkkkkkkkkkk.',
+  '................',
+];
+const UPDATE_BOX_PALETTE: Readonly<Record<string, string>> = { k: '#23212e', y: '#ffe066', o: '#e0a030', w: '#fff3b0', r: '#e05050' };
+
 export interface OfficeSceneParts {
   office: Office;
   world: World;
@@ -70,12 +91,15 @@ export interface OfficeSceneParts {
   speechLayer: HTMLElement;
   /** Runs once the office is drawn and listens for keys. */
   onReady: () => void;
+  /** A click on the update box, or Enter or Space next to it, while it stands. */
+  onUpdateBox: () => void;
 }
 
 export class OfficeScene extends Phaser.Scene {
   private readonly office: Office;
   private readonly world: World;
   private readonly onReady: () => void;
+  private readonly onUpdateBox: () => void;
   private readonly popup: InspectPopup;
   private readonly menu: ModelSwitchMenu;
   private readonly log: FindMeLogView;
@@ -96,13 +120,16 @@ export class OfficeScene extends Phaser.Scene {
   /** A tap that arrived between frames, so a quick press still steps once. */
   private queued: Facing | null = null;
   private player!: Phaser.GameObjects.Sprite;
+  /** The update box and its pulsing glow, shown while `world.update` has a version. */
+  private updateBox!: Phaser.GameObjects.Image;
+  private updateGlow!: Phaser.GameObjects.Arc;
   /**
    * Phaser replays every key event of the current frame each time another one arrives, so a quick burst of
    * presses hands us the same event more than once. Walking shrugs that off; a menu cursor or a toggle does not.
    */
   private readonly seenKeys = new WeakSet<KeyboardEvent>();
 
-  constructor({ office, world, popup, menu, log, cabinet, visits, idle, names, labelLayer, speechLayer, onReady }: OfficeSceneParts) {
+  constructor({ office, world, popup, menu, log, cabinet, visits, idle, names, labelLayer, speechLayer, onReady, onUpdateBox }: OfficeSceneParts) {
     super('office');
     this.office = office;
     this.world = world;
@@ -118,6 +145,7 @@ export class OfficeScene extends Phaser.Scene {
     this.labelLayer = labelLayer;
     this.speechLayer = speechLayer;
     this.onReady = onReady;
+    this.onUpdateBox = onUpdateBox;
   }
 
   preload(): void {
@@ -139,6 +167,7 @@ export class OfficeScene extends Phaser.Scene {
       const { x, y } = tileToPixel(seat);
       drawMonitor(this.add.graphics().setDepth(y + TILE_SIZE - 1), 'off', x, y);
     }
+    this.createUpdateBox();
     this.matchOverlays();
     this.player = this.addActor('player', this.world.player.tile, this.world.player.facing);
 
@@ -155,18 +184,20 @@ export class OfficeScene extends Phaser.Scene {
       if (opensMenu(event, !player.moving && isAdjacentToTerminal(this.office, player.tile))) return this.openWindow(this.menu);
       if (opensLog(event, !player.moving && isAdjacentToFile(this.office, player.tile))) return this.openWindow(this.log);
       if (opensCabinet(event, !player.moving && isAdjacentToCabinet(this.office, player.tile))) return this.openWindow(this.cabinet);
+      if (isConfirm(event) && !event.repeat && !hasModifier(event) && !player.moving && this.updateBoxStands() && isByUpdateBox(this.office, player.tile)) return this.onUpdateBox();
       const facing = KEY_FACING[event.key];
       // Ctrl/Alt/Win + arrow belong to the OS (window snapping, etc.), and their keyup may never reach us.
       if (!facing || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
       this.held = [...this.held.filter((f) => f !== facing), facing];
       this.queued = facing;
     });
-    // A left click on the file icon opens the log too (D9), but only in the focused window with nothing else open.
+    // A left click on the file icon opens the log too (D9), and one on the update box starts the update, but only in the
+    // focused window with nothing else open.
     this.input.on(Phaser.Input.Events.POINTER_DOWN, (pointer: Phaser.Input.Pointer) => {
-      if (pointer.button !== 0) return;
+      if (pointer.button !== 0 || !window.pixelApi.isWindowFocused() || this.openOne()) return;
       const tile = { x: Math.floor(pointer.worldX / TILE_SIZE), y: Math.floor(pointer.worldY / TILE_SIZE) };
-      if (!sameTile(tile, this.office.file) || !window.pixelApi.isWindowFocused() || this.openOne()) return;
-      this.openWindow(this.log);
+      if (sameTile(tile, this.office.file)) this.openWindow(this.log);
+      else if (sameTile(tile, this.office.updateBox) && this.updateBoxStands()) this.onUpdateBox();
     });
     keyboard.on('keyup', (event: KeyboardEvent) => {
       this.held = this.held.filter((f) => f !== KEY_FACING[event.key]);
@@ -185,6 +216,9 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   update(_time: number, delta: number): void {
+    const stands = this.updateBoxStands();
+    this.updateBox.setVisible(stands);
+    this.updateGlow.setVisible(stands);
     this.moveCreatures();
     this.showStatus(delta);
     const player = this.world.player;
@@ -200,6 +234,33 @@ export class OfficeScene extends Phaser.Scene {
   /** The window that is open, if any. */
   private openOne(): SceneWindow | undefined {
     return this.windows.find((w) => w.isOpen);
+  }
+
+  private updateBoxStands(): boolean {
+    return this.world.update.phase !== 'none';
+  }
+
+  /** Draws the update box and a glow that pulses behind it, both hidden until a version is on offer. */
+  private createUpdateBox(): void {
+    const texture = this.textures.createCanvas('update_box', TILE_SIZE, TILE_SIZE)!;
+    UPDATE_BOX_ART.forEach((row, y) =>
+      [...row].forEach((px, x) => {
+        if (px === '.') return;
+        texture.context.fillStyle = UPDATE_BOX_PALETTE[px];
+        texture.context.fillRect(x, y, 1, 1);
+      }),
+    );
+    texture.refresh();
+    const { x, y } = tileToPixel(this.office.updateBox);
+    // Under anyone standing on the tile above (their depth is that tile's bottom), over the floor.
+    this.updateGlow = this.add.circle(x, y - TILE_SIZE / 2, TILE_SIZE * 0.75, 0xffe066).setBlendMode(Phaser.BlendModes.ADD).setDepth(y - TILE_SIZE - 1).setVisible(false);
+    this.updateBox = this.add.image(x, y, 'update_box').setOrigin(0.5, 1).setDepth(y).setVisible(false);
+    this.tweens.add({ targets: this.updateGlow, alpha: { from: 0.15, to: 0.7 }, scale: { from: 0.85, to: 1.15 }, duration: 700, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+  }
+
+  /** Whether the model switch menu, the log or the file cabinet is open: a click elsewhere waits for it to close. */
+  isWindowOpen(): boolean {
+    return this.openOne() !== undefined;
   }
 
   /** Opens the model switch menu from outside the keyboard (a banner or toast click, M5), unless a window is open. */

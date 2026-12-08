@@ -52,6 +52,13 @@ describe('parseOffice on the shipped map', () => {
   });
 });
 
+describe('parseOffice finds the update box', () => {
+  it('has it at (7,12), left of the walk from spawn to the door as the terminal is right of it: plain walkable floor until an update shows it', () => {
+    expect(office.updateBox).toEqual({ x: 7, y: 12 });
+    expect(tileAt(office, office.updateBox)).toMatchObject({ kind: 'update_box', solid: false, color: TILES['.'].color });
+  });
+});
+
 describe('parseOffice finds the file icon and the cabinet', () => {
   it('has the file icon at (15,1) and the cabinet right of it at (16,1) and (17,1), both solid', () => {
     expect(office.file).toEqual({ x: 15, y: 1 });
@@ -117,6 +124,8 @@ const ROUTES: Readonly<Record<string, readonly Tile[]>> = {
   'e2e m3-find-me follow': [t(9, 11), t(16, 11), t(13, 11)],
   'e2e m3-find-me log': [t(9, 11), t(15, 11), t(15, 2), t(15, 3)],
   'e2e m4-monitor-card': [t(9, 11), t(9, 6), t(14, 6), t(1, 6), t(1, 12), t(1, 2), t(18, 2)],
+  // With no update the m7 spec also steps onto the box's tile, which is then plain floor.
+  'e2e m7-update': [t(9, 11), t(7, 11)],
 };
 
 /** Every tile from the first corner on, one step at a time. */
@@ -131,8 +140,8 @@ function stepsOf(corners: readonly Tile[]): Tile[] {
 }
 
 describe('the routes the e2e specs and the verify journeys walk', () => {
-  it.each(Object.entries(ROUTES))('%s stays on walkable tiles, off every guest seat and waiting tile', (_, corners) => {
-    const taken = [...office.guestSeats, ...office.waitingTiles];
+  it.each(Object.entries(ROUTES))('%s stays on walkable tiles, off every guest seat, waiting tile and the update box', (_, corners) => {
+    const taken = [...office.guestSeats, ...office.waitingTiles, office.updateBox];
     for (const tile of stepsOf(corners)) {
       expect(tileAt(office, tile)?.solid, JSON.stringify(tile)).toBe(false);
       expect(taken.some((s) => same(s, tile)), JSON.stringify(tile)).toBe(false);
@@ -170,6 +179,8 @@ describe('parseOffice rejects bad maps', () => {
     ['two spawns', replaceAt(OFFICE_ROWS, 3, 8, '@')],
     ['no terminal', OFFICE_ROWS.map((row) => row.replace('T', '.'))],
     ['two terminals', replaceAt(OFFICE_ROWS, 3, 8, 'T')],
+    ['no update box', OFFICE_ROWS.map((row) => row.replace('b', '.'))],
+    ['two update boxes', replaceAt(OFFICE_ROWS, 3, 8, 'b')],
     ['no file icon', OFFICE_ROWS.map((row) => row.replace('f', '.'))],
     ['two file icons', replaceAt(OFFICE_ROWS, 3, 8, 'f')],
     ['no cabinet', OFFICE_ROWS.map((row) => row.replaceAll('C', '.'))],

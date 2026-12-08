@@ -60,6 +60,9 @@ const nextTo = (a: Tile, b: Tile) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y) =
 /** On one of the four tiles next to the terminal, where Enter or Space opens the model switch menu. */
 export const isAdjacentToTerminal = (office: Office, player: Tile): boolean => nextTo(player, office.terminal);
 
+/** Next to the update box or on it (it may show up under the player), where Enter or Space starts the update. */
+export const isByUpdateBox = (office: Office, player: Tile): boolean => Math.abs(player.x - office.updateBox.x) + Math.abs(player.y - office.updateBox.y) <= 1;
+
 /** Next to the file icon, where Enter or Space opens the AI 找我 log. */
 export const isAdjacentToFile = (office: Office, player: Tile): boolean => nextTo(player, office.file);
 

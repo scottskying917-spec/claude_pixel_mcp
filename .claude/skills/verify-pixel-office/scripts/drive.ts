@@ -51,6 +51,8 @@ const IDLE_MS = 1500;
 const IDLE_SEED = 6;
 /** The `multi-project` journey binds its first project, a folder it makes in the data dir. */
 const MULTI_PROJECT_ARGS = '-- --project "{tmp}/data/alpha"';
+/** The `auto-update` journey's stand-in for GitHub Releases: a version on offer whose first download fails. */
+const AUTO_UPDATE_ARGS = `--set 'fake-update.json={"version":"0.2.1","failDownloads":1}'`;
 const USAGE = `usage:
   ${SKILL} app (--journey <name> | --do "<action> ...") [setup] [-- <app args>]
   ${SKILL} cli [setup] [--expect-code N] -- <app args>
@@ -64,6 +66,7 @@ journeys: player-move  quota-red  live-activity  inspect-card  find-me  file-cab
           model-switch   (needs a project: --mkdir "switch project; demo" -- --project "{tmp}/switch project; demo")
           idle           (needs --idle-ms ${IDLE_MS} --idle-seed ${IDLE_SEED})
           multi-project  (needs alpha bound: ${MULTI_PROJECT_ARGS})
+          auto-update    (needs a fake update: ${AUTO_UPDATE_ARGS})
 --do and --emit split their text like a shell: quotes group words, e.g. --do 'emit:"quota --model neon --remaining 5"'.
 App args may use {tmp} (this run's scratch dir) and {evidence} (its evidence dir).`;
 
@@ -1655,6 +1658,70 @@ async function multiProject(s: Session): Promise<void> {
   await quiet(s);
 }
 
+/**
+ * A new version from the isolated fake: the banner and the glowing box with its label, the box in the way, a click on
+ * the banner whose download fails and says so, ✕ closing the banner, then Enter by the box: the progress, and the
+ * record of the silent install that would restart the app. No network, and no installer runs.
+ */
+async function autoUpdate(s: Session): Promise<void> {
+  const { press, waitState, shot, tile, walkTo } = stepsFor(s);
+  const office = parseOffice(OFFICE_ROWS);
+  const box = office.updateBox;
+  const offered = (() => {
+    try {
+      return JSON.parse(readFileSync(join(s.scratch.dataDir, 'fake-update.json'), 'utf8')) as { version?: unknown; failDownloads?: unknown };
+    } catch {
+      return null;
+    }
+  })();
+  if (typeof offered?.version !== 'string' || typeof offered.failDownloads !== 'number' || offered.failDownloads < 1) {
+    throw new Error(`auto-update needs a fake update whose first download fails: ${SKILL} app --journey auto-update ${AUTO_UPDATE_ARGS}`);
+  }
+  const version = offered.version;
+  const record = join(s.scratch.dataDir, 'update-install.json');
+  const ui = () =>
+    s.page.evaluate(() => {
+      const banner = document.getElementById('update-banner')!;
+      return { bannerHidden: banner.hidden, text: banner.querySelector('.text')!.textContent ?? '', pointer: getComputedStyle(banner).pointerEvents, labelHidden: document.getElementById('update-box-label')!.hidden };
+    });
+  /** The close-up: the box and its glow with a tile of floor around, and its label on the wall below. */
+  const boxClip = { x: (box.x - 1) * ROW, y: (box.y - 1) * ROW, width: 3 * ROW, height: 3 * ROW };
+
+  await waitState('update.phase=available');
+  const offer = await ui();
+  check(s, `the banner offers ${version} at the bottom right and takes a click; the box stands with its 「新版本」 label`, !offer.bannerHidden && offer.text === `有新版本 ${version}，點這裡更新` && offer.pointer === 'auto' && !offer.labelHidden, offer);
+  await shot('offer');
+  await shot('box-closeup', boxClip);
+
+  await walkTo('ArrowLeft', 'x', box.x);
+  const blocked = await press('ArrowDown');
+  check(s, 'the box is in the way: a step down onto it only turns the player', sameTile(blocked.after.player.tile, { x: box.x, y: box.y - 1 }) && blocked.after.player.facing === 'down', blocked.after.player);
+
+  await s.page.locator('#update-banner').click();
+  await waitState('update.phase=downloading');
+  await shot('downloading');
+  await waitState('update.phase=failed');
+  const failed = await ui();
+  check(s, 'the first download fails: the banner says so in plain words and offers a retry, and nothing is installed', failed.text === '更新失敗：下載沒有完成，點這裡再試一次' && failed.pointer === 'auto' && !existsSync(record), { ...failed, installed: existsSync(record) });
+  await shot('failed');
+
+  await s.page.locator('#update-banner .close').click();
+  await waitState('update.bannerShown=false');
+  const closed = await ui();
+  check(s, '✕ closes the banner, and the box stays', closed.bannerHidden && !closed.labelHidden && (await readState(s)).update.phase === 'failed', closed);
+
+  check(s, 'the player stands right above the box, facing it', sameTile(await tile(), { x: box.x, y: box.y - 1 }), await tile());
+  await press('Enter');
+  await waitState('update.phase=downloading');
+  await waitState('update.phase=installing');
+  const installing = await ui();
+  check(s, 'Enter by the box retries: the banner shows the install, and no longer takes a click', !installing.bannerHidden && installing.text === '正在安裝，辦公室會自動重新開啟' && installing.pointer === 'none', installing);
+  const written = await until(s, async () => (existsSync(record) ? (JSON.parse(readFileSync(record, 'utf8')) as unknown) : null), (v) => v !== null);
+  check(s, 'the install that would run: this version, silent, and the app restarted after', show(written) === show({ version, silent: true, runAfter: true }), written);
+  await shot('installing');
+  await quiet(s);
+}
+
 const JOURNEYS: Record<string, (s: Session) => Promise<void>> = {
   'player-move': playerMove,
   'quota-red': quotaRed,
@@ -1667,6 +1734,7 @@ const JOURNEYS: Record<string, (s: Session) => Promise<void>> = {
   idle,
   subagents,
   'multi-project': multiProject,
+  'auto-update': autoUpdate,
 };
 
 // ---- Main --------------------------------------------------------------------------------------

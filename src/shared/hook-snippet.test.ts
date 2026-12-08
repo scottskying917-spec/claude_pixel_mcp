@@ -24,12 +24,8 @@ describe('packagedHookSnippet (M6)', () => {
   const EXE = 'C:\\Users\\demo\\AppData\\Local\\Programs\\Pixel Office\\Pixel Office.exe';
 
   it('runs the installed app itself with --hook: no node, no script path, no shell', () => {
-    const snippet = packagedHookSnippet(EXE, false)!;
+    const snippet = packagedHookSnippet(EXE);
     expect(snippet).toEqual(hookSnippet(EXE, ['--hook']));
     expect(snippet.hooks.Stop[0].hooks[0]).toMatchObject({ command: EXE, args: ['--hook'], async: true });
-  });
-
-  it('gives none for a portable build, whose exe lives in a temp folder that goes away', () => {
-    expect(packagedHookSnippet(EXE, true)).toBeNull();
   });
 });
