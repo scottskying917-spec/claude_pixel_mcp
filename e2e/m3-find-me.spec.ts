@@ -121,7 +121,7 @@ test("M3-U3 an Opus Stop: Opus walks over and says 找你！, with the banner, a
   hook(stop([], 'session-live'));
 
   await test.step('the banner shows the name and the plain summary at the bottom right, never focused or clicked', async () => {
-    await expect.poll(async () => (await state()).banner).toEqual({ model: 'opus', summary: '這輪做完了', offersSwitch: false });
+    await expect.poll(async () => (await state()).banner).toEqual({ model: 'opus', summary: '這輪做完了', offersSwitch: false, offersWorkflow: false });
     await expect(banner()).toBeVisible();
     await expect(banner()).toHaveText(`${nameOf('opus')}：這輪做完了`);
     expect(await banner().evaluate((el) => [getComputedStyle(el).pointerEvents, document.activeElement === el, el.children.length])).toEqual(['none', false, 0]);

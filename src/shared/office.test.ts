@@ -70,6 +70,17 @@ describe('parseOffice finds the file icon and the cabinet', () => {
   });
 });
 
+describe('parseOffice finds the workflow board (M8 D9)', () => {
+  it('stands on the wall at (9,1) and (10,1), solid, straight above the spawn', () => {
+    expect(office.board).toEqual([
+      { x: 9, y: 1 },
+      { x: 10, y: 1 },
+    ]);
+    for (const tile of office.board) expect(tileAt(office, tile)).toMatchObject({ kind: 'board', solid: true });
+    expect(office.board[0].x).toBe(office.spawn.x);
+  });
+});
+
 const t = (x: number, y: number): Tile => ({ x, y });
 const same = (a: Tile, b: Tile) => a.x === b.x && a.y === b.y;
 const around = (tile: Tile) => [t(tile.x, tile.y - 1), t(tile.x - 1, tile.y), t(tile.x + 1, tile.y), t(tile.x, tile.y + 1)];
@@ -126,6 +137,8 @@ const ROUTES: Readonly<Record<string, readonly Tile[]>> = {
   'e2e m4-monitor-card': [t(9, 11), t(9, 6), t(14, 6), t(1, 6), t(1, 12), t(1, 2), t(18, 2)],
   // With no update the m7 spec also steps onto the box's tile, which is then plain floor.
   'e2e m7-update': [t(9, 11), t(7, 11)],
+  'journey workflow-board': [t(9, 11), t(9, 2)],
+  'e2e m8-workflow-board': [t(9, 11), t(9, 2)],
 };
 
 /** Every tile from the first corner on, one step at a time. */
@@ -184,6 +197,7 @@ describe('parseOffice rejects bad maps', () => {
     ['no file icon', OFFICE_ROWS.map((row) => row.replace('f', '.'))],
     ['two file icons', replaceAt(OFFICE_ROWS, 3, 8, 'f')],
     ['no cabinet', OFFICE_ROWS.map((row) => row.replaceAll('C', '.'))],
+    ['no workflow board', OFFICE_ROWS.map((row) => row.replaceAll('W', '.'))],
     ['no door', OFFICE_ROWS.map((row) => row.replaceAll('d', '#'))],
   ])('%s', (_, rows) => {
     expect(() => parseOffice(rows)).toThrow(OfficeMapError);

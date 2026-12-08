@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { OFFICE_HEIGHT, OFFICE_ROWS, OFFICE_WIDTH, parseOffice, tileAt } from './office.ts';
-import { findNearbyWorkingCreature, inspectPopup, isAdjacentToCabinet, isAdjacentToFile, isAdjacentToTerminal, isByUpdateBox } from './proximity.ts';
+import { findNearbyWorkingCreature, inspectPopup, isAdjacentToBoard, isAdjacentToCabinet, isAdjacentToFile, isAdjacentToTerminal, isByUpdateBox } from './proximity.ts';
 import type { ActivityState, Facing, ModelId, Tile } from './types.ts';
 import { createWorld, type World } from './world.ts';
 
@@ -164,6 +164,21 @@ describe('isAdjacentToFile and isAdjacentToCabinet', () => {
       for (let x = 0; x < OFFICE_WIDTH; x++) {
         if (tileAt(office, t(x, y))?.solid) continue;
         expect(isAdjacentToFile(office, t(x, y)) && isAdjacentToCabinet(office, t(x, y)), `${x},${y}`).toBe(false);
+      }
+    }
+  });
+});
+
+describe('isAdjacentToBoard (M8)', () => {
+  const t = (x: number, y: number) => ({ x, y });
+
+  it('the board opens from the floor below either half and from its sides, never from the file icon or cabinet', () => {
+    for (const tile of [t(9, 2), t(10, 2), t(8, 1), t(11, 1)]) expect(isAdjacentToBoard(office, tile), JSON.stringify(tile)).toBe(true);
+    for (const tile of [t(8, 2), t(11, 2), t(9, 3), office.spawn]) expect(isAdjacentToBoard(office, tile), JSON.stringify(tile)).toBe(false);
+    for (let y = 0; y < OFFICE_HEIGHT; y++) {
+      for (let x = 0; x < OFFICE_WIDTH; x++) {
+        if (!isAdjacentToBoard(office, t(x, y))) continue;
+        expect(isAdjacentToFile(office, t(x, y)) || isAdjacentToCabinet(office, t(x, y)) || isAdjacentToTerminal(office, t(x, y)), `${x},${y}`).toBe(false);
       }
     }
   });

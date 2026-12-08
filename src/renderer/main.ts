@@ -1,6 +1,7 @@
 import * as Phaser from 'phaser';
 import { idleSettings } from '../shared/idle-settings.ts';
 import { opensModelMenu } from '../shared/model-switch.ts';
+import { opensWorkflowBoard } from '../shared/workflow.ts';
 import { OFFICE_ROWS, TILE_SIZE, parseOffice } from '../shared/office.ts';
 import type { FindMeEvent, ModelId, OfficeSnapshot, UpdateState } from '../shared/types.ts';
 import { bannerShown, updateBannerText, updateStartable } from '../shared/update.ts';
@@ -13,6 +14,7 @@ import { InspectPopup } from './inspect-popup.ts';
 import { ModelSwitchMenu, renderLines, renderMenu } from './model-switch-menu.ts';
 import { OfficeScene } from './office-scene.ts';
 import { projectHud } from './visuals.ts';
+import { WorkflowBoard, boardLines } from './workflow-board.ts';
 
 const ZOOM = 3;
 /** Synthesized by scripts/build-sfx.ts and served from assets/. */
@@ -53,6 +55,22 @@ const cabinetEl = document.getElementById('file-cabinet')!;
 const cabinet: FileCabinet = new FileCabinet(window.pixelApi, (state) => {
   renderLines(cabinetEl, cabinetLines(state));
   world.cabinet = cabinet.dump();
+});
+
+const boardEl = document.getElementById('workflow-board')!;
+const board: WorkflowBoard = new WorkflowBoard(window.pixelApi, (state) => {
+  renderLines(boardEl, boardLines(state));
+  world.workflowBoard = board.dump();
+});
+
+// The workflow last written (M8 D11): asked once, then followed. An answer that comes after a push is older than it.
+let workflowPushed = false;
+window.pixelApi.onWorkflow((status) => {
+  workflowPushed = true;
+  world.workflow = status;
+});
+void window.pixelApi.getWorkflowStatus().then((status) => {
+  if (!workflowPushed) world.workflow = status;
 });
 
 const updateEl = document.getElementById('update-banner')!;
@@ -107,11 +125,13 @@ let bannerTimer: number | undefined;
 
 /**
  * The in-window stand-in for the toast (D6): `<name>：<summary>` at the bottom right for BANNER_MS. For Opus running
- * out it adds a hint line and takes a click, which opens the model switch menu (M5); every other banner ignores the mouse.
+ * out it adds a hint line and takes a click, which opens the model switch menu (M5); for a workflow that ran out it takes
+ * a click that opens the workflow board (M8 D6); every other banner ignores the mouse.
  */
 function showBanner(event: FindMeEvent): void {
   const { model, summary } = event;
   const offersSwitch = opensModelMenu(event);
+  const offersWorkflow = opensWorkflowBoard(event);
   const text = document.createTextNode(`${nameOf(model)}：${summary}`);
   if (offersSwitch) {
     const hint = document.createElement('div');
@@ -121,9 +141,9 @@ function showBanner(event: FindMeEvent): void {
   } else {
     bannerEl.replaceChildren(text);
   }
-  bannerEl.classList.toggle('switch', offersSwitch);
+  bannerEl.classList.toggle('switch', offersSwitch || offersWorkflow);
   bannerEl.hidden = false;
-  world.banner = { model, summary, offersSwitch };
+  world.banner = { model, summary, offersSwitch, offersWorkflow };
   window.clearTimeout(bannerTimer);
   bannerTimer = window.setTimeout(() => {
     bannerEl.hidden = true;
@@ -191,6 +211,7 @@ const scene = new OfficeScene({
   menu,
   log,
   cabinet,
+  board,
   visits,
   idle: idleSettings(window.pixelApi.isolated, window.pixelApi.idleArgs),
   names,
@@ -203,12 +224,14 @@ const scene = new OfficeScene({
 // Opus running out: a click on its banner, or on its toast (main brings the office forward first), opens the menu.
 bannerEl.addEventListener('click', () => {
   if (world.banner?.offersSwitch) scene.openModelMenu();
+  else if (world.banner?.offersWorkflow) scene.openWorkflowBoard();
 });
 // The update banner sits over every window, but like the box it waits for an open one to close.
 updateEl.addEventListener('click', () => {
   if (!scene.isWindowOpen()) startUpdate();
 });
 window.pixelApi.onOpenModelMenu(() => scene.openModelMenu());
+window.pixelApi.onOpenWorkflowBoard(() => scene.openWorkflowBoard());
 // A click on the project name switches the project: main asks for the folder and restarts there. Not while a window is
 // open, nor while an update downloads or installs, which the restart would cut short.
 hudEl.addEventListener('click', () => {

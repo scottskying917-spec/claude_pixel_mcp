@@ -107,6 +107,17 @@ describe('emit quota', () => {
     expect(findAgyGroup(usage, 'Gemini 4 Neon')).toEqual(gemini);
   });
 
+  it('--window week sets the weekly window instead (M8): the Gemini group’s weekly bucket, Opus’s seven_day', () => {
+    expect(emit(['quota', '--model', 'neon', '--remaining', '5', '--window', 'week', '--resets-at', '2026-12-12T22:23:00Z']).code).toBe(0);
+    const group = findAgyGroup(parseAgyUsage(read('agy-usage.json')), 'Gemini 4 Neon')!;
+    expect(group.buckets.find((b) => b.window === 'weekly')).toMatchObject({ remaining_fraction: 0.05, reset_time: '2026-12-12T22:23:00Z' });
+    expect(group.buckets.find((b) => b.window === '5h')?.remaining_fraction).toBe(0.08);
+    expect(emit(['quota', '--model', 'opus', '--used', '96', '--window', 'week']).code).toBe(0);
+    expect(JSON.parse(read('statusline-state.json')).rate_limits.seven_day.used_percentage).toBe(96);
+    expect(emit(['quota', '--model', 'neon', '--remaining', '5', '--window', 'month']).code).toBe(2);
+    expect(emit(['quota', '--model', 'grok', '--remaining', '0', '--window', 'week']).code).toBe(2);
+  });
+
   it('agy-claude with no agy file writes a Claude group alone', () => {
     rmSync(join(dir, 'data', 'agy-usage.json'));
     expect(emit(['quota', '--model', 'agy-claude', '--used', '95']).code).toBe(0);

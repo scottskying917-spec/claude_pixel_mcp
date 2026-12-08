@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import type { CustomSoundMime } from './types.ts';
+import { RULES_FILE_NAME } from './workflow.ts';
 
 /** `package.json`'s `name`, which Electron uses for the `userData` folder (there is no `productName`). */
 export const APP_NAME = 'claude-pixel-office';
@@ -63,6 +64,13 @@ export interface DataPaths {
   findMeLog: string;
   /** Folder where optional custom sound (`find-me-sound.wav|mp3|ogg`) lives: dataDir in isolated mode, userData in default. */
   customSoundDir: string;
+  /** The workflow board's settings (M8), next to the app's other files. Not a doctor source. */
+  workflowFile: string;
+  /**
+   * The rules file the board writes for Claude Code (M8 D1): Claude Code's own rules folder in default mode, the data
+   * dir's `claude-rules` in isolated mode, so a test never writes the real `~/.claude`. Not a doctor source.
+   */
+  workflowRules: string;
 }
 
 /** Where each source lives. Pure: no fs access. Isolated mode never points outside `dataDir`. */
@@ -83,6 +91,8 @@ export function resolveDataPaths({ dataDir, homeDir, userDataDir, projectDir }: 
       claudeProjectsDir: join(dataDir, 'claude-projects'),
       findMeLog: join(dataDir, 'find-me.jsonl'),
       customSoundDir: dataDir,
+      workflowFile: join(dataDir, 'workflow.json'),
+      workflowRules: join(dataDir, 'claude-rules', RULES_FILE_NAME),
     };
   }
   return {
@@ -100,6 +110,8 @@ export function resolveDataPaths({ dataDir, homeDir, userDataDir, projectDir }: 
     claudeProjectsDir: join(homeDir, '.claude', 'projects'),
     findMeLog: join(userDataDir, 'find-me.jsonl'),
     customSoundDir: userDataDir,
+    workflowFile: join(userDataDir, 'workflow.json'),
+    workflowRules: join(homeDir, '.claude', 'rules', RULES_FILE_NAME),
   };
 }
 

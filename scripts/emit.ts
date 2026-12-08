@@ -25,7 +25,8 @@ import { redactText } from '../src/shared/redact.ts';
 import { AGENT_STATES, MODEL_IDS, type ModelId } from '../src/shared/types.ts';
 
 const USAGE = `usage: PIXEL_OFFICE_DATA_DIR=<dir> node scripts/emit.ts <command> ...
-  quota    --model opus|neon|hydrogen|agy-claude|grok (--used N | --remaining N) [--resets-at ISO] [--stale]
+  quota    --model opus|neon|hydrogen|agy-claude|grok (--used N | --remaining N) [--resets-at ISO] [--window 5h|week] [--stale]
+           --window week: the weekly window (opus: seven_day; the agy models: the group's weekly bucket); 5h by default
            agy-claude: agy's Claude group, which Opus reads while an agy model has taken over
            --stale: written an hour ago (opus: updated_at, the agy models: the file's mtime), so it reads as unknown
   activity --model <${MODEL_IDS.join('|')}> --state <${AGENT_STATES.join('|')}> --task "..." [--ts ISO]
@@ -34,6 +35,8 @@ const USAGE = `usage: PIXEL_OFFICE_DATA_DIR=<dir> node scripts/emit.ts <command>
   hook     [--ts ISO] < payload.json   (a raw Claude Code hook payload, converted and redacted like the real hook)`;
 
 const QUOTA_MODELS = ['opus', 'neon', 'hydrogen', 'agy-claude', 'grok'] as const;
+const QUOTA_WINDOWS = ['5h', 'week'] as const;
+type QuotaWindowArg = (typeof QUOTA_WINDOWS)[number];
 type QuotaModel = (typeof QUOTA_MODELS)[number];
 const HOUR_MS = 3_600_000;
 
@@ -84,27 +87,29 @@ function emitQuota(dataDir: string, values: Record<string, string | boolean | un
   const remaining = values.remaining !== undefined ? percent('remaining', values.remaining as string) : 100 - percent('used', values.used as string);
   const resetsAt = isoTime('resets-at', values['resets-at'] as string | undefined, new Date(now.getTime() + HOUR_MS));
   if (values.stale && model === 'grok') fail('--stale applies to opus and the agy models; Grok has no reading to go stale');
+  const window = values.window === undefined ? '5h' : oneOf('window', values.window as string, QUOTA_WINDOWS);
+  if (window === 'week' && model === 'grok') fail('--window applies to opus and the agy models; Grok has no window');
   const writtenAt = values.stale ? new Date(now.getTime() - HOUR_MS) : now;
-  const path = WRITE_QUOTA[model](dataDir, remaining, resetsAt, writtenAt);
+  const path = WRITE_QUOTA[model](dataDir, remaining, resetsAt, writtenAt, window);
   // agy-usage.json has no timestamp of its own: the office takes its mtime as the time agy was asked.
   if (values.stale) utimesSync(path, writtenAt, writtenAt);
   return path;
 }
 
-const WRITE_QUOTA: Readonly<Record<QuotaModel, (dataDir: string, remaining: number, resetsAt: Date, now: Date) => string>> = {
-  /** Claude statusline: used %, Unix-second reset, on the 5h window. */
-  opus(dataDir, remaining, resetsAt, now) {
+const WRITE_QUOTA: Readonly<Record<QuotaModel, (dataDir: string, remaining: number, resetsAt: Date, now: Date, window: QuotaWindowArg) => string>> = {
+  /** Claude statusline: used %, Unix-second reset, on the 5h or the 7d window. */
+  opus(dataDir, remaining, resetsAt, now, window) {
     const path = join(dataDir, 'statusline-state.json');
     const state: StatuslineState = existsSync(path) ? parseStatusline(readFileSync(path, 'utf8')) : { updated_at: '', rate_limits: {} };
     state.updated_at = now.toISOString();
-    state.rate_limits.five_hour = { used_percentage: 100 - remaining, resets_at: Math.floor(resetsAt.getTime() / 1000) };
+    state.rate_limits[window === 'week' ? 'seven_day' : 'five_hour'] = { used_percentage: 100 - remaining, resets_at: Math.floor(resetsAt.getTime() / 1000) };
     writeAtomic(path, `${JSON.stringify(state, null, 2)}\n`);
     return path;
   },
   /** Neon and Hydrogen share one agy group, so either name moves both. */
-  neon: (dataDir, remaining, resetsAt) => writeAgyGroup(dataDir, GEMINI_GROUP, remaining, resetsAt),
-  hydrogen: (dataDir, remaining, resetsAt) => writeAgyGroup(dataDir, GEMINI_GROUP, remaining, resetsAt),
-  'agy-claude': (dataDir, remaining, resetsAt) => writeAgyGroup(dataDir, CLAUDE_GROUP, remaining, resetsAt),
+  neon: (dataDir, remaining, resetsAt, _now, window) => writeAgyGroup(dataDir, GEMINI_GROUP, remaining, resetsAt, window),
+  hydrogen: (dataDir, remaining, resetsAt, _now, window) => writeAgyGroup(dataDir, GEMINI_GROUP, remaining, resetsAt, window),
+  'agy-claude': (dataDir, remaining, resetsAt, _now, window) => writeAgyGroup(dataDir, CLAUDE_GROUP, remaining, resetsAt, window),
   /** Grok has no usage API: exhausted means a line in STATE.md's 額度 block, anything else means no line. */
   grok(dataDir, remaining, resetsAt, now) {
     const path = join(dataDir, 'STATE.md');
@@ -132,8 +137,8 @@ interface AgyGroupSpec {
 const GEMINI_GROUP: AgyGroupSpec = { model: 'Gemini 4 Neon', name: 'Gemini Models', description: 'Models within this group: Gemini 4 Neon, Gemini 4 Hydrogen', bucketId: 'gemini-5h' };
 const CLAUDE_GROUP: AgyGroupSpec = { model: 'Claude Opus', name: 'Claude and GPT models', description: 'Models within this group: Claude Opus 5.5, Claude Sonnet 5, GPT-6', bucketId: 'claude-gpt-5h' };
 
-/** Sets the 5h bucket of one agy group, adding the group or the bucket if missing; other groups stay as they are. */
-function writeAgyGroup(dataDir: string, spec: AgyGroupSpec, remaining: number, resetsAt: Date): string {
+/** Sets the 5h or weekly bucket of one agy group, adding the group or the bucket if missing; other groups stay as they are. */
+function writeAgyGroup(dataDir: string, spec: AgyGroupSpec, remaining: number, resetsAt: Date, window: QuotaWindowArg): string {
   const path = join(dataDir, 'agy-usage.json');
   const usage: AgyUsage = existsSync(path)
     ? parseAgyUsage(readFileSync(path, 'utf8'))
@@ -143,8 +148,9 @@ function writeAgyGroup(dataDir: string, spec: AgyGroupSpec, remaining: number, r
     group = { name: spec.name, description: spec.description, buckets: [] };
     usage.command.data.groups.push(group);
   }
-  const bucket = { id: spec.bucketId, window: '5h', remaining_fraction: remaining / 100, reset_time: agyIso(resetsAt) };
-  const at = group.buckets.findIndex((b) => b.window === '5h');
+  const agyWindow = window === 'week' ? 'weekly' : '5h';
+  const bucket = { id: spec.bucketId.replace('5h', agyWindow), window: agyWindow, remaining_fraction: remaining / 100, reset_time: agyIso(resetsAt) };
+  const at = group.buckets.findIndex((b) => b.window === agyWindow);
   if (at < 0) group.buckets.push(bucket);
   else group.buckets[at] = { ...group.buckets[at], remaining_fraction: bucket.remaining_fraction, reset_time: bucket.reset_time };
   writeAtomic(path, `${JSON.stringify(usage, null, 2)}\n`);
@@ -225,7 +231,7 @@ const flag = { type: 'boolean' } as const;
 
 /** Each command accepts only its own options, so a flag meant for another command is an error, not ignored. */
 const COMMAND_OPTIONS = {
-  quota: { model: text, used: text, remaining: text, 'resets-at': text, stale: flag },
+  quota: { model: text, used: text, remaining: text, 'resets-at': text, window: text, stale: flag },
   activity: { model: text, state: text, task: text, ts: text },
   subagent: { start: flag, stop: flag, 'agent-id': text, 'agent-type': text, model: text },
   notify: { model: text, summary: text },

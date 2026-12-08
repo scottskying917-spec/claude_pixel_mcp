@@ -14,7 +14,10 @@ import type { AgyModelEntry, AgyModelsSource } from '../../shared/types.ts';
 export type AgyModelsRunner = () => Promise<string>;
 
 export interface AgyModelsList {
+  /** The switch menu's models (`menuModels`). */
   models: AgyModelEntry[];
+  /** Every `claude-*` and `gemini-*` model agy listed, in its order: the workflow board's agy options (M8). */
+  all: AgyModelEntry[];
   source: AgyModelsSource;
   /** A short note when agy's own answer was not used; null otherwise. */
   warning: string | null;
@@ -35,19 +38,16 @@ export const runAgyModels: AgyModelsRunner = () =>
     execFile('agy', ['models'], { timeout: 10_000, windowsHide: true }, (error, stdout) => (error ? fail(error) : done(stdout)));
   });
 
-/** The menu's models in `agy models` text. */
-const menuFrom = (text: string): AgyModelEntry[] => menuModels(parseAgyModels(text));
-
-/** The menu's models in `path`; none when the file is missing or unreadable. */
+/** Every model in `path`; none when the file is missing or unreadable. */
 function readModels(path: string): AgyModelEntry[] {
   try {
-    return menuFrom(readFileSync(path, 'utf8'));
+    return parseAgyModels(readFileSync(path, 'utf8'));
   } catch {
     return [];
   }
 }
 
-const unavailable = (warning: string): AgyModelsList => ({ models: [], source: 'unavailable', warning });
+const unavailable = (warning: string): AgyModelsList => ({ models: [], all: [], source: 'unavailable', warning });
 
 export function createAgyModelsService({ mode, cachePath, run = runAgyModels, ttlMs = TTL_MS, retryMs = RETRY_MS, now = Date.now }: {
   mode: DataMode;
@@ -65,20 +65,22 @@ export function createAgyModelsService({ mode, cachePath, run = runAgyModels, tt
   let running: Promise<AgyModelsList> | undefined;
 
   function fromFile(source: AgyModelsSource, warning: string | null): AgyModelsList {
-    const models = readModels(cachePath);
-    return models.length ? { models, source, warning } : unavailable('agy models unavailable');
+    const all = readModels(cachePath);
+    const models = menuModels(all);
+    return models.length ? { models, all, source, warning } : unavailable('agy models unavailable');
   }
 
   async function ask(): Promise<AgyModelsList> {
-    const models = await run().then(menuFrom, () => []);
+    const all = await run().then(parseAgyModels, () => []);
+    const models = menuModels(all);
     // Missing, slow or failing agy, or an answer with no menu model: the last good answer stands in.
     if (models.length === 0) return fromFile('cache', 'agy models failed; showing the last list');
     try {
-      writeTextAtomic(cachePath, models.map((m) => `${m.id}\t${m.name}`).join('\n'));
+      writeTextAtomic(cachePath, all.map((m) => `${m.id}\t${m.name}`).join('\n'));
     } catch {
       // Only the fallback is lost; this answer still serves.
     }
-    return { models, source: 'live', warning: null };
+    return { models, all, source: 'live', warning: null };
   }
 
   async function refresh(): Promise<AgyModelsList> {

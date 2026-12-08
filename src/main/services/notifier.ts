@@ -7,6 +7,7 @@ import { dirname } from 'node:path';
 import { formatFindMeLine, listFindMeLog, trimFindMeLog } from '../../shared/find-me-log.ts';
 import { writeTextAtomic } from '../../shared/launcher.ts';
 import { opensModelMenu } from '../../shared/model-switch.ts';
+import { opensWorkflowBoard } from '../../shared/workflow.ts';
 import type { FindMeCall, FindMeEntry, FindMeEvent } from '../../shared/types.ts';
 
 export interface NotifierDeps {
@@ -111,14 +112,21 @@ export function bringToFront(win: FrontableWindow | null | undefined): void {
 
 /** The channel main sends on a toast click that should open the model switch menu (M5). */
 export const OPEN_MODEL_MENU = 'office:open-model-menu';
+/** The channel main sends on a toast click that should open the workflow board, its workflow ran out (M8 D6). */
+export const OPEN_WORKFLOW_BOARD = 'office:open-workflow-board';
 
 export interface ToastTarget extends FrontableWindow {
   webContents: { isDestroyed(): boolean; send(channel: string): void };
 }
 
-/** A toast click: brings the office forward, and for Opus running out asks it to open the model switch menu. */
+/**
+ * A toast click: brings the office forward; for Opus running out asks it to open the model switch menu, and for a
+ * workflow that ran out, the workflow board.
+ */
 export function onToastClick(entry: Pick<FindMeEntry, 'reason'>, win: ToastTarget | null | undefined): void {
   if (!win || win.isDestroyed()) return;
   bringToFront(win);
-  if (opensModelMenu(entry) && !win.webContents.isDestroyed()) win.webContents.send(OPEN_MODEL_MENU);
+  if (win.webContents.isDestroyed()) return;
+  if (opensModelMenu(entry)) win.webContents.send(OPEN_MODEL_MENU);
+  else if (opensWorkflowBoard(entry)) win.webContents.send(OPEN_WORKFLOW_BOARD);
 }

@@ -22,7 +22,8 @@ M1～M6 已完成；0.2.0 加上雙擊直接開上次的專案、點專案名稱
 - **多個專案**：同時開好幾個專案時，畫面上方會列出所有專案。有兩個以上的專案在動時，忙碌的角色旁邊會標出它在做哪個專案。只要任一專案的 `.ai/STATE.md` 寫 Grok 額度用完，Grok 就會變紅。畫面上不會出現完整路徑或 STATE.md 的其他內容。
 - **換專案**：點畫面上方的專案名稱，選另一個資料夾，App 會重新開啟到那個專案（在那裡開 Claude Code，辦公室也換過去）。按取消或選同一個資料夾則什麼都不變。
 - **自動更新**：開啟時（之後每 6 小時）到 GitHub Releases 看有沒有新版本。有的話，右下角出現「有新版本 x.y.z，點這裡更新」，辦公室門口左邊會出現一個發光的「新版本」禮物箱。點通知條、點箱子，或走到箱子旁按 Enter，就會下載、安裝到原本的資料夾並重新開啟，不會問任何資料夾。沒網路時不打擾你；下載失敗時通知條會說原因，再點一次可以重試；按 ✕ 可以關掉通知條（箱子還在）。
-- **自動驗證**：verify skill 會實際開起像素視窗、照劇本操作，證明上面這些功能都正常，一共 12 個劇本。
+- **分工板**：從出生點往上走到牆上的白板，按 Enter 或點它，就能選多模型分工裡每個席位由誰做（階段 1 分析、一般審查、高風險審查、Google 研究、X 研究、大量讀檔），預設的選項後面寫「（推薦）」，每個選項旁邊顯示它那組的每週剩餘額度；額度用完的選項會變灰並寫出恢復時間（仍然可以選）。有三個內建模板（標準分工、只用 Claude、省額度），按 S 可以把目前的選擇存成「自訂 N」。按 Enter 寫入後，辦公室會產生 `~/.claude/rules/pixel-office-workflow.md`，之後開的 Claude Code session 都照它做（已經開著的 session 要請它重讀這個檔）。寫入時可以設期限到 Gemini 或 agy Claude 的每週額度重置：時間到時 Koru 會走過來說「暫行分工到期，點這裡改回標準分工」，點了打開分工板、按一次 Enter 就改回來。最下面的「停用」會刪掉規則檔，之後的 session 回到照 CLAUDE.md 做。某一組的每週額度用完或低於 10% 時，辦公室會記住它的重置時間，時間到了 Prizu（Gemini）或 Koru（Claude）會走過來通知。
+- **自動驗證**：verify skill 會實際開起像素視窗、照劇本操作，證明上面這些功能都正常，一共 13 個劇本。
 - **Windows 安裝檔**：`npm run dist` 會產出安裝檔，App 名稱是 Pixel Office。安裝後雙擊圖示，第一次選專案資料夾，之後雙擊就直接開上次的專案：在 Windows Terminal 開 Claude Code，同時開像素辦公室。辦公室開著時再雙擊，只會把它帶到最前面。
 
 需求記在 [docs/request.md](docs/request.md)。
@@ -34,6 +35,7 @@ M1～M6 已完成；0.2.0 加上雙擊直接開上次的專案、點專案名稱
 | [docs/research.md](docs/research.md) | 類似專案、技術事實、四種方案比較、8 項可借鏡的優點（網頁版：[docs/research.html](docs/research.html)） |
 | [docs/data-sources.md](docs/data-sources.md) | 每個模型的額度和活動資料怎麼取得，附實測的 JSON 格式 |
 | [docs/verification-plan.md](docs/verification-plan.md) | verify skill 的建立時機、app 要先具備的條件、feature map 草稿 |
+| [docs/model-workflow.md](docs/model-workflow.md) | 多模型分工、三階段開發流程、額度備援的流程圖，以及分工板怎麼接上這些規則 |
 | `.ai/STATE.md` | 交接狀態（不進 git）：任何 CLI（claude、agy、grok）讀了都能接手 |
 
 ## 決定之後的流程
@@ -44,6 +46,8 @@ M1～M6 已完成；0.2.0 加上雙擊直接開上次的專案、點專案名稱
 5. 之後每個功能都用 verify skill 證明完成，再交給 Neon 審查。
 
 ## Run it
+需要：Windows 10／11、Node.js 26（腳本直接用 `node` 執行 `.ts` 檔；開發時用 v26.12）、Windows Terminal，以及已登入的 Claude Code。agy 和 Grok 只有分工板選到它們時才需要。
+
 ```sh
 npm install
 npm run launch   # 開上次的專案（第一次會問資料夾），在 Windows Terminal 開 Claude Code，同時開像素視窗
@@ -89,7 +93,7 @@ node scripts/release.ts --confirm   # 真的發布到 GitHub Releases
 - 片段用 exec 形式（`"command"` 是 node 的路徑，`"args"` 是 hook 腳本的路徑）。Claude Code 會直接執行 node，不經過任何 shell，所以 Windows 有沒有 Git Bash、會不會退回 PowerShell 都一樣能用，路徑裡有空格也不必加引號。
 - 事件檔的位置和 app 相同：有設 `PIXEL_OFFICE_DATA_DIR` 就寫到那裡（必須是已存在的資料夾），否則寫到 Electron 的 userData（Windows 是 `%APPDATA%\claude-pixel-office\events.jsonl`）。
 - 移動 repo 資料夾或換 node 之後，重新產生片段並替換。安裝版換了安裝資料夾的話，開一次新的安裝版，再用新的 `hook-snippet.json` 替換。
-- 解除安裝：從設定檔刪掉這 9 個事件裡指向 `pixel-hook.js`（原始碼版）或 `Pixel Office.exe` 加 `--hook`（安裝版）的項目。移除安裝版之前先刪，否則 Claude Code 每個事件都會找不到程式（不會擋住 Claude Code，但會一直失敗）。
+- 解除安裝：從設定檔刪掉這 9 個事件裡指向 `pixel-hook.js`（原始碼版）或 `Pixel Office.exe` 加 `--hook`（安裝版）的項目。移除安裝版之前先刪，否則 Claude Code 每個事件都會找不到程式（不會擋住 Claude Code，但會一直失敗）。用過分工板的話，先在分工板選「停用」，或手動刪掉 `~/.claude/rules/pixel-office-workflow.md`；這個檔案不會隨解除安裝刪掉，留著的話 Claude Code 會繼續照它分工。
 
 ## License
 - 程式碼：[MIT](LICENSE)。

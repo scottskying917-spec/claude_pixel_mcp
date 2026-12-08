@@ -259,6 +259,9 @@ const REASON_TIER: Readonly<Record<FindMeReason, FindMeTier | null>> = {
   delegate_done: 2,
   subagent_done: 2,
   notify: null,
+  // Raised by the workflow service (M8), never by the machine: listed so the table stays whole.
+  quota_reset: 1,
+  workflow_expired: 1,
 };
 
 /**

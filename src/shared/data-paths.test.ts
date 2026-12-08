@@ -146,3 +146,22 @@ describe('customSoundDir', () => {
     expect(DATA_SOURCE_IDS).not.toContain('customSoundDir');
   });
 });
+
+describe('workflow board files (M8)', () => {
+  it('isolated: workflow.json and the rules file stay inside the data dir, never the real ~/.claude', () => {
+    const paths = resolveDataPaths({ dataDir, homeDir: home, userDataDir: userData, projectDir: project });
+    expect(paths.workflowFile).toBe(join(dataDir, 'workflow.json'));
+    expect(paths.workflowRules).toBe(join(dataDir, 'claude-rules', 'pixel-office-workflow.md'));
+    for (const file of [paths.workflowFile, paths.workflowRules]) {
+      expect(file.startsWith(dataDir + sep)).toBe(true);
+      expect(file.startsWith(home + sep)).toBe(false);
+    }
+  });
+
+  it('default: workflow.json in userData, the rules file in Claude Code’s own rules folder; never a doctor source', () => {
+    const paths = resolveDataPaths({ homeDir: home, userDataDir: userData, projectDir: project });
+    expect(paths.workflowFile).toBe(join(userData, 'workflow.json'));
+    expect(paths.workflowRules).toBe(join(home, '.claude', 'rules', 'pixel-office-workflow.md'));
+    expect(DATA_SOURCE_IDS).not.toContain('workflowRules');
+  });
+});

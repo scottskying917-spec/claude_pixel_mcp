@@ -123,3 +123,14 @@ it('runAgyModels runs `agy models` directly, with no shell, a 10 s timeout and n
   expect(await runAgyModels()).toBe(FIXTURE);
   expect(execFile).toHaveBeenCalledWith('agy', ['models'], { timeout: 10_000, windowsHide: true }, expect.any(Function));
 });
+
+describe('every model, for the workflow board (M8)', () => {
+  it('keeps every claude and gemini model agy lists, Hydrogen and XHigh included, and caches them all', async () => {
+    const live = await service('default', runner(async () => FIXTURE)).load();
+    expect(live.all.map((m) => m.id)).toContain('gemini-4-hydrogen-high');
+    expect(live.all.map((m) => m.id)).toContain('gemini-4-neon-xhigh');
+    expect(live.all).toHaveLength(20);
+    const cached = await service('default', runner(() => Promise.reject(new Error('timed out')))).load();
+    expect(cached).toMatchObject({ source: 'cache', all: live.all, models: live.models });
+  });
+});

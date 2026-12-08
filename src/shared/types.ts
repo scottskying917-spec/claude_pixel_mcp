@@ -1,3 +1,5 @@
+import type { WorkflowBoardDump, WorkflowStatus } from './workflow.ts';
+
 export const MODEL_IDS = ['opus', 'neon', 'hydrogen', 'grok', 'sonnet'] as const;
 export type ModelId = (typeof MODEL_IDS)[number];
 
@@ -166,7 +168,8 @@ export interface ConversationMenuData {
 /** 1: walks over, toast, sound and log. 2: walks over and log only. */
 export type FindMeTier = 1 | 2;
 
-export const FIND_ME_REASONS = ['waiting_user', 'opus_stop', 'opus_exhausted', 'delegate_done', 'subagent_done', 'notify'] as const;
+/** `quota_reset` and `workflow_expired` (M8) come from the workflow board's service, not from an event. */
+export const FIND_ME_REASONS = ['waiting_user', 'opus_stop', 'opus_exhausted', 'delegate_done', 'subagent_done', 'notify', 'quota_reset', 'workflow_expired'] as const;
 export type FindMeReason = (typeof FIND_ME_REASONS)[number];
 
 /** One time a creature comes to find the player, as the state machine raises it. Plain data, no command, no cwd. */
@@ -352,6 +355,8 @@ export interface BannerDump {
   summary: string;
   /** Opus ran out: the banner takes a click, which opens the model switch menu (M5). */
   offersSwitch: boolean;
+  /** A temporary workflow ran out: the banner takes a click, which opens the workflow board (M8 D6). */
+  offersWorkflow: boolean;
 }
 
 export interface LogViewDump {
@@ -407,4 +412,8 @@ export interface OfficeStateDump {
   /** Null while closed. */
   cabinet: CabinetViewDump | null;
   update: UpdateDump;
+  /** The workflow board (M8 D11); null while closed. */
+  workflowBoard: WorkflowBoardDump | null;
+  /** The workflow last written; null until main first answers. */
+  workflow: WorkflowStatus | null;
 }

@@ -30,9 +30,11 @@
 | `snapshotSeq` | The last data snapshot applied, 0 before the first. |
 | `controller`, `modelMenu` | The model switch: see `model-switch.md`. |
 | `notifications` | `{ tier1, tier2, toast, sound, lastSound }`: the calls that reached the player this run. `toast` counts a toast the call would show (isolated mode never shows one), `sound` counts a `play()` that succeeded, and `lastSound` is `'default'`, `'custom'` or `null` (before any sound played). All 0 / `null` at start, because calls replayed at start are dropped. |
-| `banner` | `{ model, summary, offersSwitch }` while the Tier 1 banner shows (5 s), else null. `offersSwitch` is true only for Opus's quota running out: that banner takes a click, which opens the model switch menu (M5). |
+| `banner` | `{ model, summary, offersSwitch, offersWorkflow }` while the Tier 1 banner shows (5 s), else null. `offersSwitch` is true only for Opus's quota running out: that banner takes a click, which opens the model switch menu (M5). `offersWorkflow` is true only for a temporary workflow that ran out: that banner takes a click, which opens the workflow board (M8). |
 | `logView` | `{ count, selectedIndex, error }` while the log window is open, else null. |
 | `update` | A new version (`auto-update.md`): `{ phase: 'none' }`, `{ phase: 'available', version }`, `{ phase: 'downloading', version, percent }`, `{ phase: 'installing', version }` or `{ phase: 'failed', version, message }`, each with `bannerShown` (false once ✕ closed the banner for that version). The box stands, and blocks the player, whenever `phase` is not `none`. |
+| `workflowBoard` | The workflow board (`workflow-board.md`) while open, else null: `{ loading, row, draft, expiry, template, draftTemplate, dirty, busy, error, notice }`. `row` is a role, `template` or `expiry`; `draft` maps each role to an option id. |
+| `workflow` | The workflow last written: `{ active, templateName }`, `active` null before the first write. Null until main first answers. |
 | `cabinet` | `{ tab, selectedIndex, selectedId, viewingId, itemCount, error, scrollTop }` while the file cabinet is open, else null. `tab` is `claude_md`, `skills` or `plugins`. `selectedId` and `viewingId` are opaque ids from main; `viewingId` is null on the list. `scrollTop` is the first line of the open file in view, 0 on the list. |
 
 ## How to get to it (user POV)

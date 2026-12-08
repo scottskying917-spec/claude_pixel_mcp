@@ -62,7 +62,7 @@ setup:   --name <label>  --mkdir <name>  --set <file>=<text>  --emit "<emit.ts a
 actions: press:<Key>  hold:<Key>:<ms>  wait:<ms>  state[:label]  shot[:label]  focus:other  focus:office
          emit:"<emit.ts args>"  emit-hook:<${Object.keys(HOOK_PAYLOADS).join('|')}>
          wait-state:<path>=<value>   (a dotted path from the state root, or creature:<id>.<field>)
-journeys: player-move  quota-red  live-activity  inspect-card  find-me  file-cabinet  desk-monitor  subagents
+journeys: player-move  quota-red  live-activity  inspect-card  find-me  file-cabinet  desk-monitor  subagents  workflow-board
           model-switch   (needs a project: --mkdir "switch project; demo" -- --project "{tmp}/switch project; demo")
           idle           (needs --idle-ms ${IDLE_MS} --idle-seed ${IDLE_SEED})
           multi-project  (needs alpha bound: ${MULTI_PROJECT_ARGS})
@@ -953,7 +953,7 @@ async function findMe(s: Session): Promise<void> {
   const [talking, onScreen, counted] = [await readState(s), await screen(), await sideEffects(s)];
   const opus = creatureOf(talking, 'opus');
   check(s, 'Opus stands next to the player, faces them and says 找你！, on screen too', nextTo(opus.tile, player) && opus.facing === facingTo(opus.tile, player) && opus.speech === '找你！' && show(onScreen.speech) === show(['找你！']), { opus, speech: onScreen.speech });
-  check(s, 'the banner shows Koru：這輪做完了', show(talking.banner) === show({ model: 'opus', summary: '這輪做完了', offersSwitch: false }) && !onScreen.banner.hidden && onScreen.banner.text === 'Koru：這輪做完了', { banner: talking.banner, dom: onScreen.banner });
+  check(s, 'the banner shows Koru：這輪做完了', show(talking.banner) === show({ model: 'opus', summary: '這輪做完了', offersSwitch: false, offersWorkflow: false }) && !onScreen.banner.hidden && onScreen.banner.text === 'Koru：這輪做完了', { banner: talking.banner, dom: onScreen.banner });
   check(s, 'the call counts once as Tier 1 with a toast and a sound', show(talking.notifications) === show({ tier1: 1, tier2: 0, toast: 1, sound: 1, lastSound: 'default' }), talking.notifications);
   check(s, 'isolated: no real toast, and the one sound played at volume 0', counted.realToasts === 0 && counted.plays.length === 1 && counted.plays[0].volume === 0 && counted.plays[0].src.endsWith('/sfx/find-me.wav'), counted);
   await shot('opus-talking');
@@ -1722,6 +1722,111 @@ async function autoUpdate(s: Session): Promise<void> {
   await quiet(s);
 }
 
+/**
+ * The workflow board (M8): it stands on the wall, Enter below it opens it, a Gemini week run out grays Neon with its
+ * return time, 只用 Claude goes in through the template row with an expiry at the Gemini reset, Enter writes the rules
+ * file inside the data dir (never `~/.claude`), S saves a mix as 自訂 1, and a Gemini week that comes back brings Neon
+ * over with the news. Quota goes in through `emit.ts quota --window week`, as agy's poll would write it.
+ */
+async function workflowBoard(s: Session): Promise<void> {
+  const { press, waitState, shot, emit, walkTo, tile } = stepsFor(s);
+  const office = parseOffice(OFFICE_ROWS);
+  const [left] = office.board;
+  const below = { x: left.x, y: left.y + 1 };
+  const rules = join(s.scratch.dataDir, 'claude-rules', 'pixel-office-workflow.md');
+  const workflowJson = () => JSON.parse(readFileSync(join(s.scratch.dataDir, 'workflow.json'), 'utf8')) as { active: { templateId: string; expiry: { kind: string } } | null; custom: { id: string; name: string }[]; lowQuotas: Record<string, unknown> };
+  const lines = () => s.page.locator('#workflow-board div').allTextContents();
+  const selected = () => s.page.locator('#workflow-board div.selected').evaluate((el) => ({ className: el.className, text: el.textContent ?? '' }));
+  const boardClip = { x: (left.x - 1) * ROW, y: 0, width: 4 * ROW, height: 3 * ROW };
+
+  // Gemini's week is out for three days: what agy's poll would write.
+  const nextWeek = new Date(Date.now() + 3 * 24 * 3_600_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  await emit('quota', '--model', 'neon', '--remaining', '0', '--window', 'week', '--resets-at', nextWeek);
+  await waitState('creature:neon.quotaColor=red');
+
+  await walkTo('ArrowUp', 'y', below.y);
+  const blocked = await press('ArrowUp');
+  check(s, 'the board stands on the wall above the spawn: the player stops below it, facing it', sameTile(blocked.after.player.tile, below) && blocked.after.player.facing === 'up', blocked.after.player);
+  await shot('board-closeup', boardClip);
+
+  await press('Enter');
+  await waitState('workflowBoard.row=analysis');
+  const opened = await lines();
+  check(s, 'Enter below it opens the board on the standard workflow, every default marked 「（推薦）」, nothing written yet', opened[0] === '分工板 · 目前：還沒寫入過（照 CLAUDE.md 的分工） · 草稿未寫入' && opened.filter((l) => l.includes('（推薦）')).length >= 7 && !existsSync(rules), { opened, rulesWritten: existsSync(rules) });
+  const paused = await selected();
+  check(s, 'Gemini out for the week: Neon High is grayed with its return time and a warning, and stays selectable', paused.className.includes('paused') && /Gemini 每週 0%（額度用完，\d\d\/\d\d \d\d:\d\d 恢復）$/.test(paused.text) && opened.some((l) => l.startsWith('這個選項的額度用完了')), paused);
+  check(s, 'the player stays put while the board is open', sameTile(await tile(), below), await tile());
+  await shot('board-open');
+
+  for (const _ of ['analysis', 'review', 'risky_review', 'google', 'x', 'bulk_read']) await press('ArrowDown');
+  await waitState('workflowBoard.row=template');
+  await press('ArrowRight');
+  await waitState('workflowBoard.template=claude-only');
+  await press('Enter');
+  await waitState('workflowBoard.row=expiry');
+  await waitState('workflowBoard.draftTemplate=claude-only');
+  await press('ArrowRight');
+  await waitState('workflowBoard.expiry=gemini');
+  await shot('template-in-draft');
+  check(s, 'a template only fills the draft: still nothing written', !existsSync(rules), { rulesWritten: existsSync(rules) });
+
+  await press('Enter');
+  await waitState('workflowBoard.dirty=false');
+  await waitState('workflow.templateName=只用 Claude');
+  const text = existsSync(rules) ? readFileSync(rules, 'utf8') : '';
+  check(
+    s,
+    'Enter writes the rules file inside the data dir: 只用 Claude until the Gemini reset, each role with how to call it, and the pstack seats',
+    inside(s.scratch.dataDir, rules) &&
+      text.includes('- 模板：只用 Claude') &&
+      /期限：到 \d{4}-\d\d-\d\d \d\d:\d\d [+-]\d\d:\d\d（Gemini 每週額度重置）/.test(text) &&
+      text.includes('| 階段 3 程式碼審查（一般） | Sonnet 子代理 high |') &&
+      text.includes('| 階段 3 程式碼審查（高風險） | Fable 子代理 medium |') &&
+      text.includes('| pstack arena 評審席的 inherit-parent 席 | 空著 |') &&
+      !text.includes('\r'),
+    text,
+  );
+  const saved = workflowJson();
+  check(s, 'workflow.json in the data dir holds the written workflow and its expiry', saved.active?.templateId === 'claude-only' && saved.active.expiry.kind === 'until-reset', saved.active);
+  const notice = (await lines()).find((l) => l.startsWith('已寫入。'));
+  check(s, 'the board says a new session follows it, and how to make this one reread it', notice?.includes('新的 session 才會照新分工；目前的 session 請它重讀') === true, notice);
+  await shot('written');
+
+  await press('ArrowUp');
+  await press('ArrowUp');
+  await waitState('workflowBoard.row=bulk_read');
+  await press('ArrowRight');
+  await press('s');
+  await waitState('workflowBoard.template=custom-1');
+  const custom = workflowJson().custom.map((t) => [t.id, t.name]);
+  check(s, 'S saves a mix of options as the template 自訂 1', show(custom) === show([['custom-1', '自訂 1']]), custom);
+  await shot('template-saved');
+
+  // The last row turns the rules file off: new sessions follow CLAUDE.md again.
+  await press('ArrowDown');
+  await press('ArrowDown');
+  await waitState('workflowBoard.row=off');
+  await press('Enter');
+  await waitState('workflowBoard.notice=已停用：規則檔刪掉了，新的 session 會照 CLAUDE.md 的分工');
+  const offTitle = (await lines())[0];
+  check(s, 'Enter on 停用 deletes the rules file, records nothing written, and the title says CLAUDE.md is in effect', !existsSync(rules) && workflowJson().active === null && offTitle === '分工板 · 目前：還沒寫入過（照 CLAUDE.md 的分工） · 草稿未寫入', { rulesWritten: existsSync(rules), active: workflowJson().active, offTitle });
+  await shot('disabled');
+  await press('Escape');
+  await waitState('workflowBoard=null');
+
+  // The Gemini week comes back: its reset time passes.
+  const soon = Date.now() + 2_000;
+  await emit('quota', '--model', 'neon', '--remaining', '4', '--window', 'week', '--resets-at', new Date(soon).toISOString());
+  await until(s, async () => (workflowJson().lowQuotas.gemini as { resetsAtMs?: number } | undefined)?.resetsAtMs ?? 0, (at) => Math.abs(at - soon) < 1000);
+  await s.page.waitForTimeout(Math.max(0, soon - Date.now()) + 300);
+  await emit('quota', '--model', 'neon', '--remaining', '100', '--window', 'week', '--resets-at', nextWeek);
+  await waitState('banner.summary=Gemini 每週額度恢復了');
+  await waitState('creature:neon.visit=talking', VISIT_MS);
+  check(s, 'the reset is announced once, by Neon, as a Tier 1 call', (await readState(s)).notifications.tier1 === 1, (await readState(s)).notifications);
+  await shot('quota-reset');
+  await quiet(s);
+}
+
 const JOURNEYS: Record<string, (s: Session) => Promise<void>> = {
   'player-move': playerMove,
   'quota-red': quotaRed,
@@ -1735,6 +1840,7 @@ const JOURNEYS: Record<string, (s: Session) => Promise<void>> = {
   subagents,
   'multi-project': multiProject,
   'auto-update': autoUpdate,
+  'workflow-board': workflowBoard,
 };
 
 // ---- Main --------------------------------------------------------------------------------------

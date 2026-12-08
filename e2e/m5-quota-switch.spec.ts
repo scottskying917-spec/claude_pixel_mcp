@@ -10,7 +10,7 @@ import type { ControllerId, Tile } from '../src/shared/types.ts';
 const ROOT = resolve(import.meta.dirname, '..');
 const SHOTS = join(ROOT, 'test-results', 'm5-quota-switch');
 const AGY_OPUS: ControllerId = 'agy:claude-opus-5-5-high';
-const OUT = { model: 'opus', summary: '額度用完了，可以改用 agy Opus', offersSwitch: true };
+const OUT = { model: 'opus', summary: '額度用完了，可以改用 agy Opus', offersSwitch: true, offersWorkflow: false };
 const ZOOM = 3;
 const office = parseOffice(OFFICE_ROWS);
 
@@ -158,7 +158,7 @@ test('M5 an ordinary banner still ignores the mouse, and the menu starts on Clau
   await open();
   emit(['quota', '--model', 'opus', '--used', '40']);
   emit(['notify', '--model', 'opus', '--summary', '這輪做完了']);
-  await expect.poll(async () => (await state()).banner, { timeout: 10_000 }).toEqual({ model: 'opus', summary: '這輪做完了', offersSwitch: false });
+  await expect.poll(async () => (await state()).banner, { timeout: 10_000 }).toEqual({ model: 'opus', summary: '這輪做完了', offersSwitch: false, offersWorkflow: false });
   expect(await banner().evaluate((el) => [getComputedStyle(el).pointerEvents, el.children.length])).toEqual(['none', 0]);
   await page.keyboard.press('m');
   await waitOpen('claude');

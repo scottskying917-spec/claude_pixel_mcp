@@ -68,3 +68,6 @@ export const isAdjacentToFile = (office: Office, player: Tile): boolean => nextT
 
 /** Next to a cabinet tile, where Enter or Space opens the file cabinet. The map keeps these apart from the file icon's. */
 export const isAdjacentToCabinet = (office: Office, player: Tile): boolean => office.cabinet.some((tile) => nextTo(player, tile));
+
+/** Next to a tile of the workflow board (M8 D9), where Enter or Space opens it. */
+export const isAdjacentToBoard = (office: Office, player: Tile): boolean => office.board.some((tile) => nextTo(player, tile));

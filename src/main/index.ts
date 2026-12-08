@@ -24,6 +24,7 @@ import { createModelSwitch, type ModelSwitch } from './services/model-switch-ser
 import { bringToFront, createNotifier, findMeToast, onToastClick, type Notifier } from './services/notifier.ts';
 import { startOfficeStore, type OfficeStore } from './services/office-store.ts';
 import { UPDATE_CHECK_MS, createUpdateService, electronUpdaterBackend, fakeUpdateBackend, updaterLog, type UpdateService } from './services/update-service.ts';
+import { createWorkflowService, type WorkflowService } from './services/workflow-service.ts';
 
 const APP_ROOT = resolve(import.meta.dirname, '..', '..');
 const HOME = homedir();
@@ -101,6 +102,7 @@ let modelSwitch: ModelSwitch | undefined;
 let notifier: Notifier | undefined;
 let customSound: CustomSoundReader | undefined;
 let updates: UpdateService | undefined;
+let workflow: WorkflowService | undefined;
 /** The project the cabinet lists, from the same source as the model switch's `knownProject`. */
 let cabinetProject: () => string | undefined = () => projectArg;
 
@@ -190,6 +192,20 @@ function startStore(projectDir: string | undefined, { notify }: { notify: boolea
     persist: (controller) => saveController(controllerFile, controller),
     store: { snapshot: () => office.snapshot(), setController: (controller) => office.setController(controller) },
   });
+  // The workflow board (M8): the only writer of workflow.json and the rules file. `--dump-state` only reads.
+  const board = createWorkflowService({
+    file: paths.workflowFile,
+    rulesFile: paths.workflowRules,
+    homeDir: HOME,
+    agyModels: () => agyModels.load(),
+    quotaInputs: () => office.quotaInputs(),
+    controller: () => office.snapshot().controller,
+    notify: notify ? (calls) => findMe.notify(calls) : undefined,
+    onStatus: (status) => broadcast('office:workflow', status),
+    onError: (error) => warn(`workflow: ${(error as Error).message}`),
+  });
+  workflow = board;
+  app.once('before-quit', () => board.close());
   return office;
 }
 
@@ -248,6 +264,19 @@ ipcMain.handle('office:get-snapshot', async () => {
 ipcMain.handle('model-switch:list', () => requireSwitch().list());
 ipcMain.handle('model-switch:conversations', (_event, controller: unknown) => requireSwitch().conversations(controller));
 ipcMain.handle('model-switch:select', (_event, controller: unknown, choice: unknown) => requireSwitch().select(controller, choice));
+
+// The workflow board (M8): the renderer asks for the board, and sends an assignment, an expiry choice or a template id.
+// Main checks every one of them; the renderer never names a file or a model id outside the fixed options.
+function requireWorkflow(): WorkflowService {
+  if (!workflow) throw new Error('the office store has not started');
+  return workflow;
+}
+ipcMain.handle('workflow:get', () => requireWorkflow().get());
+ipcMain.handle('workflow:status', () => requireWorkflow().status());
+ipcMain.handle('workflow:apply', (_event, assignment: unknown, expiry: unknown) => requireWorkflow().apply(assignment, expiry));
+ipcMain.handle('workflow:disable', () => requireWorkflow().disable());
+ipcMain.handle('workflow:save-template', (_event, assignment: unknown) => requireWorkflow().saveTemplate(assignment));
+ipcMain.handle('workflow:delete-template', (_event, id: unknown) => requireWorkflow().deleteTemplate(id));
 
 // AI 找我 (M3): the log window asks for the newest calls; new ones are pushed as 'office:find-me'.
 ipcMain.handle('find-me:list', () => {

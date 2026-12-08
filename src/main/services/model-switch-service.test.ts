@@ -29,7 +29,7 @@ beforeEach(() => {
   effects = [];
   controller = 'claude';
   opusStatus = 'ok';
-  const list: AgyModelsList = { models: FIXTURE_MODELS, source: 'fixture', warning: null };
+  const list: AgyModelsList = { models: FIXTURE_MODELS, all: FIXTURE_MODELS, source: 'fixture', warning: null };
   let loaded = false;
   agyList = { conversations: [1, 2, 3, 4, 5, 6, 7, 8].map((n) => entry(n)), warning: null };
   // Started outside the project, in it, in a relative folder, and in one since deleted.

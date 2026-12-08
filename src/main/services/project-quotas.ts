@@ -32,6 +32,8 @@ export interface ProjectQuotas {
   refresh(nowMs: number): Promise<boolean>;
   /** Every file's 額度 lines together; null when no file could be read. */
   merged(): QuotaLine[] | null;
+  /** The bound project's own 額度 lines (the workflow board's pauses, M8 D7); null without one, or when it could not be read. */
+  boundLines(): QuotaLine[] | null;
   /** The projects whose own files say Grok is out at `nowMs`. */
   grokOut(nowMs: number): Set<string>;
 }
@@ -126,6 +128,10 @@ export function createProjectQuotas({ homeDir, bound, confineTo }: ProjectQuotas
     merged() {
       const read = [...watched.values()].filter((w) => w.lines !== null);
       return read.length === 0 ? null : read.flatMap((w) => w.lines!);
+    },
+
+    boundLines() {
+      return [...watched.values()].find((w) => w.lastActiveMs === null)?.lines ?? null;
     },
 
     grokOut(nowMs) {

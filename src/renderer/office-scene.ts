@@ -1,6 +1,6 @@
 import * as Phaser from 'phaser';
 import { TILES, TILE_SIZE, type Office } from '../shared/office.ts';
-import { inspectPopup, isAdjacentToCabinet, isAdjacentToFile, isAdjacentToTerminal, isByUpdateBox } from '../shared/proximity.ts';
+import { inspectPopup, isAdjacentToBoard, isAdjacentToCabinet, isAdjacentToFile, isAdjacentToTerminal, isByUpdateBox } from '../shared/proximity.ts';
 import type { CreatureKey, Facing, Tile } from '../shared/types.ts';
 import { createIdle } from '../shared/idle.ts';
 import { idleRng, type IdleSettings } from '../shared/idle-settings.ts';
@@ -16,6 +16,7 @@ import type { InspectPopup } from './inspect-popup.ts';
 import { parseManifest } from '../shared/manifest.ts';
 import { hasModifier, isConfirm, opensMenu, type KeyInput, type ModelSwitchMenu } from './model-switch-menu.ts';
 import { creatureBadge, projectLabel } from './visuals.ts';
+import { opensBoard, type WorkflowBoard } from './workflow-board.ts';
 
 const TILE_CHARS = Object.keys(TILES);
 const KEY_FACING: Readonly<Record<string, Facing>> = { ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up' };
@@ -23,7 +24,7 @@ const KEY_FACING: Readonly<Record<string, Facing>> = { ArrowDown: 'down', ArrowL
 const cssColor = (color: number) => `#${color.toString(16).padStart(6, '0')}`;
 const sameTile = (a: Tile, b: Tile) => a.x === b.x && a.y === b.y;
 
-/** The model switch menu, the log and the file cabinet: only one is ever open, and an open one takes every key. */
+/** The model switch menu, the log, the file cabinet and the workflow board: only one is ever open, and an open one takes every key. */
 interface SceneWindow {
   readonly isOpen: boolean;
   open(): void;
@@ -72,6 +73,27 @@ const UPDATE_BOX_ART = [
 ];
 const UPDATE_BOX_PALETTE: Readonly<Record<string, string>> = { k: '#23212e', y: '#ffe066', o: '#e0a030', w: '#fff3b0', r: '#e05050' };
 
+/** The workflow board (M8 D9), two tiles wide: a whiteboard with three boxes joined by coloured flow lines, notes, and a tray. */
+const BOARD_ART = [
+  'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk',
+  'kwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwk',
+  'kwbbbbbwwwwwwwwwwwwwwwwwwppppppk',
+  'kwbwwwbwwwwwwgggggwwwwwwwpwwwwpk',
+  'kwbwwwbrrrrrrgwwwgrrrrrrrpwwwwpk',
+  'kwbbbbbwwwwwwgwwwgwwwwwwwppppppk',
+  'kwwwrwwwwwwwwgggggwwwwwwwwwwwwwk',
+  'kwwwrwwwwwwwwwwwwwwwwwwwwwwwwwwk',
+  'kwwwrrrrrrrrryyyyyywwwwwwwwwwwwk',
+  'kwwwwwwwwwwwwywwwwywwwwwwwwwwwwk',
+  'kwttttwtttwwwyyyyyywwttttwtttwwk',
+  'kwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwk',
+  'kwtttwttttwwwwwwwwwwwtttwttttwwk',
+  'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk',
+  '.sssssssssssssssssssssssssssss..',
+  '.s............................s.',
+];
+const BOARD_PALETTE: Readonly<Record<string, string>> = { k: '#23212e', w: '#fbfaf5', b: '#4ecdc4', g: '#5ec26a', p: '#a070e0', r: '#e05050', y: '#ffb347', t: '#8a8a96', s: '#8a6a4a' };
+
 export interface OfficeSceneParts {
   office: Office;
   world: World;
@@ -79,6 +101,7 @@ export interface OfficeSceneParts {
   menu: ModelSwitchMenu;
   log: FindMeLogView;
   cabinet: FileCabinet;
+  board: WorkflowBoard;
   /** Started by 「AI 找我」 pushes; the scene walks them every frame. */
   visits: Visits;
   /** When idle creatures doze or head for the pantry (M4 D5), and the dice they roll. */
@@ -104,6 +127,7 @@ export class OfficeScene extends Phaser.Scene {
   private readonly menu: ModelSwitchMenu;
   private readonly log: FindMeLogView;
   private readonly cabinet: FileCabinet;
+  private readonly board: WorkflowBoard;
   private readonly windows: readonly SceneWindow[];
   private readonly visits: Visits;
   private readonly idle: IdleSettings;
@@ -129,7 +153,7 @@ export class OfficeScene extends Phaser.Scene {
    */
   private readonly seenKeys = new WeakSet<KeyboardEvent>();
 
-  constructor({ office, world, popup, menu, log, cabinet, visits, idle, names, labelLayer, speechLayer, onReady, onUpdateBox }: OfficeSceneParts) {
+  constructor({ office, world, popup, menu, log, cabinet, board, visits, idle, names, labelLayer, speechLayer, onReady, onUpdateBox }: OfficeSceneParts) {
     super('office');
     this.office = office;
     this.world = world;
@@ -137,7 +161,8 @@ export class OfficeScene extends Phaser.Scene {
     this.menu = menu;
     this.log = log;
     this.cabinet = cabinet;
-    this.windows = [menu, log, cabinet];
+    this.board = board;
+    this.windows = [menu, log, cabinet, board];
     this.visits = visits;
     this.idle = idle;
     this.rng = idleRng(idle);
@@ -168,6 +193,7 @@ export class OfficeScene extends Phaser.Scene {
       drawMonitor(this.add.graphics().setDepth(y + TILE_SIZE - 1), 'off', x, y);
     }
     this.createUpdateBox();
+    this.createBoard();
     this.matchOverlays();
     this.player = this.addActor('player', this.world.player.tile, this.world.player.facing);
 
@@ -184,6 +210,7 @@ export class OfficeScene extends Phaser.Scene {
       if (opensMenu(event, !player.moving && isAdjacentToTerminal(this.office, player.tile))) return this.openWindow(this.menu);
       if (opensLog(event, !player.moving && isAdjacentToFile(this.office, player.tile))) return this.openWindow(this.log);
       if (opensCabinet(event, !player.moving && isAdjacentToCabinet(this.office, player.tile))) return this.openWindow(this.cabinet);
+      if (opensBoard(event, !player.moving && isAdjacentToBoard(this.office, player.tile))) return this.openWindow(this.board);
       if (isConfirm(event) && !event.repeat && !hasModifier(event) && !player.moving && this.updateBoxStands() && isByUpdateBox(this.office, player.tile)) return this.onUpdateBox();
       const facing = KEY_FACING[event.key];
       // Ctrl/Alt/Win + arrow belong to the OS (window snapping, etc.), and their keyup may never reach us.
@@ -191,12 +218,13 @@ export class OfficeScene extends Phaser.Scene {
       this.held = [...this.held.filter((f) => f !== facing), facing];
       this.queued = facing;
     });
-    // A left click on the file icon opens the log too (D9), and one on the update box starts the update, but only in the
-    // focused window with nothing else open.
+    // A left click on the file icon opens the log too (D9), one on the workflow board opens it (M8 D9), and one on the
+    // update box starts the update, but only in the focused window with nothing else open.
     this.input.on(Phaser.Input.Events.POINTER_DOWN, (pointer: Phaser.Input.Pointer) => {
       if (pointer.button !== 0 || !window.pixelApi.isWindowFocused() || this.openOne()) return;
       const tile = { x: Math.floor(pointer.worldX / TILE_SIZE), y: Math.floor(pointer.worldY / TILE_SIZE) };
       if (sameTile(tile, this.office.file)) this.openWindow(this.log);
+      else if (this.office.board.some((b) => sameTile(tile, b))) this.openWindow(this.board);
       else if (sameTile(tile, this.office.updateBox) && this.updateBoxStands()) this.onUpdateBox();
     });
     keyboard.on('keyup', (event: KeyboardEvent) => {
@@ -258,7 +286,24 @@ export class OfficeScene extends Phaser.Scene {
     this.tweens.add({ targets: this.updateGlow, alpha: { from: 0.15, to: 0.7 }, scale: { from: 0.85, to: 1.15 }, duration: 700, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
   }
 
-  /** Whether the model switch menu, the log or the file cabinet is open: a click elsewhere waits for it to close. */
+  /** Draws the workflow board's picture over its tiles, standing on their bottom edge. */
+  private createBoard(): void {
+    const width = BOARD_ART[0].length;
+    const texture = this.textures.createCanvas('workflow_board', width, TILE_SIZE)!;
+    BOARD_ART.forEach((row, y) =>
+      [...row].forEach((px, x) => {
+        if (px === '.') return;
+        texture.context.fillStyle = BOARD_PALETTE[px];
+        texture.context.fillRect(x, y, 1, 1);
+      }),
+    );
+    texture.refresh();
+    const [first] = this.office.board;
+    const { y } = tileToPixel(first);
+    this.add.image(first.x * TILE_SIZE + width / 2, y, 'workflow_board').setOrigin(0.5, 1).setDepth(y);
+  }
+
+  /** Whether a window (the menu, the log, the cabinet or the board) is open: a click elsewhere waits for it to close. */
   isWindowOpen(): boolean {
     return this.openOne() !== undefined;
   }
@@ -266,6 +311,14 @@ export class OfficeScene extends Phaser.Scene {
   /** Opens the model switch menu from outside the keyboard (a banner or toast click, M5), unless a window is open. */
   openModelMenu(): void {
     if (!this.openOne()) this.openWindow(this.menu);
+  }
+
+  /** Opens the workflow board with the standard workflow ready to write (the expiry notice's banner or toast, M8 D6), unless a window is open. */
+  openWorkflowBoard(): void {
+    if (this.openOne()) return;
+    this.held = [];
+    this.queued = null;
+    this.board.open(true);
   }
 
   /** A held arrow must not walk on once the window closes, and the inspect card must not sit under it. */

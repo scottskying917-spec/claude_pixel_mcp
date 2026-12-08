@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FAKE_KEY } from '../../../fixtures/hook-payloads.ts';
 import type { FindMeCall, FindMeEntry, FindMeEvent } from '../../shared/types.ts';
-import { bringToFront, createNotifier, findMeToast, type FrontableWindow, type NotifierDeps, onToastClick, OPEN_MODEL_MENU, type ToastTarget } from './notifier.ts';
+import { bringToFront, createNotifier, findMeToast, type FrontableWindow, type NotifierDeps, onToastClick, OPEN_MODEL_MENU, OPEN_WORKFLOW_BOARD, type ToastTarget } from './notifier.ts';
 
 const HOME = 'C:\\Users\\demo';
 
@@ -245,6 +245,13 @@ describe('onToastClick (M5)', () => {
     const { win, ops } = target();
     onToastClick({ reason: 'opus_exhausted' }, win);
     expect(ops).toEqual(['show', 'setAlwaysOnTop:true', 'focus', 'moveTop', 'setAlwaysOnTop:false', `send:${OPEN_MODEL_MENU}`]);
+  });
+
+  it('brings the office forward, then asks it to open the workflow board, for a workflow that ran out (M8)', () => {
+    const { win, ops } = target();
+    onToastClick({ reason: 'workflow_expired' }, win);
+    expect(ops.at(-1)).toBe(`send:${OPEN_WORKFLOW_BOARD}`);
+    expect(ops).not.toContain(`send:${OPEN_MODEL_MENU}`);
   });
 
   it('only brings the office forward for any other call', () => {

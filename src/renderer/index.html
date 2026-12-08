@@ -140,6 +140,36 @@
       #file-cabinet .error { color: #ff6b6b; }
       #file-cabinet .text { padding: 0 6px; background: rgba(0, 0, 0, 0.35); border-left: 3px solid #5d6470; }
       #file-cabinet .hint { margin-top: 2px; }
+      /* The workflow board (M8 D10): over the middle of the office (only one window is ever open), see-through, never focused or clicked. */
+      #workflow-board {
+        position: absolute;
+        top: 104px;
+        left: 50%;
+        transform: translateX(-50%);
+        width: 880px;
+        padding: 6px 12px;
+        background: rgba(20, 18, 30, 0.92);
+        border: 3px solid #f4ecd8;
+        box-shadow: 3px 3px 0 #000;
+        color: #f4ecd8;
+        font: 13px/1.4 Consolas, "Microsoft JhengHei", ui-monospace, monospace;
+        pointer-events: none;
+        user-select: none;
+      }
+      #workflow-board[hidden] { display: none; }
+      /* A row is one screen line however long; a notice or an error wraps inside the border. */
+      #workflow-board > div { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+      #workflow-board > .notice, #workflow-board > .error, #workflow-board > .warning { white-space: pre-wrap; overflow-wrap: anywhere; }
+      #workflow-board .title { color: #ffe066; }
+      #workflow-board .info, #workflow-board .hint { color: #b8b8c4; }
+      #workflow-board .selected { background: #4ecdc4; color: #14121e; }
+      /* A paused option (D7): grayed, still selectable. */
+      #workflow-board .paused { color: #7d7d88; }
+      #workflow-board .selected.paused { background: #8a9a98; color: #14121e; }
+      #workflow-board .warning { color: #ffa94d; }
+      #workflow-board .error { color: #ff6b6b; }
+      #workflow-board .notice { color: #8ce99a; }
+      #workflow-board .hint { margin-top: 2px; }
       /* The bottom right corner: the update banner over the find-me banner, stacked so they never overlap. */
       #corner-banners {
         position: absolute;
@@ -241,6 +271,7 @@
     <div id="model-switch-menu" hidden></div>
     <div id="find-me-log" hidden></div>
     <div id="file-cabinet" hidden></div>
+    <div id="workflow-board" hidden></div>
     <div id="corner-banners">
       <div id="update-banner" hidden><span class="text"></span><span class="close" title="關閉，這次不再提醒">✕</span></div>
       <div id="find-me-banner" hidden></div>

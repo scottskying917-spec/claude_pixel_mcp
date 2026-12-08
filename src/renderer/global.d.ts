@@ -1,4 +1,5 @@
 import type { CabinetListData, CabinetReadResult, ControllerId, ConversationMenuData, CustomSoundData, FindMeEntry, FindMeEvent, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot, OfficeStateDump, SwitchLaunchChoice, UpdateState } from '../shared/types.ts';
+import type { Assignment, ExpiryChoice, WorkflowBoardData, WorkflowResult, WorkflowStatus } from '../shared/workflow.ts';
 
 declare global {
   interface Window {
@@ -41,6 +42,22 @@ declare global {
       onUpdate(listener: (state: UpdateState) => void): () => void;
       /** Downloads and installs the version on offer; ignored unless one is offered or failed. */
       startUpdate(): Promise<void>;
+      /** The workflow board (M8): every role's options with their quota, the templates and the expiry choices. */
+      getWorkflow(): Promise<WorkflowBoardData>;
+      /** The workflow last written. */
+      getWorkflowStatus(): Promise<WorkflowStatus>;
+      /** Writes the rules file; main refuses an option a role does not offer or an agy model agy does not list. */
+      applyWorkflow(assignment: Assignment, expiry: ExpiryChoice): Promise<WorkflowResult>;
+      /** Deletes the rules file, so new sessions follow CLAUDE.md again. */
+      disableWorkflow(): Promise<WorkflowResult>;
+      /** Saves the assignment as 「自訂 N」. */
+      saveWorkflowTemplate(assignment: Assignment): Promise<WorkflowResult>;
+      /** A custom template only. */
+      deleteWorkflowTemplate(id: string): Promise<WorkflowResult>;
+      /** The written workflow changed. Returns the unsubscribe function. */
+      onWorkflow(listener: (status: WorkflowStatus) => void): () => void;
+      /** Main asks for the workflow board after a toast click for a workflow that ran out (M8 D6). Returns the unsubscribe function. */
+      onOpenWorkflowBoard(listener: () => void): () => void;
     };
   }
 }

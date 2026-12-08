@@ -1,6 +1,7 @@
 // Sandboxed preloads cannot load ES modules, so this file compiles to CommonJS (index.cjs).
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import type { CabinetListData, CabinetReadResult, ControllerId, ConversationMenuData, CustomSoundData, FindMeEntry, FindMeEvent, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot, SwitchLaunchChoice, UpdateState } from '../shared/types.ts';
+import type { Assignment, ExpiryChoice, WorkflowBoardData, WorkflowResult, WorkflowStatus } from '../shared/workflow.ts';
 
 // The native window's focus, owned by the main process. Playwright's focus emulation keeps
 // `document.hasFocus()` true even when another window has focus, so the page cannot ask the DOM.
@@ -57,4 +58,27 @@ contextBridge.exposeInMainWorld('pixelApi', {
   },
   /** Downloads and installs the version on offer; main ignores it unless one is offered or failed. */
   startUpdate: (): Promise<void> => ipcRenderer.invoke('update:start'),
+  /** The workflow board (M8): every role's options with their quota, the templates and the expiry choices. */
+  getWorkflow: (): Promise<WorkflowBoardData> => ipcRenderer.invoke('workflow:get'),
+  /** The workflow last written; later changes are pushed through `onWorkflow`. */
+  getWorkflowStatus: (): Promise<WorkflowStatus> => ipcRenderer.invoke('workflow:status'),
+  /** Writes the rules file; main checks the assignment and the expiry choice and refuses anything else. */
+  applyWorkflow: (assignment: Assignment, expiry: ExpiryChoice): Promise<WorkflowResult> => ipcRenderer.invoke('workflow:apply', assignment, expiry),
+  /** Deletes the rules file, so new sessions follow CLAUDE.md again. */
+  disableWorkflow: (): Promise<WorkflowResult> => ipcRenderer.invoke('workflow:disable'),
+  saveWorkflowTemplate: (assignment: Assignment): Promise<WorkflowResult> => ipcRenderer.invoke('workflow:save-template', assignment),
+  /** A custom template only; main refuses a built-in one. */
+  deleteWorkflowTemplate: (id: string): Promise<WorkflowResult> => ipcRenderer.invoke('workflow:delete-template', id),
+  /** Returns the unsubscribe function. */
+  onWorkflow(listener: (status: WorkflowStatus) => void): () => void {
+    const relay = (_event: IpcRendererEvent, status: WorkflowStatus) => listener(status);
+    ipcRenderer.on('office:workflow', relay);
+    return () => ipcRenderer.removeListener('office:workflow', relay);
+  },
+  /** A toast click for a workflow that ran out: open the workflow board (M8 D6). Returns the unsubscribe function. */
+  onOpenWorkflowBoard(listener: () => void): () => void {
+    const relay = () => listener();
+    ipcRenderer.on('office:open-workflow-board', relay);
+    return () => ipcRenderer.removeListener('office:open-workflow-board', relay);
+  },
 });

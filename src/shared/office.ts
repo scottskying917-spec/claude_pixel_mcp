@@ -6,7 +6,7 @@ export const TILE_SIZE = 16;
 
 export type TileDef =
   | {
-      kind: 'wall' | 'floor' | 'door' | 'spawn' | 'desk' | 'pantry_counter' | 'pantry_floor' | 'cabinet' | 'file' | 'terminal' | 'update_box' | 'guest_seat' | 'waiting';
+      kind: 'wall' | 'floor' | 'door' | 'spawn' | 'desk' | 'pantry_counter' | 'pantry_floor' | 'cabinet' | 'file' | 'terminal' | 'update_box' | 'guest_seat' | 'waiting' | 'board';
       solid: boolean;
       color: number;
     }
@@ -31,6 +31,8 @@ export const TILES: Readonly<Record<string, TileDef>> = {
   C: { kind: 'cabinet', solid: true, color: 0x5d6470 },
   f: { kind: 'file', solid: true, color: 0xf2d16b },
   T: { kind: 'terminal', solid: true, color: 0x3b6e8c },
+  // The workflow board (M8 D9) on the wall, two tiles wide: the scene draws its picture over them.
+  W: { kind: 'board', solid: true, color: 0xf4f1e8 },
   // Where the glowing box stands while a new version waits: plain floor to the eye and the feet until then.
   b: { kind: 'update_box', solid: false, color: FLOOR_COLOR },
   o: { kind: 'seat', model: 'opus', solid: false, color: SEAT_COLOR },
@@ -41,12 +43,12 @@ export const TILES: Readonly<Record<string, TileDef>> = {
 };
 
 /**
- * Pantry top left, file icon and cabinet top right, five desks with a seat behind each, three guest desks below them
+ * Pantry top left, the workflow board on the wall in the middle, file icon and cabinet top right, five desks with a seat behind each, three guest desks below them
  * with the waiting tiles beside, door at the bottom, the model switch terminal right of it and the update box left.
  */
 export const OFFICE_ROWS: readonly string[] = [
   '####################',
-  '#KKKK..........fCC.#',
+  '#KKKK....WW....fCC.#',
   '#,,,,..............#',
   '#,,,,..............#',
   '#....o..n..h..g..s.#',
@@ -73,6 +75,8 @@ export interface Office {
   file: Tile;
   /** Standing next to any of these opens the file cabinet. Left to right, top to bottom. */
   cabinet: readonly Tile[];
+  /** The workflow board (M8): standing next to it, or a click on it, opens the board. Left to right. */
+  board: readonly Tile[];
   /** Where subagents sit, each behind a desk. Left to right. */
   guestSeats: readonly Tile[];
   /** Where subagents stand while every guest seat is taken. Top to bottom, left to right. */
@@ -90,7 +94,7 @@ export function parseOffice(rows: readonly string[]): Office {
   /** The tiles a map must have exactly one of. */
   const unique: Record<'spawn' | 'terminal' | 'update_box' | 'file', Tile[]> = { spawn: [], terminal: [], update_box: [], file: [] };
   /** The tiles a map lists, in reading order. */
-  const lists: Record<'cabinet' | 'guest_seat' | 'waiting' | 'door' | 'pantry_floor', Tile[]> = { cabinet: [], guest_seat: [], waiting: [], door: [], pantry_floor: [] };
+  const lists: Record<'cabinet' | 'board' | 'guest_seat' | 'waiting' | 'door' | 'pantry_floor', Tile[]> = { cabinet: [], board: [], guest_seat: [], waiting: [], door: [], pantry_floor: [] };
   const seats: Partial<Record<ModelId, Tile>> = {};
   rows.forEach((row, y) => {
     if (row.length !== OFFICE_WIDTH) throw new OfficeMapError(`row ${y}: expected ${OFFICE_WIDTH} columns, got ${row.length}`);
@@ -109,6 +113,7 @@ export function parseOffice(rows: readonly string[]): Office {
     if (tiles.length !== 1) throw new OfficeMapError(`expected 1 ${kind}, got ${tiles.length}`);
   }
   if (!lists.cabinet.length) throw new OfficeMapError('no cabinet');
+  if (!lists.board.length) throw new OfficeMapError('no workflow board');
   if (!lists.door.length) throw new OfficeMapError('no door');
   const missing = MODEL_IDS.filter((id) => !seats[id]);
   if (missing.length) throw new OfficeMapError(`no seat for ${missing.join(', ')}`);
@@ -120,6 +125,7 @@ export function parseOffice(rows: readonly string[]): Office {
     updateBox: unique.update_box[0],
     file: unique.file[0],
     cabinet: lists.cabinet,
+    board: lists.board,
     guestSeats: lists.guest_seat,
     waitingTiles: lists.waiting,
     doors: lists.door,

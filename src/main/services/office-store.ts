@@ -20,6 +20,7 @@ import {
   tickTimeouts,
 } from '../../shared/state-machine.ts';
 import type { ControllerId, FindMeCall, OfficeSnapshot } from '../../shared/types.ts';
+import type { WorkflowQuotaInputs } from '../../shared/workflow.ts';
 import { AGY_POLL_MS, pollAgy, runAgyUsage, type AgyRunner } from '../watchers/agy-poller.ts';
 import { createEventsTailer, type TailerOptions } from '../watchers/events-tailer.ts';
 import { readTextOrNull, watchFile, withRetry, type WatchOptions } from '../watchers/file-watcher.ts';
@@ -55,6 +56,8 @@ export interface OfficeStore {
   snapshot(): OfficeSnapshot;
   /** Switches who has taken over the work: Opus's quota moves with it, and a snapshot is pushed. */
   setController(controller: ControllerId): void;
+  /** The quota sources as last read, with the bound project's own STATE.md lines: what the workflow board reads (M8). */
+  quotaInputs(): WorkflowQuotaInputs;
   /** Lines in events.jsonl skipped because they did not parse. */
   readonly unparsableEvents: number;
   /** Stops every timer, watcher and poll. */
@@ -281,6 +284,7 @@ export function startOfficeStore({
       applyController(m, next, inputs, Date.now());
       changed();
     },
+    quotaInputs: () => ({ statusline: inputs.statusline, agyUsage: inputs.agyUsage, boundQuota: projects.boundLines() }),
     get unparsableEvents() {
       return tailer.unparsable;
     },

@@ -26,6 +26,7 @@ import {
   type VisitState,
 } from './types.ts';
 import { callVisitor, tickVisits, walkTo, type Visits } from './visits.ts';
+import type { WorkflowBoardDump, WorkflowStatus } from './workflow.ts';
 
 export const WALK_SEQUENCE = [0, 1, 0, 2] as const;
 export const WALK_FPS = 8;
@@ -90,6 +91,8 @@ export interface World {
   cabinet: CabinetViewDump | null;
   /** A new version: while there is one its box stands on `office.updateBox` and blocks the player. */
   update: UpdateDump;
+  workflowBoard: WorkflowBoardDump | null;
+  workflow: WorkflowStatus | null;
 }
 
 /** Everyone at their seat, idle, quota unknown: what an empty office machine reports. */
@@ -113,6 +116,8 @@ export function createWorld(office: Office): World {
     logView: null,
     cabinet: null,
     update: { phase: 'none', bannerShown: false },
+    workflowBoard: null,
+    workflow: null,
   };
 }
 
@@ -364,5 +369,7 @@ export function dumpState(world: World): OfficeStateDump {
     logView: world.logView && { ...world.logView },
     cabinet: world.cabinet && { ...world.cabinet },
     update: { ...world.update },
+    workflowBoard: world.workflowBoard && { ...world.workflowBoard, draft: world.workflowBoard.draft && { ...world.workflowBoard.draft } },
+    workflow: world.workflow && structuredClone(world.workflow),
   };
 }

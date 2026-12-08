@@ -212,3 +212,15 @@ describe('isolated mode keeps every read inside the data dir', () => {
     expect([...quotas.grokOut(T0)]).toEqual(['real']);
   });
 });
+
+describe('the bound project’s own lines (M8 D7)', () => {
+  it('are the bound file’s 額度 lines only, never another project’s; null without a bound file', async () => {
+    const alpha = project('alpha', stateMd(grokOut('gemini-4-neon-high')));
+    const quotas = isolated({ name: 'alpha', file: join(alpha, '.ai', 'STATE.md') });
+    quotas.touch(project('beta', stateMd(grokOut())), 'beta', T0);
+    await quotas.refresh(T0);
+    expect(models(quotas.boundLines())).toEqual(['gemini-4-neon-high']);
+    expect(models(quotas.merged())).toEqual(['gemini-4-neon-high', 'grok']);
+    expect(isolated().boundLines()).toBeNull();
+  });
+});
