@@ -52,6 +52,13 @@ export interface DataPaths {
   sources: Readonly<Record<DataSourceId, string | null>>;
   /** `agy models` output: the fixture in isolated mode, else the app's cache of the last good run. Not a doctor source. */
   agyModels: string;
+  /**
+   * agy CLI's own data (12/8 v2): `conversation_summaries.db` and `conversations/<id>.db`, read only, for the switch menu's
+   * conversation step. The data dir's `agy` folder in isolated mode. Not a doctor source.
+   */
+  agyDataDir: string;
+  /** Claude Code's conversation records (`<key>/<id>.jsonl`), read only, for the same step. The data dir's `claude-projects` in isolated mode. Not a doctor source. */
+  claudeProjectsDir: string;
   /** The AI 找我 log (M3 D4), next to the app's other files. Not a doctor source. */
   findMeLog: string;
   /** Folder where optional custom sound (`find-me-sound.wav|mp3|ogg`) lives: dataDir in isolated mode, userData in default. */
@@ -72,6 +79,8 @@ export function resolveDataPaths({ dataDir, homeDir, userDataDir, projectDir }: 
         cabinet: join(dataDir, 'cabinet'),
       },
       agyModels: join(dataDir, 'agy-models.txt'),
+      agyDataDir: join(dataDir, 'agy'),
+      claudeProjectsDir: join(dataDir, 'claude-projects'),
       findMeLog: join(dataDir, 'find-me.jsonl'),
       customSoundDir: dataDir,
     };
@@ -87,6 +96,8 @@ export function resolveDataPaths({ dataDir, homeDir, userDataDir, projectDir }: 
       cabinet: join(homeDir, '.claude'),
     },
     agyModels: join(userDataDir, 'agy-models.txt'),
+    agyDataDir: join(homeDir, '.gemini', 'antigravity-cli'),
+    claudeProjectsDir: join(homeDir, '.claude', 'projects'),
     findMeLog: join(userDataDir, 'find-me.jsonl'),
     customSoundDir: userDataDir,
   };

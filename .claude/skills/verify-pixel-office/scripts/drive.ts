@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { _electron, type ElectronApplication, type Page } from 'playwright';
+import { DEMO_AGY, DEMO_CLAUDE, DEMO_SNIPPETS, seedDemoConversations } from '../../../../fixtures/conversation-fixtures.ts';
 import { FAKE_KEY, KEYED_DESCRIPTION_SHOWN, permissionRequest, preToolUse, sessionEnd, subagentStart, subagentStop, type Caller } from '../../../../fixtures/hook-payloads.ts';
 import { MONITOR_SCREEN, STATE_CUE, ZZZ, popupLines, type Cue } from '../../../../src/renderer/visuals.ts';
 import { findAgyGroup, parseAgyUsage } from '../../../../src/shared/formats.ts';
@@ -671,6 +672,10 @@ async function inspectCard(s: Session): Promise<void> {
 }
 
 const AGY_OPUS: ControllerId = 'agy:claude-opus-5-5-high';
+/** agy's conversation step on the demo conversations (12/8 v2): the newest first, a new one, then the project's two others. */
+const AGY_ROWS = [`resume:${DEMO_AGY.recent}`, 'new', `resume:${DEMO_AGY.handoff}`, `resume:${DEMO_AGY.subfolder}`];
+/** Claude Code's: the conversation in use first, a new one, the project's older one, Claude Code's own picker. */
+const CLAUDE_ROWS = [`resume:${DEMO_CLAUDE.current}`, 'new', `resume:${DEMO_CLAUDE.older}`, 'resume-picker'];
 /** The rows the fixture's agy-models.txt gives (12/8): Claude Code, then Opus, Sonnet, Neon and Carbon at Medium and High. */
 const FIXTURE_OPTIONS = ['claude', ...['opus-5-5-medium', 'opus-5-5-high', 'sonnet-5-5-medium', 'sonnet-5-5-high'].map((m) => `agy:claude-${m}`), ...['neon-medium', 'neon-high', 'carbon-medium', 'carbon-high'].map((m) => `agy:gemini-4-${m}`)];
 /** Opus, its quota bar and countdown, and the AGY badge left of the bar. */
@@ -690,6 +695,9 @@ async function modelSwitch(s: Session): Promise<void> {
   if (at < 0) throw new Error(`model-switch needs a bound project: ${SKILL} app --journey model-switch --mkdir "switch project; demo" -- --project "{tmp}/switch project; demo"`);
   const project = resolve(app.argv[at + 1]);
   const agyCommand = `agy --model claude-opus-5-5-high -i '${HANDOFF_PROMPT}'`;
+  // 12/8 v2: demo conversations for this run's project; the conversation in use started outside it.
+  const startDir = join(s.scratch.tmp, 'launched here; 起點');
+  seedDemoConversations({ dataDir: app.dataDir, projectDir: project, startDir, otherDir: join(s.scratch.tmp, 'other project') });
 
   const launches = (): Launch[] => (existsSync(s.scratch.terminalLaunches) ? (completeJsonLines(readFileSync(s.scratch.terminalLaunches, 'utf8')) as Launch[]) : []);
   /** The fake terminal runs on its own schedule: waits up to 5 s for launch number `n`. */
@@ -719,7 +727,7 @@ async function modelSwitch(s: Session): Promise<void> {
   await waitState('modelMenu.selectedController=claude');
   const opened = await readState(s);
   const text = await menuText();
-  check(s, 'Enter beside the terminal opens the menu: Claude Code, then Opus, Sonnet, Neon and Carbon at Medium and High, the cursor on the current one', show(opened.modelMenu) === show({ open: true, selectedIndex: 0, selectedController: 'claude', options: FIXTURE_OPTIONS, busy: false, error: null }), opened.modelMenu);
+  check(s, 'Enter beside the terminal opens the menu: Claude Code, then Opus, Sonnet, Neon and Carbon at Medium and High, the cursor on the current one', show(opened.modelMenu) === show({ open: true, step: 'model', selectedIndex: 0, selectedController: 'claude', options: FIXTURE_OPTIONS, rows: [], selectedRow: null, busy: false, error: null }), opened.modelMenu);
   check(s, 'the menu names the project folder, not its path, marks Claude Code as current, shows Carbon High last, and no Low, XHigh or Hydrogen', text.includes(`專案 ${basename(project)}`) && text.includes('▶ Claude Code (claude)（目前）') && text.includes('agy · Gemini 4 Carbon (High)') && !text.includes(s.scratch.tmp) && !/\(Low\)|XHigh|Hydrogen|Orchestrator/.test(text), text);
   await shot('menu-open');
 
@@ -736,11 +744,39 @@ async function modelSwitch(s: Session): Promise<void> {
   check(s, 'in the menu ArrowDown moves only the cursor: two rows down is agy Opus 5.5 High, and the player stays put', picked.modelMenu?.selectedIndex === 2 && sameTile(picked.player.tile, beside) && !picked.player.moving, { menu: picked.modelMenu, player: picked.player });
   await shot('menu-agy-opus');
 
+  // 12/8: Enter picks the model; a second step picks the conversation.
+  await press('Enter');
+  await waitState(`modelMenu.selectedRow=${AGY_ROWS[0]}`);
+  const step2 = await readState(s);
+  const step2Text = await menuText();
+  check(
+    s,
+    "Enter on agy Opus starts no terminal yet: it lists this project's conversations newest first by what the user last said, 開新對話 second, no /plan run or other project, the cursor on the newest",
+    step2.modelMenu?.step === 'conversation' &&
+      show(step2.modelMenu.rows) === show(AGY_ROWS) &&
+      launches().length === 0 &&
+      step2Text.includes(`▶ ${DEMO_SNIPPETS[DEMO_AGY.recent]}（`) &&
+      step2Text.includes(' · 進行中）') &&
+      step2Text.includes('開新對話（讀 STATE.md）') &&
+      step2Text.includes('接手未完成的工作（') &&
+      !/\/plan|別的專案|untitled|Resume/.test(step2Text),
+    { menu: step2.modelMenu, text: step2Text },
+  );
+  await shot('menu-agy-conversations');
+  await press('Escape');
+  await waitState('modelMenu.step=model');
+  const stepBack = await readState(s);
+  check(s, 'Esc goes back to the models with the cursor still on agy Opus 5.5 High', stepBack.modelMenu?.open === true && stepBack.modelMenu.selectedController === AGY_OPUS && launches().length === 0, stepBack.modelMenu);
+  await press('Enter');
+  await waitState(`modelMenu.selectedRow=${AGY_ROWS[0]}`);
+  await press('ArrowDown');
+  await waitState('modelMenu.selectedRow=new');
+
   await press('Enter');
   await waitState('modelMenu.open=false');
   await waitState(`controller=${AGY_OPUS}`);
   const first = await launched(1);
-  check(s, 'Enter starts one terminal in the project, running agy Opus 5.5 High with the hand-off prompt', first.length === 1 && first[0].cwd === project && first[0].plan.cwd === project && first[0].plan.args.at(-1) === agyCommand, first);
+  check(s, 'Enter on 開新對話 starts one terminal in the project, running agy Opus 5.5 High with the hand-off prompt', first.length === 1 && first[0].cwd === project && first[0].plan.cwd === project && first[0].plan.args.at(-1) === agyCommand, first);
   check(s, 'the switch saves agy Opus 5.5 High in controller.json', show(saved()) === show({ controller: AGY_OPUS }), saved());
 
   await waitState('creature:opus.quotaColor=gray');
@@ -764,6 +800,17 @@ async function modelSwitch(s: Session): Promise<void> {
   for (let i = 0; i < 2; i++) await press('ArrowUp');
   await waitState('modelMenu.selectedController=claude');
   await press('Enter');
+  await waitState(`modelMenu.selectedRow=${CLAUDE_ROWS[0]}`);
+  const claudeRows = await readState(s);
+  const claudeText = await menuText();
+  check(
+    s,
+    "Claude Code's step lists the conversation in use first (it started outside the project), a new one, the project's older one and Claude's own list, the cursor on the one in use",
+    show(claudeRows.modelMenu?.rows) === show(CLAUDE_ROWS) && claudeText.includes(`▶ ${DEMO_SNIPPETS[DEMO_CLAUDE.current]}（`) && claudeText.includes(DEMO_SNIPPETS[DEMO_CLAUDE.older]) && claudeText.includes('從 Claude 的對話清單挑…'),
+    { menu: claudeRows.modelMenu, text: claudeText },
+  );
+  await shot('menu-claude-conversations');
+  await press('Enter');
   await waitState('modelMenu.open=false');
   await waitState('controller=claude');
   await waitState('creature:opus.quotaColor=normal');
@@ -775,8 +822,14 @@ async function modelSwitch(s: Session): Promise<void> {
   const both = await launched(2);
   check(
     s,
-    'terminal-launches.jsonl holds exactly two launches, agy Opus then Claude Code, both in the project',
-    both.length === 2 && both.every((l) => l.cwd === project && l.plan.cwd === project) && both[0].plan.args.at(-1) === agyCommand && both[1].plan.args.at(-1) === s.scratch.env.PIXEL_OFFICE_CLAUDE_CMD,
+    'terminal-launches.jsonl holds exactly two launches: agy Opus in the project, then Claude Code resuming the conversation in use by id (the stand-in command) in the folder it started in',
+    both.length === 2 &&
+      both[0].cwd === project &&
+      both[0].plan.cwd === project &&
+      both[0].plan.args.at(-1) === agyCommand &&
+      both[1].cwd === startDir &&
+      both[1].plan.cwd === startDir &&
+      both[1].plan.args.at(-1) === `${s.scratch.env.PIXEL_OFFICE_CLAUDE_CMD} --resume ${DEMO_CLAUDE.current}`,
     both,
   );
   check(s, 'controller.json says claude', show(saved()) === show({ controller: 'claude' }), saved());
@@ -795,6 +848,27 @@ async function modelSwitch(s: Session): Promise<void> {
   await press('Escape');
   await waitState('modelMenu.open=false');
   check(s, 'Esc closes it with the controller still Claude Code and no third launch', (await readState(s)).controller === 'claude' && launches().length === 2, launches());
+
+  // 12/8: resume an older agy conversation of this project by its id.
+  await press('m');
+  await waitState(`modelMenu.selectedController=${AGY_OPUS}`);
+  await press('Enter');
+  await waitState(`modelMenu.selectedRow=${AGY_ROWS[0]}`);
+  for (let i = 0; i < 2; i++) await press('ArrowDown');
+  await waitState(`modelMenu.selectedRow=resume:${DEMO_AGY.handoff}`);
+  await shot('menu-agy-older');
+  await press('Enter');
+  await waitState('modelMenu.open=false');
+  await waitState(`controller=${AGY_OPUS}`);
+  const third = await launched(3);
+  check(s, 'picking an older conversation starts a third terminal in the project running agy with --conversation and its id, and no prompt', third.length === 3 && third[2].cwd === project && third[2].plan.args.at(-1) === `agy --model claude-opus-5-5-high --conversation ${DEMO_AGY.handoff}`, third[2]);
+  await press('m');
+  await waitState(`modelMenu.selectedController=${AGY_OPUS}`);
+  await press('Enter');
+  await waitState(`modelMenu.selectedRow=${AGY_ROWS[0]}`);
+  await press('m');
+  await waitState('modelMenu.open=false');
+  check(s, 'M closes the menu from the conversation step and starts nothing', launches().length === 3, launches());
 }
 
 /** What the boundary guards saw: toasts main tried to show, and every sound the page played with the volume the app set. */

@@ -103,6 +103,23 @@ describe('expandHome', () => {
   });
 });
 
+describe('conversation folders (12/8 v2)', () => {
+  it('isolated: folders inside the data dir; default: agy CLI and Claude Code own folders in the home dir', () => {
+    const isolated = resolveDataPaths({ dataDir, homeDir: home, userDataDir: userData });
+    expect(isolated.agyDataDir).toBe(join(dataDir, 'agy'));
+    expect(isolated.claudeProjectsDir).toBe(join(dataDir, 'claude-projects'));
+    const real = resolveDataPaths({ homeDir: home, userDataDir: userData, projectDir: project });
+    expect(real.agyDataDir).toBe(join(home, '.gemini', 'antigravity-cli'));
+    expect(real.claudeProjectsDir).toBe(join(home, '.claude', 'projects'));
+  });
+
+  it('are not doctor sources', () => {
+    const sources = Object.values(resolveDataPaths({ homeDir: home, userDataDir: userData, projectDir: project }).sources);
+    expect(sources).not.toContain(join(home, '.gemini', 'antigravity-cli'));
+    expect(sources).not.toContain(join(home, '.claude', 'projects'));
+  });
+});
+
 describe('agyModels', () => {
   it('isolated: the fixture in the data dir; default: the cache in userData', () => {
     expect(resolveDataPaths({ dataDir, homeDir: home, userDataDir: userData }).agyModels).toBe(join(dataDir, 'agy-models.txt'));

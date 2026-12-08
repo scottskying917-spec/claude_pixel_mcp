@@ -1,6 +1,6 @@
 // Sandboxed preloads cannot load ES modules, so this file compiles to CommonJS (index.cjs).
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
-import type { CabinetListData, CabinetReadResult, ControllerId, CustomSoundData, FindMeEntry, FindMeEvent, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot } from '../shared/types.ts';
+import type { CabinetListData, CabinetReadResult, ControllerId, ConversationMenuData, CustomSoundData, FindMeEntry, FindMeEvent, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot, SwitchLaunchChoice } from '../shared/types.ts';
 
 // The native window's focus, owned by the main process. Playwright's focus emulation keeps
 // `document.hasFocus()` true even when another window has focus, so the page cannot ask the DOM.
@@ -23,8 +23,10 @@ contextBridge.exposeInMainWorld('pixelApi', {
     return () => ipcRenderer.removeListener('office:snapshot', relay);
   },
   listModelOptions: (): Promise<ModelSwitchMenuData> => ipcRenderer.invoke('model-switch:list'),
-  /** Opens a new terminal for `controller` in the bound project; main checks the id and ignores anything else. */
-  switchController: (controller: ControllerId): Promise<ModelSwitchResult> => ipcRenderer.invoke('model-switch:select', controller),
+  /** The menu's second step for `controller`: which conversation to open (12/8). */
+  listConversations: (controller: ControllerId): Promise<ConversationMenuData> => ipcRenderer.invoke('model-switch:conversations', controller),
+  /** Opens a new terminal for `controller` in the bound project, as `choice` asks; main checks both and ignores anything else. */
+  switchController: (controller: ControllerId, choice?: SwitchLaunchChoice): Promise<ModelSwitchResult> => ipcRenderer.invoke('model-switch:select', controller, choice),
   /** A creature coming to find the player. Returns the unsubscribe function. */
   onFindMe(listener: (event: FindMeEvent) => void): () => void {
     const relay = (_event: IpcRendererEvent, event: FindMeEvent) => listener(event);

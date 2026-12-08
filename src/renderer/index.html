@@ -80,6 +80,8 @@
         user-select: none;
       }
       #model-switch-menu[hidden] { display: none; }
+      /* A row is one line however long its conversation title (12/8): up to nine rows must stay inside the window. */
+      #model-switch-menu .option, #model-switch-menu .selected { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
       #model-switch-menu .title { color: #ffe066; }
       #model-switch-menu .info, #model-switch-menu .hint { color: #b8b8c4; }
       #model-switch-menu .selected { background: #4ecdc4; color: #14121e; }

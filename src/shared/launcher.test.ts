@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { ControllerId } from './types.ts';
+import type { ControllerId, SwitchLaunchChoice } from './types.ts';
 import { findWindowsTerminal, loadLastProject, saveLastProject, switchLaunchPlan, switchTerminalCommand } from './launcher.ts';
 
 /** Claude Code, as --launch opens it. */
@@ -168,5 +168,50 @@ describe('switchLaunchPlan', () => {
   it('PIXEL_OFFICE_NO_WT in isolated mode hands the fake terminal the console fallback', () => {
     const plan = switchLaunchPlan({ ...base, controller, env: { ...seams, PIXEL_OFFICE_DATA_DIR: 'C:\\data', PIXEL_OFFICE_NO_WT: '1' } });
     expect(JSON.parse(plan.args[1])).toEqual({ ...switchTerminalCommand({ projectDir, wtPath: null, controller }), cwd: projectDir });
+  });
+});
+
+describe('switchTerminalCommand with a launch choice (12/8)', () => {
+  const projectDir = 'C:\\Users\\demo\\work\\my project';
+  const ID = 'a0000000-0000-4000-8000-000000000004';
+  const command = (controller: ControllerId, launch: SwitchLaunchChoice, wtPath: string | null = WT, claudeCommand?: string) =>
+    switchTerminalCommand({ projectDir, wtPath, controller, claudeCommand, launch }).args.at(-1);
+
+  it('resumes an agy conversation by id, with no hand-off prompt, in wt and without it', () => {
+    for (const wtPath of [WT, null]) {
+      expect(command('agy:gemini-4-neon-high', { kind: 'resume', id: ID }, wtPath)).toBe(`agy --model gemini-4-neon-high --conversation ${ID}`);
+    }
+  });
+
+  it('keeps the hand-off prompt for a new agy conversation, which is also the default', () => {
+    const fresh = switchTerminalCommand({ projectDir, wtPath: WT, controller: 'agy:claude-opus-5-5-high' });
+    expect(command('agy:claude-opus-5-5-high', { kind: 'new' })).toBe(fresh.args.at(-1));
+    expect(fresh.args.at(-1)).toContain(" -i '讀 .ai/STATE.md");
+  });
+
+  it('resumes a Claude Code conversation by id, starts one or opens its picker, with the stand-in command too (v2)', () => {
+    for (const wtPath of [WT, null]) expect(command('claude', { kind: 'resume', id: ID }, wtPath)).toBe(`claude --resume ${ID}`);
+    expect(command('claude', { kind: 'new' })).toBe('claude');
+    expect(command('claude', { kind: 'resume-picker' })).toBe('claude --resume');
+    expect(command('claude', { kind: 'resume', id: ID }, null, 'echo hi')).toBe(`echo hi --resume ${ID}`);
+  });
+
+  it.each([
+    ['claude', { kind: 'continue' }],
+    ['claude', { kind: 'resume', id: `${ID} --dangerously-skip-permissions` }],
+    ['agy:claude-opus-5-5-high', { kind: 'continue' }],
+    ['agy:claude-opus-5-5-high', { kind: 'resume-picker' }],
+    ['agy:claude-opus-5-5-high', { kind: 'resume', id: `${ID}; calc` }],
+    ['agy:claude-opus-5-5-high', { kind: 'resume', id: ID.toUpperCase() }],
+  ] as const)('refuses %s with %j before it reaches a command line', (controller, launch) => {
+    for (const wtPath of [WT, null]) expect(() => command(controller, launch as SwitchLaunchChoice, wtPath)).toThrow(/invalid launch/);
+  });
+
+  it('switchLaunchPlan passes the choice on to the real plan and to the fake terminal', () => {
+    const base = { projectDir, execPath: 'C:\\electron.exe', exists: (p: string) => p === WT };
+    expect(switchLaunchPlan({ ...base, controller: 'claude', env: {}, launch: { kind: 'resume', id: ID } }).args.at(-1)).toBe(`claude --resume ${ID}`);
+    const env = { PIXEL_OFFICE_DATA_DIR: 'C:\\data', PIXEL_OFFICE_TERMINAL: 'C:\\fake.js', PATH: 'C:\\Apps\\WindowsApps' };
+    const plan = switchLaunchPlan({ ...base, controller: 'agy:gemini-4-carbon-high', env, launch: { kind: 'resume', id: ID } });
+    expect(JSON.parse(plan.args[1]).args.at(-1)).toBe(`agy --model gemini-4-carbon-high --conversation ${ID}`);
   });
 });

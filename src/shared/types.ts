@@ -104,12 +104,61 @@ export type ModelSwitchResult = { ok: true; controller: ControllerId } | { ok: f
 /** The menu as `window.__pixelOffice.state()` reports it. */
 export interface ModelMenuDump {
   open: boolean;
+  /** `model` picks the controller; `conversation` (12/8) picks how its terminal starts. */
+  step: 'model' | 'conversation';
+  /** The model step's cursor and row, kept through the conversation step. */
   selectedIndex: number;
   selectedController: ControllerId | null;
   options: ControllerId[];
+  /** The conversation step's row keys (`ConversationRow.key`) and the one under its cursor; empty and null elsewhere. */
+  rows: string[];
+  selectedRow: string | null;
   /** A switch is under way. */
   busy: boolean;
   error: string | null;
+}
+
+// ---- Resuming a conversation on a switch (12/8) ----
+
+/**
+ * How the new terminal starts the controller: `new` (agy sends the hand-off prompt), `resume` one listed conversation
+ * by id (Claude Code `--resume <id>`, agy `--conversation <id>`), or, for Claude Code only, `resume-picker`
+ * (`claude --resume`, its own list).
+ */
+export type SwitchLaunchChoice = { kind: 'new' } | { kind: 'resume-picker' } | { kind: 'resume'; id: string };
+
+/**
+ * One conversation the second step may offer (12/8 v2), read from agy's or Claude Code's own files on this computer.
+ * Only the cleaned snippet leaves the main process; the files are never copied or kept.
+ */
+export interface ConversationEntry {
+  /** A lowercase UUID (`isValidConversationId`). */
+  id: string;
+  modifiedMs: number;
+  /** Probably open in another terminal right now. */
+  active: boolean;
+  /** The user's last message in it, cleaned for display (`conversationSnippet`). */
+  snippet: string;
+  /** Claude Code only: the folder it started in, where `claude --resume` must run. Null for agy or when unknown. */
+  launchCwd: string | null;
+}
+
+/** One row of the menu's second step. */
+export interface ConversationRow {
+  /** `new`, `resume-picker` or `resume:<id>`: what `state()` reports. */
+  key: string;
+  choice: SwitchLaunchChoice;
+  /** Plain text for display. */
+  label: string;
+}
+
+/** What the main process gives the renderer for the second step, once a model is picked. */
+export interface ConversationMenuData {
+  controller: ControllerId;
+  /** The row to start on is the first. */
+  rows: ConversationRow[];
+  /** A short note when the conversations could not be read; null otherwise. */
+  warning: string | null;
 }
 
 // ---- AI 找我 (M3) ----

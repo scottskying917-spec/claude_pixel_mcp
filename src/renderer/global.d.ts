@@ -1,4 +1,4 @@
-import type { CabinetListData, CabinetReadResult, ControllerId, CustomSoundData, FindMeEntry, FindMeEvent, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot, OfficeStateDump } from '../shared/types.ts';
+import type { CabinetListData, CabinetReadResult, ControllerId, ConversationMenuData, CustomSoundData, FindMeEntry, FindMeEvent, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot, OfficeStateDump, SwitchLaunchChoice } from '../shared/types.ts';
 
 declare global {
   interface Window {
@@ -17,8 +17,10 @@ declare global {
       onSnapshot(listener: (snapshot: OfficeSnapshot) => void): () => void;
       /** The model switch menu's rows, the current controller and the bound folder's name. */
       listModelOptions(): Promise<ModelSwitchMenuData>;
-      /** Opens a new terminal for `controller` in the bound project; on success Opus's quota source follows it. */
-      switchController(controller: ControllerId): Promise<ModelSwitchResult>;
+      /** The second step for `controller` (12/8): Claude Code's three ways in, or agy's conversations by id. */
+      listConversations(controller: ControllerId): Promise<ConversationMenuData>;
+      /** Opens a new terminal for `controller` in the bound project, as `choice` asks (none: a new conversation); on success Opus's quota source follows it. */
+      switchController(controller: ControllerId, choice?: SwitchLaunchChoice): Promise<ModelSwitchResult>;
       /** A creature coming to find the player (`toast`: it was Tier 1). Returns the unsubscribe function. */
       onFindMe(listener: (event: FindMeEvent) => void): () => void;
       /** The find-me log, newest first, at most 100. */

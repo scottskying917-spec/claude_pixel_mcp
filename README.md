@@ -15,8 +15,8 @@ M1～M6 已完成。
 - **桌上的螢幕**：依角色正在用的工具類型發出不同顏色的光。
 - **AI 找我**：模型需要你的時候（等你核准、Opus 做完一整件工作、Opus 額度快用完），角色會走到你旁邊說「找你！」，並跳出 Windows 通知、播放音效；點一下通知會把視窗帶到最前面，Opus 做完後頭上會留著「！」等你回覆，把 `find-me-sound.wav`、`find-me-sound.mp3` 或 `find-me-sound.ogg` 放進 `%APPDATA%\claude-pixel-office\` 即可換成自己的通知音效。委派出去的工作（`agy -p`、`grok -p`、子代理）做完時，角色會走過來說「做完了！」，這種不跳通知。走到檔案圖示 `f` 旁按 Enter，可以看紀錄。
 - **檔案櫃**：在檔案櫃旁按 Enter，可以瀏覽 `CLAUDE.md`、skills 和 plugin 的 skills（唯讀，不顯示完整路徑）。
-- **模型切換**：在終端機旁或按 `M` 開選單，切換主控是 Claude Code 還是 agy 的模型。agy 只列 Opus、Sonnet、Neon、Carbon 的 Medium 和 High；主控換成 Neon 或 Carbon 時，Koru 的額度改看 agy 的 Gemini 額度。
-- **Opus 額度用完時改用 agy Opus**：Koru 會走過來說「額度用完了，可以改用 agy Opus」。點右下角的通知條、點 Windows 通知，或按 `M`，切換選單都會直接選好 agy Opus，按 Enter 才會真的切換。
+- **模型切換**：在終端機旁或按 `M` 開選單，切換主控是 Claude Code 還是 agy 的模型。agy 只列 Opus、Sonnet、Neon、Carbon 的 Medium 和 High；主控換成 Neon 或 Carbon 時，Koru 的額度改看 agy 的 Gemini 額度。選好模型按 Enter 之後，第二步選要接哪個對話：列出這個專案的對話，最新的排最上面（游標預設在這），每一列顯示你在那個對話最後說的一句話（前 20 字）和時間，接著是「開新對話」和其他較舊的對話；Claude Code 最後還有「從 Claude 的對話清單挑…」。對話是從 agy 和 Claude Code 自己存在這台電腦上的檔案讀的（唯讀，不複製、不上傳）。正在用的 Claude Code 對話即使是在別的資料夾開的也會列出，選了會回到它當初開的資料夾接上；接舊對話就不用再讀一次 STATE.md。
+- **Opus 額度用完時改用 agy Opus**：Koru 會走過來說「額度用完了，可以改用 agy Opus」。點右下角的通知條、點 Windows 通知，或按 `M`，切換選單都會直接選好 agy Opus，選好對話再按 Enter 才會真的切換。
 - **閒置**：沒事做 20 秒後，角色會在座位上打瞌睡，或走到茶水間。有新工作時會回到座位。
 - **子代理**：每個子代理都是自己的角色，從門口進來坐客座（滿了就在旁邊等），坐下後桌上的螢幕才會亮。做完後先來跟你說「做完了！」，再從門口離開。
 - **多個專案**：同時開好幾個專案時，畫面上方會列出所有專案。有兩個以上的專案在動時，忙碌的角色旁邊會標出它在做哪個專案。只要任一專案的 `.ai/STATE.md` 寫 Grok 額度用完，Grok 就會變紅。畫面上不會出現完整路徑或 STATE.md 的其他內容。

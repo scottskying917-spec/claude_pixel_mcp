@@ -186,11 +186,13 @@ describe('applySnapshot', () => {
 describe('dumpState modelMenu', () => {
   it('reports the open menu as a copy the caller cannot change the world through', () => {
     const world = createWorld(office);
-    world.modelMenu = { open: true, selectedIndex: 1, selectedController: 'agy:claude-opus-5-5-high', options: ['claude', 'agy:claude-opus-5-5-high'], busy: false, error: null };
+    const menu = { open: true, step: 'conversation', selectedIndex: 1, selectedController: 'agy:claude-opus-5-5-high', options: ['claude', 'agy:claude-opus-5-5-high'], rows: ['new'], selectedRow: 'new', busy: false, error: null } as const;
+    world.modelMenu = { ...menu, options: [...menu.options], rows: [...menu.rows] };
     const dump = dumpState(world);
     expect(dump.modelMenu).toEqual(world.modelMenu);
     dump.modelMenu!.options.push('claude');
-    expect(world.modelMenu.options).toHaveLength(2);
+    dump.modelMenu!.rows.push('resume-picker');
+    expect(world.modelMenu).toMatchObject({ options: menu.options, rows: menu.rows });
   });
 });
 

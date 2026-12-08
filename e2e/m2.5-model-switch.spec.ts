@@ -3,9 +3,10 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { DEMO_AGY, DEMO_CLAUDE, DEMO_SNIPPETS, seedDemoConversations } from '../fixtures/conversation-fixtures.ts';
 import { findWindowsTerminal, switchTerminalCommand } from '../src/shared/launcher.ts';
 import { OFFICE_ROWS, parseOffice } from '../src/shared/office.ts';
-import type { ControllerId, CreatureDump, ModelId, Tile } from '../src/shared/types.ts';
+import type { ControllerId, CreatureDump, ModelId, SwitchLaunchChoice, Tile } from '../src/shared/types.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const SHOTS = join(ROOT, 'test-results', 'm2.5-model-switch');
@@ -54,7 +55,11 @@ const expectCreature = (id: ModelId, fields: Partial<CreatureDump>) => expect.po
 const controllerFile = () => join(dataDir, 'electron-user-data', 'controller.json');
 const savedController = () => JSON.parse(readFileSync(controllerFile(), 'utf8')) as unknown;
 const terminal = () => JSON.parse(readFileSync(record, 'utf8')) as { plan: { file: string; args: string[]; cwd: string }; cwd: string };
-const realPlan = (controller: ControllerId) => ({ ...switchTerminalCommand({ projectDir: project, wtPath: findWindowsTerminal(process.env, linkExists), controller }), cwd: project });
+/** What the real terminal would run, in `at`: the project, or where a resumed Claude Code conversation started. */
+const realPlan = (controller: ControllerId, launch?: SwitchLaunchChoice, at = project) => ({
+  ...switchTerminalCommand({ projectDir: at, wtPath: findWindowsTerminal(process.env, linkExists), controller, launch }),
+  cwd: at,
+});
 const shot = (name: string) => page.screenshot({ path: join(SHOTS, `${name}.png`) });
 const menuBox = () => page.locator('#model-switch-menu');
 
@@ -75,14 +80,20 @@ async function openWithM(): Promise<void> {
   await expect.poll(async () => (await menu())?.selectedController ?? null).not.toBeNull();
 }
 
-/** Picks `controller` in the menu with the keyboard and waits for the menu to close. */
-async function choose(controller: ControllerId): Promise<void> {
+/** Picks `controller`, then its conversation row `row` (12/8), with the keyboard, and waits for the menu to close. */
+async function choose(controller: ControllerId, row = 'new'): Promise<void> {
   await openWithM();
   const { selectedIndex, options } = (await menu())!;
   const target = options.indexOf(controller);
   expect(target).toBeGreaterThanOrEqual(0);
   for (let i = selectedIndex; i !== target; i += i < target ? 1 : -1) await page.keyboard.press(i < target ? 'ArrowDown' : 'ArrowUp');
   await expect.poll(async () => (await menu())?.selectedController).toBe(controller);
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await menu())?.rows.length ?? 0).toBeGreaterThan(0);
+  const rowIndex = (await menu())!.rows.indexOf(row);
+  expect(rowIndex).toBeGreaterThanOrEqual(0);
+  for (let i = 0; i < rowIndex; i++) await page.keyboard.press('ArrowDown');
+  await expect.poll(async () => (await menu())?.selectedRow).toBe(row);
   await page.keyboard.press('Enter');
   await expect.poll(async () => (await menu())?.open).toBe(false);
 }
@@ -136,7 +147,7 @@ test('M2.5-U3 the terminal and M open the menu; an open menu takes every key; on
 
   await test.step('Enter beside the terminal opens the menu: Claude Code, then Opus, Sonnet, Neon and Carbon at Medium and High, the folder name only', async () => {
     await press('Enter');
-    await expect.poll(menu).toEqual({ open: true, selectedIndex: 0, selectedController: 'claude', options: FIXTURE_OPTIONS, busy: false, error: null });
+    await expect.poll(menu).toEqual({ open: true, step: 'model', selectedIndex: 0, selectedController: 'claude', options: FIXTURE_OPTIONS, rows: [], selectedRow: null, busy: false, error: null });
     await expect(menuBox()).toBeVisible();
     await expect(menuBox()).toContainText('專案 switch project; demo');
     await expect(menuBox()).toContainText('▶ Claude Code (claude)（目前）');
@@ -310,6 +321,21 @@ test('M2.5-U3 without wt the switch opens a console window with the project only
     for (const bad of ['agy:gemini-4-neon-low', 'agy:claude-opus-5-5-low', 'agy:claude-opus;calc', 'claude; calc', 'agy:claude-opus-9-9-high', '']) {
       expect(await page.evaluate((c) => window.pixelApi.switchController(c as ControllerId), bad), bad).toEqual({ ok: false, error: expect.any(String) });
     }
+    // Choices (12/8): an id the menu never showed, one that is no UUID, a kind gone in v2, Claude Code's picker for agy,
+    // and a Claude Code resume while the last list shown was agy's.
+    await page.evaluate(() => window.pixelApi.listConversations('agy:claude-sonnet-5-5-high'));
+    for (const [controller, choice] of [
+      [AGY_SONNET, { kind: 'resume', id: DEMO_AGY.recent }],
+      [AGY_SONNET, { kind: 'resume', id: `${DEMO_AGY.recent}; calc` }],
+      [AGY_SONNET, { kind: 'continue' }],
+      [AGY_SONNET, { kind: 'resume-picker' }],
+      ['claude', { kind: 'resume', id: DEMO_CLAUDE.current }],
+    ] as const) {
+      expect(await page.evaluate(([c, k]) => window.pixelApi.switchController(c as ControllerId, k as SwitchLaunchChoice), [controller, choice] as const), JSON.stringify(choice)).toEqual({
+        ok: false,
+        error: expect.any(String),
+      });
+    }
     expect(existsSync(record)).toBe(false);
     expect(savedController()).toEqual({ controller: AGY_SONNET });
     expect((await state()).controller).toBe(AGY_SONNET);
@@ -327,9 +353,12 @@ test('M2.5-U3 with no project and no agy list the menu still works: warning, bus
     await expect(menuBox()).toContainText('未綁定專案');
   });
 
-  await test.step('a refused switch keeps the menu open with the error', async () => {
+  await test.step('a refused switch keeps the conversation step open with the error', async () => {
     await page.keyboard.press('Enter');
-    await expect.poll(menu).toMatchObject({ open: true, busy: false, error: expect.stringContaining('no project is bound') });
+    await expect.poll(async () => (await menu())?.rows ?? []).toEqual(['new', 'resume-picker']);
+    expect((await menu())!.selectedRow).toBe('new');
+    await page.keyboard.press('Enter');
+    await expect.poll(menu).toMatchObject({ open: true, step: 'conversation', busy: false, error: expect.stringContaining('no project is bound') });
     await expect(menuBox().locator('.error')).toContainText('no project is bound');
     expect(existsSync(record)).toBe(false);
     await shot('menu-error');
@@ -348,7 +377,89 @@ test('M2.5-U3 with no project and no agy list the menu still works: warning, bus
     for (const key of ['Enter', 'Space', 'Escape', 'ArrowDown']) await page.keyboard.press(key);
     expect(await menu()).toMatchObject({ open: true, busy: true });
     await expect.poll(menu, { timeout: 5_000 }).toMatchObject({ open: true, busy: false, error: 'stub: the terminal did not start' });
+    await press('Escape'); // back to the models
+    expect(await menu()).toMatchObject({ open: true, step: 'model', error: null });
     await press('Escape');
     expect(await menu()).toMatchObject({ open: false });
+  });
+});
+
+test('M2.5-U3 (12/8 v2) the conversation step: this project conversations by what the user last said, Esc goes back; Claude Code resumes the one in use where it started', async () => {
+  const start = join(dir, 'launched here; 起點');
+  seedDemoConversations({ dataDir, projectDir: project, startDir: start, otherDir: join(dir, 'other project') });
+  await open();
+  const AGY_ROWS = [`resume:${DEMO_AGY.recent}`, 'new', `resume:${DEMO_AGY.handoff}`, `resume:${DEMO_AGY.subfolder}`];
+
+  await test.step('Enter on agy Opus lists this project newest first by what the user last said, the cursor on the newest', async () => {
+    await openWithM();
+    const { selectedIndex } = (await menu())!;
+    for (let i = selectedIndex; i < FIXTURE_OPTIONS.indexOf(AGY_OPUS); i++) await page.keyboard.press('ArrowDown');
+    await expect.poll(async () => (await menu())?.selectedController).toBe(AGY_OPUS);
+    await page.keyboard.press('Enter');
+    await expect.poll(menu).toMatchObject({ open: true, step: 'conversation', selectedController: AGY_OPUS, rows: AGY_ROWS, selectedRow: AGY_ROWS[0], busy: false, error: null });
+    await expect(menuBox()).toContainText('agy · Claude Opus 5.5 (High) · 選擇對話');
+    await expect(menuBox()).toContainText(`▶ ${DEMO_SNIPPETS[DEMO_AGY.recent]}（`);
+    await expect(menuBox()).toContainText(' · 進行中）');
+    await expect(menuBox()).toContainText('開新對話（讀 STATE.md）');
+    await expect(menuBox()).toContainText('接手未完成的工作（');
+    await expect(menuBox()).toContainText(DEMO_SNIPPETS[DEMO_AGY.subfolder]);
+    for (const never of ['/plan', '別的專案', 'untitled', 'Resume']) await expect(menuBox()).not.toContainText(never);
+    expect(existsSync(record)).toBe(false);
+    await shot('menu-agy-conversations');
+    // Long rows stay on one line each and inside the window.
+    const fits = await menuBox().evaluate((box) => {
+      for (const row of box.querySelectorAll('.option, .selected')) row.textContent = `  ${'a-very-long-conversation-title-'.repeat(6)}`;
+      const rows = [...box.querySelectorAll<HTMLElement>('.option, .selected')];
+      return { oneLine: rows.every((r) => r.scrollHeight <= r.clientHeight + 1), inside: box.getBoundingClientRect().bottom <= window.innerHeight, noSpill: box.scrollWidth <= box.clientWidth };
+    });
+    expect(fits).toEqual({ oneLine: true, inside: true, noSpill: true });
+  });
+
+  await test.step('Escape goes back to the models with the cursor on agy Opus; Enter comes back on the newest', async () => {
+    await press('Escape');
+    expect(await menu()).toMatchObject({ open: true, step: 'model', selectedController: AGY_OPUS, rows: [], selectedRow: null });
+    await expect(menuBox()).toContainText('▶ agy · Claude Opus 5.5 (High)');
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => (await menu())?.selectedRow ?? null).toBe(AGY_ROWS[0]);
+  });
+
+  await test.step('picking an older conversation resumes it by id in the project, with no hand-off prompt', async () => {
+    for (let i = 0; i < 2; i++) await page.keyboard.press('ArrowDown');
+    await expect.poll(async () => (await menu())?.selectedRow).toBe(`resume:${DEMO_AGY.handoff}`);
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => (await menu())?.open).toBe(false);
+    await expect.poll(() => existsSync(record)).toBe(true);
+    expect(terminal()).toEqual({ plan: realPlan(AGY_OPUS, { kind: 'resume', id: DEMO_AGY.handoff }), cwd: project });
+    expect(savedController()).toEqual({ controller: AGY_OPUS });
+  });
+
+  await test.step('Claude Code lists the conversation in use first, and Enter resumes it in the folder it started in', async () => {
+    rmSync(record);
+    await openWithM();
+    for (let i = FIXTURE_OPTIONS.indexOf(AGY_OPUS); i > 0; i--) await page.keyboard.press('ArrowUp');
+    await expect.poll(async () => (await menu())?.selectedController).toBe('claude');
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => (await menu())?.rows ?? []).toEqual([`resume:${DEMO_CLAUDE.current}`, 'new', `resume:${DEMO_CLAUDE.older}`, 'resume-picker']);
+    expect((await menu())!.selectedRow).toBe(`resume:${DEMO_CLAUDE.current}`);
+    await expect(menuBox()).toContainText(`▶ ${DEMO_SNIPPETS[DEMO_CLAUDE.current]}（`);
+    await expect(menuBox()).toContainText(DEMO_SNIPPETS[DEMO_CLAUDE.older]);
+    await expect(menuBox()).toContainText('從 Claude 的對話清單挑…');
+    await shot('menu-claude-conversations');
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => (await menu())?.open).toBe(false);
+    await expect.poll(() => existsSync(record)).toBe(true);
+    expect(terminal()).toEqual({ plan: realPlan('claude', { kind: 'resume', id: DEMO_CLAUDE.current }, start), cwd: start });
+    expect(terminal().plan.args.at(-1)).toBe(`claude --resume ${DEMO_CLAUDE.current}`);
+  });
+
+  await test.step("with agy's index unreadable, agy still offers a new conversation, with the warning", async () => {
+    writeFileSync(join(dataDir, 'agy', 'conversation_summaries.db'), 'not a database');
+    await openWithM();
+    for (let i = 0; i < FIXTURE_OPTIONS.indexOf(AGY_OPUS); i++) await page.keyboard.press('ArrowDown');
+    await expect.poll(async () => (await menu())?.selectedController).toBe(AGY_OPUS);
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => (await menu())?.rows ?? []).toEqual(['new']);
+    await expect(menuBox().locator('.warning')).toHaveText('讀不到 agy 的對話清單，只能開新對話');
+    await press('m');
   });
 });

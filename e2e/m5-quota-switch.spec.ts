@@ -82,7 +82,7 @@ test.afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-test('M5 Opus runs out under Claude Code: the banner offers agy Opus, a click opens the menu on it, Enter switches', async () => {
+test('M5 Opus runs out under Claude Code: the banner offers agy Opus, a click opens the menu on it, Enter twice switches', async () => {
   await open();
 
   await test.step('the banner says so, with a hint line, and takes the mouse', async () => {
@@ -104,9 +104,13 @@ test('M5 Opus runs out under Claude Code: the banner offers agy Opus, a click op
     await waitClosed();
   });
 
-  await test.step('M also starts on agy Opus while it is out; Enter opens the agy terminal and saves the controller', async () => {
+  await test.step('M also starts on agy Opus while it is out; Enter picks it, a second Enter opens a new agy conversation and saves the controller', async () => {
     await page.keyboard.press('m');
     await waitOpen(AGY_OPUS);
+    await page.keyboard.press('Enter');
+    // The conversation step (12/8): nothing is remembered for this project yet, so the cursor is on a new conversation.
+    await expect.poll(async () => (await menu())?.selectedRow ?? null).toBe('new');
+    expect(existsSync(record)).toBe(false);
     await page.keyboard.press('Enter');
     await waitClosed();
     await expect.poll(() => existsSync(record)).toBe(true);

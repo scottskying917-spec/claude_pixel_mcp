@@ -4,7 +4,8 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rm
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { findWindowsTerminal, switchTerminalCommand } from '../src/shared/launcher.ts';
-import type { ControllerId, CreatureDump, ModelId } from '../src/shared/types.ts';
+import { DEMO_AGY, DEMO_CLAUDE, DEMO_SNIPPETS, seedDemoConversations } from '../fixtures/conversation-fixtures.ts';
+import type { ControllerId, CreatureDump, ModelId, SwitchLaunchChoice } from '../src/shared/types.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const AGY_OPUS = 'agy:claude-opus-5-5-high';
@@ -48,7 +49,11 @@ const switchTo = (controller: string) => page.evaluate((c) => window.pixelApi.sw
 const controllerFile = () => join(dataDir, 'electron-user-data', 'controller.json');
 /** What the fake terminal was asked to start, and the folder it ran in. */
 const terminal = () => JSON.parse(readFileSync(record, 'utf8')) as { plan: { file: string; args: string[]; cwd: string }; cwd: string };
-const realPlan = (controller: ControllerId) => ({ ...switchTerminalCommand({ projectDir: project, wtPath: findWindowsTerminal(process.env, linkExists), controller }), cwd: project });
+/** What the real terminal would run, in `at`: the project, or where a resumed Claude Code conversation started. */
+const realPlan = (controller: ControllerId, launch?: SwitchLaunchChoice, at = project) => ({
+  ...switchTerminalCommand({ projectDir: at, wtPath: findWindowsTerminal(process.env, linkExists), controller, launch }),
+  cwd: at,
+});
 
 test.beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'pixel-office-e2e-'));
@@ -127,5 +132,69 @@ test('M2.5-U2 the model switch IPC opens a new terminal, then moves the controll
     expect(JSON.parse(readFileSync(controllerFile(), 'utf8'))).toEqual({ controller: 'claude' });
     await expectCreature('opus', { quotaColor: 'normal', remainingPct: 45 });
     expect((await state()).controller).toBe('claude');
+  });
+});
+
+test('M2.5 (12/8 v2) the conversation IPC: this project own conversations by what the user last said, resumed only by a shown id, where it started', async () => {
+  const start = join(dir, 'launched here; 起點');
+  seedDemoConversations({ dataDir, projectDir: project, startDir: start, otherDir: join(dir, 'other project') });
+  await open();
+  const listConversations = (controller: string) => page.evaluate((c) => window.pixelApi.listConversations(c as ControllerId), controller);
+  const switchWith = (controller: string, choice: unknown) =>
+    page.evaluate(([c, k]) => window.pixelApi.switchController(c as ControllerId, k as SwitchLaunchChoice), [controller, choice] as const);
+  const rows = async (controller: string) => (await listConversations(controller)).rows;
+  const keys = async (controller: string) => (await rows(controller)).map((r) => r.key);
+  const resume = (id: string) => ({ kind: 'resume', id }) as const;
+
+  await test.step('newest first, each row what the user last said; never a /plan run, another project or one without its file', async () => {
+    const claude = await rows('claude');
+    expect(claude.map((r) => r.key)).toEqual([`resume:${DEMO_CLAUDE.current}`, 'new', `resume:${DEMO_CLAUDE.older}`, 'resume-picker']);
+    expect(claude[0].label).toMatch(new RegExp(`^${DEMO_SNIPPETS[DEMO_CLAUDE.current]}（\\d\\d/\\d\\d \\d\\d:\\d\\d · 進行中）$`));
+    expect(claude[2].label).toMatch(new RegExp(`^${DEMO_SNIPPETS[DEMO_CLAUDE.older]}（\\d\\d/\\d\\d \\d\\d:\\d\\d）$`));
+    const agy = await rows(AGY_OPUS);
+    expect(agy.map((r) => r.key)).toEqual([`resume:${DEMO_AGY.recent}`, 'new', `resume:${DEMO_AGY.handoff}`, `resume:${DEMO_AGY.subfolder}`]);
+    expect(agy.map((r) => r.label.replace(/（[^（]*）$/, ''))).toEqual([DEMO_SNIPPETS[DEMO_AGY.recent], '開新對話', '接手未完成的工作', DEMO_SNIPPETS[DEMO_AGY.subfolder]]);
+    expect(agy[0].label).toContain(' · 進行中）');
+    await expect(listConversations('agy:claude-opus;calc')).rejects.toThrow(/not a model in the menu/);
+  });
+
+  await test.step('an id it never showed, or showed for the other controller, is refused: no terminal', async () => {
+    for (const bad of [DEMO_AGY.plan, DEMO_AGY.otherProject, DEMO_AGY.orphan, DEMO_CLAUDE.current, `${DEMO_AGY.recent}; calc`]) {
+      expect(await switchWith(AGY_OPUS, resume(bad)), bad).toEqual({ ok: false, error: expect.any(String) });
+    }
+    expect(await switchWith('claude', resume(DEMO_CLAUDE.current))).toEqual({ ok: false, error: expect.any(String) });
+    expect(await switchWith(AGY_OPUS, { kind: 'continue' })).toEqual({ ok: false, error: expect.any(String) });
+    expect(existsSync(record)).toBe(false);
+  });
+
+  await test.step('resuming an agy conversation runs agy with --conversation and no prompt, in the project', async () => {
+    expect(await switchWith(AGY_OPUS, resume(DEMO_AGY.recent))).toEqual({ ok: true, controller: AGY_OPUS });
+    await expect.poll(() => existsSync(record)).toBe(true);
+    expect(terminal()).toEqual({ plan: realPlan(AGY_OPUS, resume(DEMO_AGY.recent)), cwd: project });
+    expect(terminal().plan.args.at(-1)).toBe(`agy --model claude-opus-5-5-high --conversation ${DEMO_AGY.recent}`);
+  });
+
+  await test.step('resuming the Claude Code conversation in use runs claude --resume in the folder it started in', async () => {
+    rmSync(record);
+    await listConversations('claude');
+    expect(await switchWith('claude', { ...resume(DEMO_CLAUDE.current), cwd: project })).toEqual({ ok: true, controller: 'claude' });
+    await expect.poll(() => existsSync(record)).toBe(true);
+    expect(terminal()).toEqual({ plan: realPlan('claude', resume(DEMO_CLAUDE.current), start), cwd: start });
+    expect(terminal().plan.args.at(-1)).toBe(`claude --resume ${DEMO_CLAUDE.current}`);
+  });
+
+  await test.step('Claude Code own picker opens in the project', async () => {
+    rmSync(record);
+    await listConversations('claude');
+    expect(await switchWith('claude', { kind: 'resume-picker' })).toEqual({ ok: true, controller: 'claude' });
+    await expect.poll(() => existsSync(record)).toBe(true);
+    expect(terminal()).toEqual({ plan: realPlan('claude', { kind: 'resume-picker' }), cwd: project });
+  });
+
+  await test.step('with neither agy nor Claude Code data: only a new one (and the picker), and no warning', async () => {
+    rmSync(join(dataDir, 'agy'), { recursive: true });
+    rmSync(join(dataDir, 'claude-projects'), { recursive: true });
+    expect(await listConversations(AGY_OPUS)).toEqual({ controller: AGY_OPUS, rows: [{ key: 'new', choice: { kind: 'new' }, label: '開新對話（讀 STATE.md）' }], warning: null });
+    expect(await keys('claude')).toEqual(['new', 'resume-picker']);
   });
 });

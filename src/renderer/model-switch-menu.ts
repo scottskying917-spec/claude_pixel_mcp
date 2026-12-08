@@ -2,23 +2,28 @@
  * The model switch menu: which keys open and drive it, its states, and a thin DOM view. The menu never takes
  * focus or the mouse, so the scene's single keydown handler feeds it every key while it is open.
  * All text goes in with `textContent`: labels, warnings and errors come from the main process.
+ * Two steps since 12/8: Enter on a model asks for its conversations; Enter on one of those opens the terminal.
  */
-import type { ControllerId, ModelMenuDump, ModelSwitchMenuData, ModelSwitchResult } from '../shared/types.ts';
+import type { ControllerId, ConversationMenuData, ModelMenuDump, ModelSwitchMenuData, ModelSwitchResult, SwitchLaunchChoice } from '../shared/types.ts';
 
 export type KeyInput = Pick<KeyboardEvent, 'key' | 'code' | 'repeat' | 'ctrlKey' | 'altKey' | 'metaKey'>;
-export type MenuAction = 'up' | 'down' | 'confirm' | 'close';
-export type MenuApi = Pick<Window['pixelApi'], 'listModelOptions' | 'switchController'>;
+export type MenuAction = 'up' | 'down' | 'confirm' | 'back' | 'close';
+export type MenuApi = Pick<Window['pixelApi'], 'listModelOptions' | 'listConversations' | 'switchController'>;
 
 /**
- * `loading` waits for the list asked for by open number `request`, so a late reply to a closed menu is dropped.
- * `busy` waits for a switch and ignores every key, so the reply always finds it.
+ * `loading` and `loading-conversations` wait for the list asked for by request number `request`, so a late reply
+ * to a closed menu, or to a model step left with Escape, is dropped. `ready` is the model step, `conversations` the
+ * conversation step (row `row`); both keep the model step's `index` for Escape. `busy` waits for a switch and
+ * ignores every key, so the reply always finds it.
  */
 export type MenuState =
   | { kind: 'closed' }
   | { kind: 'loading'; request: number }
   | { kind: 'failed'; error: string }
   | { kind: 'ready'; data: ModelSwitchMenuData; index: number; error: string | null }
-  | { kind: 'busy'; data: ModelSwitchMenuData; index: number };
+  | { kind: 'loading-conversations'; data: ModelSwitchMenuData; index: number; request: number }
+  | { kind: 'conversations'; data: ModelSwitchMenuData; index: number; conv: ConversationMenuData; row: number; error: string | null }
+  | { kind: 'busy'; data: ModelSwitchMenuData; index: number; conv: ConversationMenuData; row: number };
 
 // `code` catches the key with a Chinese IME on, where `key` reads `Process`.
 const isHotkey = (e: KeyInput) => e.key === 'm' || e.key === 'M' || e.code === 'KeyM';
@@ -32,14 +37,15 @@ export function opensMenu(e: KeyInput, atTerminal: boolean): boolean {
   return isHotkey(e) || (atTerminal && isConfirm(e));
 }
 
-/** With the menu open: arrows move the cursor, held or not; the other actions take one press each. */
+/** With the menu open: arrows move the cursor, held or not; the other actions take one press each. Escape steps back, M closes. */
 export function menuKeyAction(e: KeyInput): MenuAction | null {
   if (hasModifier(e)) return null;
   if (e.key === 'ArrowUp') return 'up';
   if (e.key === 'ArrowDown') return 'down';
   if (e.repeat) return null;
   if (isConfirm(e)) return 'confirm';
-  if (e.key === 'Escape' || isHotkey(e)) return 'close';
+  if (e.key === 'Escape') return 'back';
+  if (isHotkey(e)) return 'close';
   return null;
 }
 
@@ -47,7 +53,9 @@ type MenuEvent =
   | { type: 'open'; request: number }
   | { type: 'loaded'; request: number; data: ModelSwitchMenuData }
   | { type: 'load-failed'; request: number; error: string }
-  | { type: 'key'; action: MenuAction }
+  | { type: 'conversations-loaded'; request: number; conv: ConversationMenuData }
+  | { type: 'conversations-failed'; request: number; error: string }
+  | { type: 'key'; action: MenuAction; request: number }
   | { type: 'switched'; result: ModelSwitchResult };
 
 function reduce(state: MenuState, event: MenuEvent): MenuState {
@@ -59,11 +67,17 @@ function reduce(state: MenuState, event: MenuEvent): MenuState {
       return { kind: 'ready', data: event.data, index: startIndex(event.data), error: null };
     case 'load-failed':
       return state.kind === 'loading' && state.request === event.request ? { kind: 'failed', error: event.error } : state;
+    case 'conversations-loaded':
+      if (state.kind !== 'loading-conversations' || state.request !== event.request) return state;
+      return { kind: 'conversations', data: state.data, index: state.index, conv: event.conv, row: 0, error: null };
+    case 'conversations-failed':
+      if (state.kind !== 'loading-conversations' || state.request !== event.request) return state;
+      return { kind: 'ready', data: state.data, index: state.index, error: event.error };
     case 'switched':
       if (state.kind !== 'busy') return state;
-      return event.result.ok ? { kind: 'closed' } : { kind: 'ready', data: state.data, index: state.index, error: event.result.error };
+      return event.result.ok ? { kind: 'closed' } : { ...state, kind: 'conversations', error: event.result.error };
     case 'key':
-      return onKey(state, event.action);
+      return onKey(state, event.action, event.request);
   }
 }
 
@@ -80,24 +94,38 @@ function startIndex(data: ModelSwitchMenuData): number {
   return Math.max(0, at((c) => c === data.controller));
 }
 
-function onKey(state: MenuState, action: MenuAction): MenuState {
+/** `index` moved one row up or down `count` rows, wrapping around. */
+const step = (index: number, action: 'up' | 'down', count: number) => (index + (action === 'down' ? 1 : count - 1)) % count;
+
+/** `request` numbers the conversation list a confirm on the model step asks for. */
+function onKey(state: MenuState, action: MenuAction, request: number): MenuState {
   if (state.kind === 'closed' || state.kind === 'busy') return state;
   if (action === 'close') return { kind: 'closed' };
+  if (state.kind === 'loading-conversations' || state.kind === 'conversations') {
+    if (action === 'back') return { kind: 'ready', data: state.data, index: state.index, error: null };
+    if (state.kind === 'loading-conversations') return state;
+    if (action === 'confirm') return { kind: 'busy', data: state.data, index: state.index, conv: state.conv, row: state.row };
+    return { ...state, row: step(state.row, action, state.conv.rows.length) };
+  }
+  if (action === 'back') return { kind: 'closed' };
   if (state.kind !== 'ready') return state;
-  const count = state.data.options.length;
-  if (action === 'up' || action === 'down') return { ...state, index: (state.index + (action === 'down' ? 1 : count - 1)) % count };
-  return { kind: 'busy', data: state.data, index: state.index };
+  if (action === 'confirm') return { kind: 'loading-conversations', data: state.data, index: state.index, request };
+  return { ...state, index: step(state.index, action, state.data.options.length) };
 }
 
 function dumpMenu(state: MenuState): ModelMenuDump {
-  const shown = state.kind === 'ready' || state.kind === 'busy' ? state : null;
+  const shown = state.kind === 'closed' || state.kind === 'loading' || state.kind === 'failed' ? null : state;
+  const conv = state.kind === 'conversations' || state.kind === 'busy' ? state : null;
   return {
     open: state.kind !== 'closed',
+    step: shown === null || shown.kind === 'ready' ? 'model' : 'conversation',
     selectedIndex: shown?.index ?? 0,
     selectedController: shown ? shown.data.options[shown.index].controller : null,
     options: shown ? shown.data.options.map((o) => o.controller) : [],
+    rows: conv ? conv.conv.rows.map((r) => r.key) : [],
+    selectedRow: conv ? conv.conv.rows[conv.row].key : null,
     busy: state.kind === 'busy',
-    error: state.kind === 'failed' || state.kind === 'ready' ? state.error : null,
+    error: state.kind === 'failed' || state.kind === 'ready' || state.kind === 'conversations' ? state.error : null,
   };
 }
 
@@ -109,6 +137,8 @@ export class ModelSwitchMenu {
   private readonly show: (state: MenuState) => void;
   private state: MenuState = { kind: 'closed' };
   private opens = 0;
+  /** Numbers each conversation list asked for, so only the latest reply lands. */
+  private requests = 0;
 
   constructor(api: MenuApi, show: (state: MenuState) => void) {
     this.api = api;
@@ -139,12 +169,21 @@ export class ModelSwitchMenu {
     const action = menuKeyAction(e);
     if (action === null) return;
     const before = this.state;
-    this.dispatch({ type: 'key', action });
-    if (before.kind === 'ready' && this.state.kind === 'busy') this.switchTo(this.state.data.options[this.state.index].controller);
+    this.dispatch({ type: 'key', action, request: this.requests + 1 });
+    const now = this.state;
+    if (before.kind === 'ready' && now.kind === 'loading-conversations') this.listConversations(now.data.options[now.index].controller, ++this.requests);
+    if (before.kind === 'conversations' && now.kind === 'busy') this.switchTo(now.data.options[now.index].controller, now.conv.rows[now.row].choice);
   }
 
-  private switchTo(controller: ControllerId): void {
-    this.api.switchController(controller).then(
+  private listConversations(controller: ControllerId, request: number): void {
+    this.api.listConversations(controller).then(
+      (conv) => this.dispatch({ type: 'conversations-loaded', request, conv }),
+      (error: unknown) => this.dispatch({ type: 'conversations-failed', request, error: `could not read the conversations: ${errorText(error)}` }),
+    );
+  }
+
+  private switchTo(controller: ControllerId, choice: SwitchLaunchChoice): void {
+    this.api.switchController(controller, choice).then(
       (result) => this.dispatch({ type: 'switched', result }),
       (error: unknown) => this.dispatch({ type: 'switched', result: { ok: false, error: errorText(error) } }),
     );
@@ -170,23 +209,39 @@ export function menuLines(state: MenuState): MenuLine[] {
   if (state.kind === 'loading') return [title, { role: 'info', text: '讀取模型清單…' }];
   if (state.kind === 'failed') return [title, { role: 'error', text: state.error }, { role: 'hint', text: 'Esc 關閉' }];
   const { data, index } = state;
-  const error = state.kind === 'ready' ? state.error : null;
+  const project: MenuLine = { role: 'info', text: data.projectName === null ? '未綁定專案' : `專案 ${data.projectName}` };
+  if (state.kind !== 'ready') return [title, project, ...conversationLines(state)];
+  const error = state.error;
   return [
     title,
-    { role: 'info', text: data.projectName === null ? '未綁定專案' : `專案 ${data.projectName}` },
+    project,
     ...data.options.map((o, i): MenuLine => ({
       role: i === index ? 'selected' : 'option',
       text: `${i === index ? '▶' : ' '} ${o.label}${o.controller === data.controller ? '（目前）' : ''}`,
     })),
     ...(data.warning === null ? [] : [{ role: 'warning', text: data.warning } as const]),
     ...(error === null ? [] : [{ role: 'error', text: error } as const]),
-    { role: 'hint', text: state.kind === 'busy' ? '切換中…' : '↑↓ 選擇 · Enter 切換 · Esc 關閉' },
+    { role: 'hint', text: '↑↓ 選擇 · Enter 下一步 · Esc 關閉' },
+  ];
+}
+
+/** The conversation step below the project line: the picked model, then its rows, or what it waits for. */
+function conversationLines(state: Extract<MenuState, { kind: 'loading-conversations' | 'conversations' | 'busy' }>): MenuLine[] {
+  const picked: MenuLine = { role: 'info', text: `${state.data.options[state.index].label} · 選擇對話` };
+  if (state.kind === 'loading-conversations') return [picked, { role: 'info', text: '讀取對話清單…' }];
+  const error = state.kind === 'conversations' ? state.error : null;
+  return [
+    picked,
+    ...state.conv.rows.map((r, i): MenuLine => ({ role: i === state.row ? 'selected' : 'option', text: `${i === state.row ? '▶' : ' '} ${r.label}` })),
+    ...(state.conv.warning === null ? [] : [{ role: 'warning', text: state.conv.warning } as const]),
+    ...(error === null ? [] : [{ role: 'error', text: error } as const]),
+    { role: 'hint', text: state.kind === 'busy' ? '切換中…' : '↑↓ 選擇 · Enter 開啟 · Esc 返回' },
   ];
 }
 
 /** Draws `state` into `el`: hidden when closed, one `div` per line otherwise, each line's role as its class. */
 export function renderMenu(el: HTMLElement, state: MenuState): void {
-  el.setAttribute('aria-busy', String(state.kind === 'busy' || state.kind === 'loading'));
+  el.setAttribute('aria-busy', String(state.kind === 'busy' || state.kind === 'loading' || state.kind === 'loading-conversations'));
   renderLines(el, menuLines(state));
 }
 

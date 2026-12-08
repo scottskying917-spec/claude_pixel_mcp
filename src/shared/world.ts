@@ -350,7 +350,7 @@ export function dumpState(world: World): OfficeStateDump {
     },
     snapshotSeq: world.snapshotSeq,
     controller: world.controller,
-    modelMenu: world.modelMenu && { ...world.modelMenu, options: [...world.modelMenu.options] },
+    modelMenu: world.modelMenu && { ...world.modelMenu, options: [...world.modelMenu.options], rows: [...world.modelMenu.rows] },
     notifications: { ...world.notifications },
     banner: world.banner && { ...world.banner },
     logView: world.logView && { ...world.logView },

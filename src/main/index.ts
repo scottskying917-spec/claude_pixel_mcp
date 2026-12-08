@@ -12,8 +12,10 @@ import { redactHome } from '../shared/redact.ts';
 import { checkDataDir, formatDoctor, runDoctor, type FsReader } from '../shared/doctor.ts';
 import { loadLastProject, saveLastProject, switchLaunchPlan, writeTextAtomic, type SpawnPlan } from '../shared/launcher.ts';
 import { startMode } from '../shared/start-mode.ts';
-import type { ControllerId, FindMeEntry, OfficeStateDump } from '../shared/types.ts';
+import type { ControllerId, FindMeEntry, OfficeStateDump, SwitchLaunchChoice } from '../shared/types.ts';
 import { parseManifest } from '../shared/manifest.ts';
+import { createAgyConversationsService } from './services/agy-conversations-service.ts';
+import { createClaudeConversationsService } from './services/claude-conversations-service.ts';
 import { createAgyModelsService } from './services/agy-models-service.ts';
 import { listCabinet, readCabinetItem } from './services/cabinet-reader.ts';
 import { loadController, saveController } from './services/controller-store.ts';
@@ -175,11 +177,15 @@ function startStore(projectDir: string | undefined, { notify }: { notify: boolea
   cabinetProject = knownProject;
   modelSwitch = createModelSwitch({
     agyModels,
+    // Read on every menu, never cached: a conversation from a minute ago must show.
+    agyConversations: createAgyConversationsService({ agyDir: paths.agyDataDir, homeDir: HOME }),
+    claudeConversations: createClaudeConversationsService({ projectsDir: paths.claudeProjectsDir, homeDir: HOME }),
+    isDirectory: (path) => diskReader.stat(path)?.isDirectory === true,
     knownProject,
     // Isolated runs never open a dialog: it would block a test.
     pickProject: dataDir ? undefined : () => pickProject(launcherFile),
-    openTerminal: (controller: ControllerId, dir: string) =>
-      spawnTerminal(switchLaunchPlan({ projectDir: dir, controller, env: process.env, execPath: process.execPath, exists: linkExists })),
+    openTerminal: (controller: ControllerId, dir: string, launch: SwitchLaunchChoice) =>
+      spawnTerminal(switchLaunchPlan({ projectDir: dir, controller, launch, env: process.env, execPath: process.execPath, exists: linkExists })),
     persist: (controller) => saveController(controllerFile, controller),
     store: { snapshot: () => office.snapshot(), setController: (controller) => office.setController(controller) },
   });
@@ -215,10 +221,11 @@ ipcMain.handle('office:get-snapshot', async () => {
   return store.snapshot();
 });
 
-// The menu (U3) asks for its rows, then for one controller id. Every other argument is ignored:
-// the renderer never names a folder, a command or a prompt.
+// The menu (U3) asks for its rows, then for a controller's conversations (12/8), then for one controller id and a
+// launch choice. Every other argument is ignored: the renderer never names a folder, a command or a prompt.
 ipcMain.handle('model-switch:list', () => requireSwitch().list());
-ipcMain.handle('model-switch:select', (_event, controller: unknown) => requireSwitch().select(controller));
+ipcMain.handle('model-switch:conversations', (_event, controller: unknown) => requireSwitch().conversations(controller));
+ipcMain.handle('model-switch:select', (_event, controller: unknown, choice: unknown) => requireSwitch().select(controller, choice));
 
 // AI 找我 (M3): the log window asks for the newest calls; new ones are pushed as 'office:find-me'.
 ipcMain.handle('find-me:list', () => {
