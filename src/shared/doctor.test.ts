@@ -61,6 +61,13 @@ describe('runDoctor on the demo fixtures', () => {
     expect(Object.values(s).filter((x) => !x.parses).map((x) => x.id)).toEqual(['agyUsage']);
   });
 
+  it('a Neon group whose only window agy marks disabled parses, and says it has no active window', () => {
+    const group = { name: 'Gemini Models', description: 'Models within this group: Gemini 4 Neon', buckets: [{ id: 'g-5h', window: '5h', disabled: true, remaining_fraction: 1 }] };
+    const usage = JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', data: { groups: [group] } } });
+    const s = byId({ ...fixtureFiles(), [join(DATA_DIR, 'agy-usage.json')]: usage });
+    expect(s.agyUsage).toMatchObject({ parses: true, summary: 'Neon/Hydrogen group has no active window' });
+  });
+
   it('a missing file is reported, not thrown', () => {
     const files = fixtureFiles();
     delete files[join(DATA_DIR, 'events.jsonl')];

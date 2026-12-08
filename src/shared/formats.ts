@@ -87,7 +87,11 @@ export function parseAgyUsage(text: string): AgyUsage {
     if (!isObject(group) || typeof group.name !== 'string' || typeof group.description !== 'string' || !Array.isArray(group.buckets)) {
       throw new FormatError(`agy usage: group ${g} needs name, description and buckets`);
     }
+    // agy marks a window that does not apply now `disabled` (the 5h one while the weekly one is out) and gives it no
+    // reset_time. It limits nothing, so it is dropped here and the rest of the office never sees it.
+    const disabled = (bucket: unknown) => isObject(bucket) && bucket.disabled === true;
     group.buckets.forEach((bucket: unknown, b) => {
+      if (disabled(bucket)) return;
       const ok =
         isObject(bucket) &&
         typeof bucket.window === 'string' &&
@@ -95,6 +99,7 @@ export function parseAgyUsage(text: string): AgyUsage {
         isIsoDate(bucket.reset_time);
       if (!ok) throw new FormatError(`agy usage: group ${g} bucket ${b} needs window, remaining_fraction and reset_time`);
     });
+    group.buckets = group.buckets.filter((bucket: unknown) => !disabled(bucket));
   });
   return raw as unknown as AgyUsage;
 }

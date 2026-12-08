@@ -27,6 +27,20 @@ describe('parseAgyUsage', () => {
     expect(findAgyGroup(parsed, 'Claude Opus')).toBeUndefined();
   });
 
+  it('drops a window agy marks disabled, which has no reset_time: a group out for the week still parses', () => {
+    // agy's own shape on 12/9, with the Claude group out for the week.
+    const parsed = parseAgyUsage(
+      usage([
+        { id: '3p-weekly', window: 'weekly', remaining_fraction: 0, reset_time: '2026-12-11T09:56:25Z' },
+        { id: '3p-5h', window: '5h', disabled: true, remaining_fraction: 1 },
+      ]),
+    );
+    expect(findAgyGroup(parsed, 'Gemini 4 Neon')?.buckets).toEqual([{ id: '3p-weekly', window: 'weekly', remaining_fraction: 0, reset_time: '2026-12-11T09:56:25Z' }]);
+    expect(() => parseAgyUsage(usage([{ id: 'g-5h', window: '5h', disabled: false, remaining_fraction: 1 }]))).toThrow(FormatError);
+    // The message counts agy's own list, disabled buckets included.
+    expect(() => parseAgyUsage(usage([{ id: 'off', window: '5h', disabled: true }, { id: 'bad', window: 'weekly' }]))).toThrow('group 0 bucket 1 ');
+  });
+
   it('rejects a bucket without remaining_fraction', () => {
     expect(() => parseAgyUsage(usage([{ id: 'g-5h', window: '5h', reset_time: '2026-12-04T03:30:00Z' }]))).toThrow(FormatError);
   });

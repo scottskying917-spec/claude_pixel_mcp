@@ -55,7 +55,8 @@ const SUMMARIZE: Readonly<Record<Exclude<DataSourceId, 'cabinet'>, (text: string
   },
   agyUsage(text) {
     const group = findAgyGroup(parseAgyUsage(text), 'Gemini 4 Neon');
-    if (!group || group.buckets.length === 0) return 'no Neon/Hydrogen group';
+    if (!group) return 'no Neon/Hydrogen group';
+    if (group.buckets.length === 0) return 'Neon/Hydrogen group has no active window';
     const left = group.buckets.map((b) => b.remaining_fraction * 100);
     const windows = group.buckets.map((b) => `${b.window} ${pct(b.remaining_fraction * 100)}`).join(', ');
     return `Neon/Hydrogen ${pct(Math.min(...left))} remaining (${windows})`;
