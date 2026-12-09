@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { menuModels, parseAgyModels } from '../../shared/model-switch.ts';
 import type { ControllerId, ConversationEntry, QuotaStatus, SwitchLaunchChoice } from '../../shared/types.ts';
@@ -8,9 +8,11 @@ import type { AgyModelsList } from './agy-models-service.ts';
 import { createModelSwitch, type ModelSwitchDeps } from './model-switch-service.ts';
 
 const FIXTURE_MODELS = menuModels(parseAgyModels(readFileSync(resolve(import.meta.dirname, '..', '..', '..', 'fixtures', 'demo-data', 'agy-models.txt'), 'utf8')));
-const PROJECT = 'C:\\Users\\demo\\work\\demo project';
+/** This platform's root, so the folders below are absolute where the tests run: `C:\Users\…` on Windows, `/Users/…` elsewhere. */
+const ROOT = sep === '\\' ? 'C:\\' : '/';
+const PROJECT = join(ROOT, 'Users', 'demo', 'work', 'demo project');
 /** Where the Claude Code conversation in use started, outside the project. */
-const START = 'C:\\Users\\demo\\launched here';
+const START = join(ROOT, 'Users', 'demo', 'launched here');
 const AGY_OPUS = 'agy:claude-opus-5-5-high';
 const AGY_SONNET = 'agy:claude-sonnet-5-5-high';
 const id = (n: number) => `a0000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
@@ -33,7 +35,7 @@ beforeEach(() => {
   let loaded = false;
   agyList = { conversations: [1, 2, 3, 4, 5, 6, 7, 8].map((n) => entry(n)), warning: null };
   // Started outside the project, in it, in a relative folder, and in one since deleted.
-  claudeList = { conversations: [entry(21, START), entry(22, PROJECT), entry(23, 'relative\\dir'), entry(24, 'C:\\Users\\demo\\gone')], warning: null };
+  claudeList = { conversations: [entry(21, START), entry(22, PROJECT), entry(23, 'relative\\dir'), entry(24, join(ROOT, 'Users', 'demo', 'gone'))], warning: null };
   folders = new Set([START, PROJECT]);
   deps = {
     agyModels: {

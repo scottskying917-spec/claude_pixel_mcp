@@ -16,6 +16,7 @@ Every command below runs from the repo root. The one helper, `scripts/drive.ts`,
 - Never run the real `claude` and never open a real terminal. The driver always sets `PIXEL_OFFICE_TERMINAL` to a fake terminal script that records what `--launch` or the model switch would start, and sets `PIXEL_OFFICE_CLAUDE_CMD` to a harmless echo. Those seams work only in isolated mode (`src/shared/launcher.ts`).
 - Never kill by process name. The driver closes the app it launched and, if that hangs, ends that PID's tree.
 - Two isolated runs can go side by side. Each has its own data dir, profile and evidence dir.
+- On Linux (a Claude Code cloud session) there is no display: run every driver command under `xvfb-run -a`. As root, Electron also needs `ELECTRON_DISABLE_SANDBOX=1`, which the session start hook sets. The window, the journeys and the CLI modes all run there; what Windows alone has (Windows Terminal, toasts, the installer) is checked on Windows.
 
 ## Launch
 
@@ -35,7 +36,7 @@ node .claude/skills/verify-pixel-office/scripts/drive.ts app --do "press:ArrowUp
 node .claude/skills/verify-pixel-office/scripts/drive.ts app --do 'emit:"quota --model neon --remaining 5" wait-state:creature:neon.quotaColor=yellow shot:yellow'
 ```
 
-The driver copies the fixtures to `%TEMP%\pixel-office-verify-XXXXXX\data`, runs the doctor, then starts `electron .` through Playwright's `_electron` with that data dir.
+The driver copies the fixtures to `%TEMP%\pixel-office-verify-XXXXXX\data` (on Linux, where `/tmp` is outside home, to `~/.cache/pixel-office-verify/pixel-office-verify-XXXXXX/data`, so paths under home still show as `~`), dates every copied file 2026-12-04, runs the doctor, then starts `electron .` through Playwright's `_electron` with that data dir.
 
 - **Ready signal.** `window.__pixelOffice` exists and its `state().snapshotSeq` is above 0. The renderer publishes it only after the scene drew its first frame and listens for keys, so a screenshot right after is never blank, and the first data snapshot from the data dir has been applied. The driver prints `ready: pid <n>, window ["Pixel Office"]`.
 - **Teardown.** It is automatic, after the journey, on failure, and on Ctrl+C. The driver closes the app, ends its PID tree if close hangs for 10 s, and deletes the scratch dir.

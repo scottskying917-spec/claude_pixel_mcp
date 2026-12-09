@@ -136,7 +136,8 @@ describe('cabinetSpec', () => {
   });
 
   it('a project at a drive root is named by its path, as the rest of the app names it', () => {
-    const root = `C:${sep}`;
+    // The file system's root on this platform: a drive on Windows, `/` elsewhere, where `C:/` is an ordinary folder.
+    const root = sep === '\\' ? 'C:\\' : '/';
     expect(cabinetSpec({ homeDir: HOME, projectDir: root }).projectName).toBe(root);
   });
 

@@ -1,6 +1,6 @@
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DEMO_CLAUDE, DEMO_SNIPPETS, seedClaudeConversations, seedDemoConversations } from '../../../fixtures/conversation-fixtures.ts';
 import { claudeProjectKey, claudeUserText, createClaudeConversationsService, readClaudeRecord } from './claude-conversations-service.ts';
@@ -155,8 +155,14 @@ describe('readClaudeRecord', () => {
 });
 
 describe('claudeProjectKey', () => {
-  it('turns every character but a letter or digit into a dash, as Claude Code names its folders', () => {
+  // The key comes from the resolved path, so each platform tries a folder of its own kind.
+  it.runIf(sep === '\\')('turns every character but a letter or digit into a dash, as Claude Code names its folders', () => {
     expect(claudeProjectKey('C:\\Users\\demo\\Work\\project\\claude_pixel_mcp')).toBe('C--Users-demo-Work-project-claude-pixel-mcp');
     expect(claudeProjectKey('C:\\a b;中\\')).toBe('C--a-b--');
+  });
+
+  it.runIf(sep === '/')('turns every character but a letter or digit into a dash, on a `/` path too', () => {
+    expect(claudeProjectKey('/home/demo/Work/project/claude_pixel_mcp')).toBe('-home-demo-Work-project-claude-pixel-mcp');
+    expect(claudeProjectKey('/a b;中/')).toBe('-a-b--');
   });
 });

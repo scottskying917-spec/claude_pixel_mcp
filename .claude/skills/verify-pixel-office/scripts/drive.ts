@@ -5,7 +5,7 @@
  * it never reads ~/.claude, never runs `claude`, and never opens a terminal. Usage: see USAGE or SKILL.md.
  */
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, join, relative, resolve, sep } from 'node:path';
@@ -13,6 +13,7 @@ import { parseArgs } from 'node:util';
 import { _electron, type ElectronApplication, type Page } from 'playwright';
 import { DEMO_AGY, DEMO_CLAUDE, DEMO_SNIPPETS, seedDemoConversations } from '../../../../fixtures/conversation-fixtures.ts';
 import { FAKE_KEY, KEYED_DESCRIPTION_SHOWN, permissionRequest, preToolUse, sessionEnd, subagentStart, subagentStop, type Caller } from '../../../../fixtures/hook-payloads.ts';
+import { scratchRoot } from '../../../../fixtures/scratch-root.ts';
 import { MONITOR_SCREEN, STATE_CUE, ZZZ, popupLines, type Cue } from '../../../../src/renderer/visuals.ts';
 import { findAgyGroup, parseAgyUsage } from '../../../../src/shared/formats.ts';
 import { HANDOFF_PROMPT } from '../../../../src/shared/model-switch.ts';
@@ -74,6 +75,14 @@ const ROOT = resolve(import.meta.dirname, '..', '..', '..', '..');
 const ELECTRON = createRequire(import.meta.url)('electron') as string;
 const EVIDENCE_ROOT = join(ROOT, 'test-results', 'verify');
 const SCRATCH_PREFIX = 'pixel-office-verify-';
+/** The folder under ~/.cache that holds scratch dirs where the temp dir is outside home (Linux; fixtures/scratch-root.ts). */
+const SCRATCH_CACHE = 'pixel-office-verify';
+/**
+ * The demo data's own date (its last event). Every copied file gets it as its mtime, so the office reads the demo data as
+ * old on every run: a copy keeps the checkout's mtime on Windows but takes the copy's own on Linux, and the office dates
+ * agy data by mtime (features/README.md).
+ */
+const FIXTURE_TIME = new Date('2026-12-04T01:03:00Z');
 const OFFICE_TITLE = 'Pixel Office';
 const OTHER_TITLE = 'verify-other';
 
@@ -113,9 +122,12 @@ const inside = (parent: string, child: string) => fold(child).startsWith(fold(pa
  * `idle` holds the idle variables only when the run asked for them (`idleEnv`).
  */
 function makeScratch(missingDataDir: boolean, idle: Record<string, string>): Scratch {
-  const tmp = mkdtempSync(join(tmpdir(), SCRATCH_PREFIX));
+  const tmp = mkdtempSync(join(scratchRoot(SCRATCH_CACHE), SCRATCH_PREFIX));
   const data = join(tmp, 'data');
   cpSync(join(ROOT, 'fixtures', 'demo-data'), data, { recursive: true });
+  for (const entry of readdirSync(data, { recursive: true, withFileTypes: true })) {
+    if (entry.isFile()) utimesSync(join(entry.parentPath, entry.name), FIXTURE_TIME, FIXTURE_TIME);
+  }
   const fake = join(tmp, 'fake-terminal.cjs');
   const terminalRecord = join(tmp, 'terminal.json');
   const terminalLaunches = join(tmp, 'terminal-launches.jsonl');
@@ -185,18 +197,57 @@ const alive = (pid: number | undefined) => {
   if (pid === undefined) return false;
   try {
     process.kill(pid, 0);
-    return true;
   } catch {
     return false;
   }
+  // A zombie has ended and only waits for its parent to reap it, which a container's init may never do.
+  return process.platform === 'win32' || !spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout?.trim().startsWith('Z');
 };
 
-/** The image name of `pid`, so a recorded PID that the OS reused for another program is never killed. */
-const imageOf = (pid: number) => spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8' }).stdout.split(',')[0]?.replaceAll('"', '').trim().toLowerCase();
+/**
+ * The program `pid` runs, lower case with no folder or `.exe` (`electron`, `node`), so a recorded PID that the OS reused
+ * for another program is never killed: `tasklist` on Windows, `ps` elsewhere. Empty when neither can tell.
+ */
+function imageOf(pid: number): string {
+  const name =
+    process.platform === 'win32'
+      ? spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8' }).stdout?.split(',')[0]?.replaceAll('"', '')
+      : spawnSync('ps', ['-o', 'comm=', '-p', String(pid)], { encoding: 'utf8' }).stdout;
+  return basename((name ?? '').trim()).toLowerCase().replace(/\.exe$/, '');
+}
+
+/** Every process started under `pid`, children before their parents (POSIX; Windows' `taskkill /T` finds them itself). */
+function descendants(pid: number): number[] {
+  const children = new Map<number, number[]>();
+  for (const line of (spawnSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).stdout ?? '').split('\n')) {
+    const [child, parent] = line.trim().split(/\s+/).map(Number);
+    if (Number.isInteger(child) && Number.isInteger(parent)) children.set(parent, [...(children.get(parent) ?? []), child]);
+  }
+  const out: number[] = [];
+  const walk = (p: number) => {
+    for (const child of children.get(p) ?? []) {
+      walk(child);
+      out.push(child);
+    }
+  };
+  walk(pid);
+  return out;
+}
 
 /** Ends the app this run started, by PID, with its child processes. */
 function killTree(pid: number, image: string): void {
-  if (alive(pid) && imageOf(pid) === image) spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { encoding: 'utf8' });
+  if (!alive(pid) || imageOf(pid) !== image) return;
+  if (process.platform === 'win32') {
+    spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { encoding: 'utf8' });
+    return;
+  }
+  for (const p of [...descendants(pid), pid]) {
+    try {
+      process.kill(p, 'SIGKILL');
+    } catch {
+      // Already gone.
+    }
+  }
 }
 
 const readRun = (evidence: string) => JSON.parse(readFileSync(join(evidence, 'run.json'), 'utf8')) as RunRecord;
@@ -214,7 +265,7 @@ async function teardown(evidence: string, s: Scratch, app: ElectronApplication |
   ];
   for (const [from, to] of keep) if (existsSync(from)) copyFileSync(from, join(evidence, to));
   if (app) await Promise.race([app.close().catch(() => undefined), new Promise((done) => setTimeout(done, 10_000))]);
-  if (run.appPid !== undefined) killTree(run.appPid, 'electron.exe');
+  if (run.appPid !== undefined) killTree(run.appPid, 'electron');
   removeScratch(s.tmp);
   writeRun(evidence, { ...run, cleanup: { appRunning: alive(run.appPid), scratchRemoved: !existsSync(s.tmp), at: new Date().toISOString() } });
 }
@@ -237,12 +288,12 @@ function cleanupStale(): void {
     try {
       const run = readRun(evidence);
       if (run.cleanup) continue;
-      if (alive(run.driverPid) && imageOf(run.driverPid) === 'node.exe') {
+      if (alive(run.driverPid) && imageOf(run.driverPid) === 'node') {
         console.log(`skip ${relative(ROOT, evidence)}: its driver (pid ${run.driverPid}) is still running`);
         continue;
       }
-      if (run.appPid !== undefined) killTree(run.appPid, 'electron.exe');
-      if (basename(run.scratch).startsWith(SCRATCH_PREFIX) && inside(tmpdir(), run.scratch)) removeScratch(run.scratch);
+      if (run.appPid !== undefined) killTree(run.appPid, 'electron');
+      if (basename(run.scratch).startsWith(SCRATCH_PREFIX) && (inside(tmpdir(), run.scratch) || inside(scratchRoot(SCRATCH_CACHE), run.scratch))) removeScratch(run.scratch);
       writeRun(evidence, { ...run, cleanup: { appRunning: alive(run.appPid), scratchRemoved: !existsSync(run.scratch), at: new Date().toISOString() } });
       console.log(`cleaned ${relative(ROOT, evidence)}: app ${alive(run.appPid) ? 'STILL RUNNING' : 'gone'}, scratch ${existsSync(run.scratch) ? 'STILL THERE' : 'removed'}`);
       finished++;
@@ -492,6 +543,8 @@ async function quotaRed(s: Session): Promise<void> {
   };
 
   await emit('quota', '--model', 'neon', '--remaining', '5');
+  // Wait for the 5% itself: yellow alone could be the 8% fixture, read before the emit landed.
+  await gemini('remainingPct', '5');
   const yellow = await gemini('quotaColor', 'yellow');
   check(s, 'Neon at 5% turns Neon and Hydrogen yellow', yellow.every((c) => c.remainingPct === 5 && c.state === 'idle' && c.countdownSec === null), yellow);
   await shot('yellow');

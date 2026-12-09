@@ -86,10 +86,14 @@ describe('displayPath', () => {
 
 describe('expandHome', () => {
   const home = join(sep, 'home', 'demo');
-  it('turns a leading ~ back into the home dir, with either separator', () => {
+  it('turns a leading ~ back into the home dir', () => {
     expect(expandHome('~/tasks/a.output', home)).toBe(join(home, 'tasks', 'a.output'));
-    expect(expandHome('~\\tasks\\a.output', home)).toBe(join(home, 'tasks', 'a.output'));
     expect(expandHome('~', home)).toBe(home);
+  });
+
+  // Only Windows reads `\` as a separator; elsewhere it is part of a file name.
+  it.runIf(sep === '\\')('on Windows, takes either separator after the ~', () => {
+    expect(expandHome('~\\tasks\\a.output', home)).toBe(join(home, 'tasks', 'a.output'));
   });
 
   it('leaves other paths alone, including a name that starts with ~', () => {

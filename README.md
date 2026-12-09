@@ -57,6 +57,23 @@ npm run e2e      # 建置後跑 Playwright 端對端測試
 ```
 `npm run launch -- --project <資料夾>` 指定專案資料夾。上次的資料夾記在 Electron userData 的 `launcher.json`，沒給 `--project` 時就開它，只有第一次（或那個資料夾不見了）才會跳出選資料夾的對話框。
 
+## 在 Linux 上開發（Claude Code 雲端）
+出門在外時，可以用 Claude Code 的雲端 session 繼續開發。雲端是 Linux、Node 22，以 root 執行，沒有螢幕。
+- **開 session 時自動準備**：`.claude/hooks/session-start.ts` 會用 `npm ci` 裝依賴（不改寫 `package-lock.json`）、先下載 Electron、把這個 repo 的 commit 身分設成 GitHub noreply（隱私掃描只接受這種），並在 root 底下關掉 Chromium 的 sandbox。不在雲端時（例如你的 Windows），它什麼都不做就結束。
+- **沒有螢幕**：會開 Electron 的指令前面加 `xvfb-run -a`：
+  ```sh
+  npm test
+  xvfb-run -a npm run e2e
+  xvfb-run -a node .claude/skills/verify-pixel-office/scripts/drive.ts app --journey player-move
+  ```
+- **Linux 驗證不到的**：開 Windows Terminal、Windows 通知、安裝檔和自動更新的安裝。這些靠 CI 的 Windows 機器（含安裝版的端對端測試）和你在家實際使用時確認。Linux 沒有 Consolas 和微軟正黑體，會改用其他字型，字寬可能和 Windows 不同。
+
+## Windows 和 Linux 輪流開發
+- 換地方之前先 commit 並 push，到了先 pull。雲端做的修改在 `claude/...` 分支，回家後合併進來再 `npm install`。
+- `.ai/STATE.md` 和 `.ai/plan.md` 不進 git，換地方時要另外帶過去（例如貼給雲端的 Claude）。
+- 測試在兩個平台都要過。路徑格式只有一個平台成立的測試（例如 `C:\`、反斜線），在另一個平台會標成略過，不算失敗。
+- CI（`.github/workflows/ci.yml`）每次 push 都在 Windows（Node 26）和 Linux（Node 22）跑單元測試和端對端測試，Windows 另外打包並測安裝版。
+
 ## 安裝版（Windows）
 ```sh
 npm run dist           # 先跑隱私掃描，再產出 release/Pixel-Office-Setup-<版本>.exe、.blockmap 和 latest.yml（不上傳）

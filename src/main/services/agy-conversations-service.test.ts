@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -162,14 +162,19 @@ describe('agyTimeMs', () => {
 });
 
 describe('workspaceFolders', () => {
+  // A file URL decodes to this platform's own path: a drive path on Windows, a `/` path elsewhere.
+  const windows = sep === '\\';
+  const root = windows ? 'C:\\' : '/';
+  const fileUrl = (path: string) => `file://${windows ? '/C:' : ''}${path}`;
+
   it('decodes percent-encoded file URLs', () => {
-    const folder = 'C:\\Users\\demo\\switch project; 中文';
+    const folder = windows ? 'C:\\Users\\demo\\switch project; 中文' : '/home/demo/switch project; 中文';
     expect(workspaceFolders(JSON.stringify([pathToFileURL(folder).href]))).toEqual([folder]);
-    expect(workspaceFolders('["file:///C:/a%20b/c%3B%20d"]')).toEqual(['C:\\a b\\c; d']);
+    expect(workspaceFolders(JSON.stringify([fileUrl('/a%20b/c%3B%20d')]))).toEqual([join(root, 'a b', 'c; d')]);
   });
 
   it('gives none for an empty, broken or odd value, and skips a bad entry', () => {
     for (const raw of ['', 'not json', '{}', '[1]', null, 7]) expect(workspaceFolders(raw), String(raw)).toEqual([]);
-    expect(workspaceFolders('["https://example.com/x", "file:///C:/ok"]')).toEqual(['C:\\ok']);
+    expect(workspaceFolders(JSON.stringify(['https://example.com/x', fileUrl('/ok')]))).toEqual([join(root, 'ok')]);
   });
 });

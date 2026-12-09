@@ -1,9 +1,9 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { permissionRequest } from '../fixtures/hook-payloads.ts';
+import { scratchRoot } from '../fixtures/scratch-root.ts';
 import { OFFICE_ROWS, TILE_SIZE, parseOffice } from '../src/shared/office.ts';
 import type { CabinetViewDump, Tile } from '../src/shared/types.ts';
 
@@ -88,7 +88,8 @@ const listDump = (over: Partial<CabinetViewDump>) => ({ tab: 'claude_md', select
 
 test.beforeAll(() => mkdirSync(SHOTS, { recursive: true }));
 test.beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'pixel-office-e2e-'));
+  // Under home, so the cabinet shows its paths with `~` as it does for the real ~/.claude.
+  dir = mkdtempSync(join(scratchRoot('pixel-office-e2e'), 'pixel-office-e2e-'));
   dataDir = join(dir, 'data');
   cpSync(join(ROOT, 'fixtures', 'demo-data'), dataDir, { recursive: true });
 });

@@ -1,0 +1,57 @@
+# Every push and pull request builds and tests the office on both platforms it is worked on:
+# Windows with Node 26, as the owner runs it at home, and Linux with Node 22, as a Claude Code cloud session runs it.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            node: 26
+          - os: ubuntu-latest
+            node: 22
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      # npm ci installs the lockfile as it is and never rewrites it.
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - name: e2e (Windows)
+        if: runner.os == 'Windows'
+        run: npm run e2e
+      # Linux has no display, so Xvfb provides one; the runner's kernel refuses Chromium's sandbox.
+      - name: e2e (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a npm run e2e
+        env:
+          ELECTRON_DISABLE_SANDBOX: '1'
+      # The installed app exists only on Windows: pack release/win-unpacked and test it.
+      - name: e2e of the packaged app (Windows)
+        if: runner.os == 'Windows'
+        run: npm run e2e:packaged
+      - name: Keep the test results of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-${{ matrix.os }}
+          path: test-results/
+          retention-days: 7
