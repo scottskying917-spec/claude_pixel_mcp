@@ -158,9 +158,10 @@ test("M3-U3 an Opus Stop: Opus walks over and says 找你！, with the banner, a
     await shot('02-talking');
   });
 
-  await test.step('a click on the file icon opens the log window with the call: time, name, project and summary', async () => {
+  await test.step('a click on the file icon walks the player there, then opens the log window with the call: time, name, project and summary', async () => {
     await clickTile(office.file);
-    await expect.poll(async () => (await state()).logView).toEqual({ count: 1, selectedIndex: 0, error: null });
+    await expect.poll(async () => (await state()).logView, { timeout: 10_000 }).toEqual({ count: 1, selectedIndex: 0, error: null });
+    expect(nextTo(await playerTile(), office.file)).toBe(true);
     expect(await logRows()).toEqual([expect.stringMatching(new RegExp(`^▶ \\d\\d:\\d\\d ${nameOf('opus')} · demo-office · 這輪做完了$`))]);    await press('Escape');
     expect((await state()).logView).toBeNull();
     await expect(logBox()).toBeHidden();

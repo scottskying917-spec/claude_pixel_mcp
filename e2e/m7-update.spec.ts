@@ -118,8 +118,9 @@ test('M7 a click on the box or the banner starts the update, but not while a win
   await expect.poll(async () => (await update()).phase).toBe('available');
 
   await test.step('with the AI 找我 log open the click waits for it', async () => {
+    // The click walks the player over to the file icon first, then opens the log.
     await clickTile(office.file);
-    await expect.poll(async () => (await state()).logView !== null).toBe(true);
+    await expect.poll(async () => (await state()).logView !== null, { timeout: 10_000 }).toBe(true);
     await clickTile(BOX);
     // The banner sits over every window, yet waits for it like the box and the project name (Neon review).
     await banner().click();
@@ -129,9 +130,13 @@ test('M7 a click on the box or the banner starts the update, but not while a win
     await expect.poll(async () => (await state()).logView !== null).toBe(false);
   });
 
-  await test.step('with nothing open it downloads and installs', async () => {
+  await test.step('with nothing open it walks to the box, then downloads and installs', async () => {
     await clickTile(BOX);
-    await expect.poll(async () => (await update()).phase).toBe('installing');
+    await expect.poll(async () => (await state()).player.route?.kind).toBe('update_box');
+    expect((await update()).phase).toBe('available');
+    await expect.poll(async () => (await update()).phase, { timeout: 15_000 }).toBe('installing');
+    const player = (await state()).player.tile;
+    expect(Math.abs(player.x - BOX.x) + Math.abs(player.y - BOX.y)).toBe(1);
     await expect.poll(() => existsSync(installRecord())).toBe(true);
   });
 });

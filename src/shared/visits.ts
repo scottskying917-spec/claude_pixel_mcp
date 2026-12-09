@@ -81,6 +81,20 @@ function pathIn(previous: Map<string, Tile | null>, to: Tile): Tile[] | null {
 /** The shortest 4-way path over non-solid tiles, never through `avoid`: the tiles after `from`, or null when there is none. */
 export const findPath = (office: Office, from: Tile, to: Tile, avoid: readonly Tile[]): Tile[] | null => pathIn(explore(office, from, avoid), to);
 
+/**
+ * The shortest path to the nearest of `goals`, the first in `goals` order among equally near ones, from one search:
+ * the tiles after `from` (none when `from` is a goal), or null when no goal can be reached.
+ */
+export function findPathToAny(office: Office, from: Tile, goals: readonly Tile[], avoid: readonly Tile[]): Tile[] | null {
+  const reached = explore(office, from, avoid);
+  let best: Tile[] | null = null;
+  for (const goal of goals) {
+    const path = pathIn(reached, goal);
+    if (path && (!best || path.length < best.length)) best = path;
+  }
+  return best;
+}
+
 export interface VisitCall {
   id: string;
   tier: FindMeTier;

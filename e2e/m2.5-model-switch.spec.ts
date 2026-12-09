@@ -69,9 +69,10 @@ async function press(key: string): Promise<void> {
   await page.waitForTimeout(SETTLE_MS);
 }
 
+/** Presses each key, then waits until the player stands on `to`, however slow the machine is. */
 async function walk(keys: string[], to: Tile): Promise<void> {
   for (const key of keys) await press(key);
-  expect(await tile()).toEqual(to);
+  await expect.poll(async () => (await state()).player, { timeout: 3_000 }).toMatchObject({ tile: to, moving: false });
 }
 
 /** Opens the menu with M and waits for its rows. */

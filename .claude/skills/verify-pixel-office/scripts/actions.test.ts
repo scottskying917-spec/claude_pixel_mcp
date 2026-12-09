@@ -51,11 +51,16 @@ group('parseAction', () => {
     expect(wait).toMatchObject({ kind: 'wait-state', timeoutMs: WAIT_STATE_MS, condition: { creature: 'opus', path: ['bubble'], value: '!' } });
   });
 
+  it('reads a click on a map tile, and describes it the same way', () => {
+    expect(parseAction('click:12,12')).toEqual({ kind: 'click', tile: { x: 12, y: 12 } });
+    expect(describe(parseAction('click:3,10'))).toBe('click:3,10');
+  });
+
   it('splits wait-state at its first colon only', () => {
     expect(parseAction('wait-state:popup.instanceId=model:neon')).toMatchObject({ condition: { creature: null, path: ['popup', 'instanceId'], value: 'model:neon' } });
   });
 
-  it.each(['emit:', 'emit-hook:', 'emit-hook:nope', 'emit-hook:toString', 'wait-state:', 'wait:soon', 'shot:a/b', 'focus:desk', 'jump'])('%j is a usage error', (token) => {
+  it.each(['emit:', 'emit-hook:', 'emit-hook:nope', 'emit-hook:toString', 'wait-state:', 'wait:soon', 'shot:a/b', 'focus:desk', 'jump', 'click', 'click:3', 'click:-1,2', 'click:a,b'])('%j is a usage error', (token) => {
     expect(() => parseAction(token)).toThrow(UsageError);
   });
 });

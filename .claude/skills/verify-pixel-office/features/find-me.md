@@ -10,7 +10,7 @@ When an AI needs the user, it gets up and walks over. Tier 1 calls (Opus finishe
 - `find-me-isolated`: in isolated mode the app never shows a real toast (it only counts it) and plays the sound at volume 0. The driver's guards prove both: main's `Notification.show` only counts, and every page sound is recorded with the volume the app set, then played at volume 0 (not muted, so it meets the same autoplay rules as the app's own sound).
 - `find-me-return`: after the talk the creature walks back to its seat and faces down. The speech bubble and the banner are gone; after a whole-task `Stop`, Opus keeps the `!` waiting cue until the session's next tool call.
 - `find-me-tier2-done`: a `grok -p` Bash call that ends with a `PostToolUse` walks Grok over to say 「做完了！」. Only `tier2` grows. Toast, sound and banner stay as they were.
-- `find-me-log`: Enter (or Space) on a tile next to `f`, or a click on it, opens the log window. It lists the calls newest first as `▶ HH:mm <name> · <project> · <summary>`, and holds no `grok -p` and no key. The arrows move its cursor, never the player. Esc closes it.
+- `find-me-log`: Enter (or Space) on a tile next to `f`, or a click on it, opens the log window. A click first walks the player next to `f` (12/9 第 6 點). It lists the calls newest first as `▶ HH:mm <name> · <project> · <summary>`, and holds no `grok -p` and no key. The arrows move its cursor, never the player. Esc closes it.
 - `find-me-background-pending`: a `Stop` whose `background_tasks` is not empty is not a call, because the task is not done yet. The unit tests in `src/shared/state-machine.test.ts` cover it; the journey does not.
 
 ## How to get to it (user POV)

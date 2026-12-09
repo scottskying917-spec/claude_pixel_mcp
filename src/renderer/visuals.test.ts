@@ -66,6 +66,10 @@ describe('popupLines', () => {
     expect(popupLines(neon, 'Prizu')).toEqual(['Prizu · neon', '工作中', 'Neon：審查卡片白話計畫', '已跑 00:01:05', '額度 8%']);
   });
 
+  it('says 閒置中 for an idle creature, with no task or elapsed time', () => {
+    expect(popupLines({ ...neon, state: 'idle', task: null, elapsedSec: null }, 'Prizu')).toEqual(['Prizu · neon', '閒置中', '額度 8%']);
+  });
+
   it('names a subagent by its actual model and type, and shows the newest result', () => {
     const melo: PopupDump = {
       ...neon,

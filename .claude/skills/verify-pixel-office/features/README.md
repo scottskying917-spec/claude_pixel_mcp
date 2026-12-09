@@ -17,7 +17,7 @@ This directory is the maintained source for verifying what a Pixel Office user c
 ## Driving conventions
 
 - Window features go through `D app`, and one-shot CLI modes through `D cli`.
-- Keys go through the real keyboard. Never write to the world state.
+- Keys go through the real keyboard, and clicks through the real mouse (`click:<x>,<y>`). Never write to the world state.
 - Data goes into the data dir while the window is open: `emit:` and `emit-hook:` run `scripts/emit.ts`, and `wait-state:` polls the state until the change lands. Prefer `wait-state:` to a fixed `wait:`.
 - Treat every command as literal, including the quotes around folder names.
 
@@ -36,13 +36,13 @@ This directory is the maintained source for verifying what a Pixel Office user c
 
 ## Features
 
-- [Player movement](./player-movement.md): arrow-key walking, collision with walls, desks and creatures, the held-key walk cycle, and the focus guard. Journey `player-move`.
+- [Player movement](./player-movement.md): arrow-key walking, collision with walls, desks and creatures, the held-key walk cycle, and the focus guard. Journey `player-move`. Left-click walking (12/9 第 6 點): a click walks the player to the floor, an object (then opens it) or a creature (then faces it and its card shows), an arrow takes over, and an open window ignores clicks. Journey `click-walk`.
 - [Launcher](./launcher.md): `--launch --project` opens the terminal in the project, then the office, and refuses a missing folder; with no `--project` it opens the last project, asks only the first time, and `--updated` opens the office alone.
 - [Doctor and data sources](./doctor-data-sources.md): `--doctor` in isolated mode, a missing data dir, a corrupt file, and data injected with `emit.ts`.
 - [Dump state](./dump-state.md): `--dump-state` prints the office from a hidden window and exits.
 - [Quota colors](./quota-red.md): yellow under 10%, red with a running countdown at 0%, Neon and Hydrogen together, gray when stale, 1970 as no data, and Opus reading only its statusline. Journey `quota-red`.
 - [Live activity](./live-activity.md): the six states and their cues, the permission `!` bubble, `agy -p` and `grok -p` detection, subagents with their real model, and the work timeout. Journey `live-activity`.
-- [Inspect card](./inspect-card.md): walking up to a busy creature opens a card that says in plain Chinese what it is doing (never a command), an idle one opens none, and walking away closes it. Journey `inspect-card`.
+- [Inspect card](./inspect-card.md): walking up to a busy creature opens a card that says in plain Chinese what it is doing (never a command), an idle one opens a 「閒置中」 card only while the player faces it, and walking away closes it. Journey `inspect-card`.
 - [Packaging](./packaging.md): `npm run dist` builds the Pixel Office installer (no portable exe) with `app-update.yml` after the privacy scan; the packaged app launches on a double-click, runs the hook as `--hook`, and writes `hook-snippet.json`; `scripts/release.ts` publishes to GitHub Releases. Covered by `npm run e2e:packaged`, not by a journey.
 - [Workflow board](./workflow-board.md): the whiteboard above the spawn opens the 分工板; each role's options with 「（推薦）」 and their weekly quota, a paused one grayed; templates and an expiry; Enter writes the Claude Code rules file (inside the data dir in a verify run); a weekly reset brings Neon or Opus over, and an expiry offers the way back. Journey `workflow-board`.
 - [Auto-update](./auto-update.md): a new version shows a banner and a glowing box; a click on either, or Enter by the box, downloads with progress and installs silently into the same folder; a failed download says why and retries; ✕ closes the banner. Isolated runs use `fake-update.json`. Journey `auto-update`.

@@ -70,7 +70,7 @@ test('M1-U1 walkable office', async () => {
 
   await test.step('1. player at spawn, five creatures at their seats', async () => {
     const s = await state();
-    expect(s.player).toEqual({ tile: office.spawn, facing: 'down', moving: false, frame: 0 });
+    expect(s.player).toEqual({ tile: office.spawn, facing: 'down', moving: false, frame: 0, route: null });
     expect(s.creatures.map((c) => c.id).sort()).toEqual(['grok', 'hydrogen', 'neon', 'opus', 'sonnet']);
     for (const c of s.creatures) expect(c.tile, c.id).toEqual(office.seats[c.id]);
   });
@@ -81,7 +81,7 @@ test('M1-U1 walkable office', async () => {
     const walking = samples.filter((s) => s.moving);
     expect(walking.length).toBeGreaterThan(0);
     expect(new Set(walking.map((s) => s.frame)).size).toBeGreaterThan(1);
-    expect(after.player).toEqual({ tile: { x: before.player.tile.x, y: before.player.tile.y - 1 }, facing: 'up', moving: false, frame: 0 });
+    expect(after.player).toEqual({ tile: { x: before.player.tile.x, y: before.player.tile.y - 1 }, facing: 'up', moving: false, frame: 0, route: null });
   });
 
   await test.step('2. ArrowLeft repeatedly stops at the wall', async () => {

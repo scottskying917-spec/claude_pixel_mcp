@@ -7,6 +7,7 @@ import {
   QUOTA_COLOR,
   type BannerDump,
   type CabinetViewDump,
+  type ClickTarget,
   type ControllerId,
   type CreatureKey,
   type CreatureSnapshot,
@@ -72,7 +73,8 @@ export interface Offstage {
 }
 
 export interface World {
-  player: { tile: Tile; facing: Facing; moving: boolean; walkMs: number };
+  /** `route` is a click walk under way (D4): what the player heads for, and the tile the current path ends on. */
+  player: { tile: Tile; facing: Facing; moving: boolean; walkMs: number; route: { target: ClickTarget; to: Tile } | null };
   /** The five fixed creatures in MODEL_IDS order, then the subagents drawn, in arrival order. */
   creatures: Creature[];
   /** Live subagents not drawn, in arrival order. */
@@ -99,7 +101,7 @@ export interface World {
 export function createWorld(office: Office): World {
   const empty = buildOfficeSnapshot(createOfficeMachine(), 0);
   return {
-    player: { tile: { ...office.spawn }, facing: 'down', moving: false, walkMs: 0 },
+    player: { tile: { ...office.spawn }, facing: 'down', moving: false, walkMs: 0, route: null },
     creatures: empty.creatures.map((c) => {
       const seat = office.seats[c.id];
       return { ...c, key: fixedInstanceId(c.id), seat: { ...seat }, tile: { ...seat }, facing: 'down', visit: 'seated', idle: 'none', speech: null, monitorColor: monitorColorOf(c.state, c.toolName), atSpot: true, leaving: null, leftAtMs: null };
@@ -271,14 +273,18 @@ export function isWalkable(office: Office, tile: Tile, occupied: readonly Tile[]
  */
 const seatedTiles = (creatures: readonly Pick<Creature, 'visit' | 'idle' | 'tile'>[]): Tile[] => creatures.filter((c) => blocksPlayer(c.visit, c.idle)).map((c) => c.tile);
 
+/** The floor tiles the player may not step onto: the seated creatures', and the update box's while it stands. */
+export function playerBlockers(office: Office, world: World): Tile[] {
+  return [...seatedTiles(world.creatures), ...(world.update.phase === 'none' ? [] : [office.updateBox])];
+}
+
 /**
  * Where the player lands when stepping toward `facing`, or null when blocked (then the player only turns). The update
  * box blocks while it stands; only the step onto it, so a player it showed up under walks off.
  */
 export function stepTarget(office: Office, world: World, facing: Facing): Tile | null {
   const target = stepTile(world.player.tile, facing);
-  const box = world.update.phase === 'none' ? [] : [office.updateBox];
-  return isWalkable(office, target, [...seatedTiles(world.creatures), ...box]) ? target : null;
+  return isWalkable(office, target, playerBlockers(office, world)) ? target : null;
 }
 
 /**
@@ -333,7 +339,13 @@ export function walkFrame(walkMs: number): number {
 export function dumpState(world: World): OfficeStateDump {
   const { player } = world;
   return {
-    player: { tile: { ...player.tile }, facing: player.facing, moving: player.moving, frame: player.moving ? walkFrame(player.walkMs) : 0 },
+    player: {
+      tile: { ...player.tile },
+      facing: player.facing,
+      moving: player.moving,
+      frame: player.moving ? walkFrame(player.walkMs) : 0,
+      route: player.route && { kind: player.route.target.kind, to: { ...player.route.to } },
+    },
     creatures: world.creatures.map((c) => ({
       instanceId: c.instanceId,
       id: c.id,

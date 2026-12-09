@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { OFFICE_ROWS, parseOffice, tileAt } from './office.ts';
 import type { ModelId, Tile } from './types.ts';
-import { VISIT_GIVE_UP_MS, VISIT_TALK_MS, callVisitor, findPath, sendHome, tickVisits, visitStateOf, walkTo, type VisitScene, type Visits } from './visits.ts';
+import { VISIT_GIVE_UP_MS, VISIT_TALK_MS, callVisitor, findPath, findPathToAny, sendHome, tickVisits, visitStateOf, walkTo, type VisitScene, type Visits } from './visits.ts';
 import { STEP_MS } from './motion.ts';
 
 const office = parseOffice(OFFICE_ROWS);
@@ -59,6 +59,27 @@ describe('findPath', () => {
   it('is null when nothing reaches the goal', () => {
     expect(findPath(office, t(9, 8), t(18, 1), [t(18, 2)])).toBeNull();
     expect(findPath(office, t(9, 8), t(16, 1), [])).toBeNull();
+  });
+});
+
+describe('findPathToAny', () => {
+  it('walks to the nearest goal, around what it must avoid', () => {
+    // From the spawn the tile below the board is 9 steps up; the one right of the cabinet is much further.
+    expect(findPathToAny(office, office.spawn, [t(18, 1), t(9, 2)], [])?.at(-1)).toEqual(t(9, 2));
+    const around = findPathToAny(office, t(9, 6), [t(9, 8)], [t(9, 7)])!;
+    expect(around.some((tile) => same(tile, t(9, 7)))).toBe(false);
+    expect(around).toHaveLength(4);
+  });
+
+  it('takes the first in goal order between two equally near goals', () => {
+    expect(findPathToAny(office, office.spawn, [t(12, 11), t(11, 12)], [])?.at(-1)).toEqual(t(12, 11));
+    expect(findPathToAny(office, office.spawn, [t(11, 12), t(12, 11)], [])?.at(-1)).toEqual(t(11, 12));
+  });
+
+  it('is empty on a goal, and null when no goal can be reached', () => {
+    expect(findPathToAny(office, office.spawn, [t(3, 3), office.spawn], [])).toEqual([]);
+    expect(findPathToAny(office, t(9, 8), [t(16, 1), t(18, 1)], [t(18, 2)])).toBeNull();
+    expect(findPathToAny(office, office.spawn, [], [])).toBeNull();
   });
 });
 

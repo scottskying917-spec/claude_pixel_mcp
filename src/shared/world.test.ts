@@ -43,7 +43,7 @@ describe('isWalkable', () => {
 describe('createWorld', () => {
   it('puts the player at spawn and the five creatures at their seats, idle, seated and facing down', () => {
     const state = dumpState(createWorld(office));
-    expect(state.player).toEqual({ tile: find('@'), facing: 'down', moving: false, frame: 0 });
+    expect(state.player).toEqual({ tile: find('@'), facing: 'down', moving: false, frame: 0, route: null });
     const idle = { state: 'idle', quotaColor: 'gray', remainingPct: null, countdownSec: null, bubble: null, task: null, project: null, subagent: null, visit: 'seated', speech: null, monitorColor: 'off', idle: 'none' };
     expect(state.creatures).toEqual(
       (['opus', 'neon', 'hydrogen', 'grok', 'sonnet'] as const).map((id, i) => ({ instanceId: `model:${id}`, id, tile: find('onhgs'[i]), seat: find('onhgs'[i]), facing: 'down', ...idle })),

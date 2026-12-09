@@ -124,8 +124,9 @@ test('M5 a toast click for Opus running out opens the menu on agy Opus; with a w
   await runOut();
 
   await test.step('with the log window open, neither a toast click nor a banner click opens the menu', async () => {
+    // The click walks the player over to the file icon first, then opens the log.
     await clickTile(office.file);
-    await expect.poll(async () => (await state()).logView).not.toBeNull();
+    await expect.poll(async () => (await state()).logView, { timeout: 10_000 }).not.toBeNull();
     await toastClicked();
     await banner().click();
     await page.waitForTimeout(300);

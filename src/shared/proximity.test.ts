@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { OFFICE_HEIGHT, OFFICE_ROWS, OFFICE_WIDTH, parseOffice, tileAt } from './office.ts';
-import { findNearbyWorkingCreature, inspectPopup, isAdjacentToBoard, isAdjacentToCabinet, isAdjacentToFile, isAdjacentToTerminal, isByUpdateBox } from './proximity.ts';
+import { findInspectedCreature, inspectPopup, isAdjacentToBoard, isAdjacentToCabinet, isAdjacentToFile, isAdjacentToTerminal, isByUpdateBox } from './proximity.ts';
 import type { ActivityState, Facing, ModelId, Tile } from './types.ts';
 import { createWorld, type World } from './world.ts';
 
@@ -19,9 +19,9 @@ function standAt(tile: Tile, facing: Facing, busy: Partial<Record<ModelId, Activ
 }
 
 const seat = office.seats;
-const nearby = (world: World) => findNearbyWorkingCreature(office, world)?.id ?? null;
+const nearby = (world: World) => findInspectedCreature(office, world)?.id ?? null;
 
-describe('findNearbyWorkingCreature', () => {
+describe('findInspectedCreature', () => {
   it('finds a working creature on the next tile', () => {
     expect(nearby(standAt({ x: seat.neon.x + 1, y: seat.neon.y }, 'left', { neon: 'working' }))).toBe('neon');
     expect(nearby(standAt({ x: seat.neon.x, y: seat.neon.y - 1 }, 'down', { neon: 'verifying' }))).toBe('neon');
@@ -34,8 +34,24 @@ describe('findNearbyWorkingCreature', () => {
     expect(nearby(standAt(front, 'down', { neon: 'waiting_user' }))).toBe('neon');
   });
 
-  it('ignores idle creatures, diagonals, and two tiles away without a desk between', () => {
-    expect(nearby(standAt({ x: seat.neon.x, y: seat.neon.y + 2 }, 'up', {}))).toBeNull();
+  it('shows an idle creature only while the player faces it (D6), so walking past its desk opens nothing', () => {
+    expect(nearby(standAt({ x: seat.neon.x, y: seat.neon.y + 2 }, 'up', {}))).toBe('neon');
+    expect(nearby(standAt({ x: seat.neon.x + 1, y: seat.neon.y }, 'left', {}))).toBe('neon');
+    for (const facing of ['left', 'right', 'down'] as const) expect(nearby(standAt({ x: seat.neon.x, y: seat.neon.y + 2 }, facing, {})), facing).toBeNull();
+    expect(nearby(standAt({ x: seat.neon.x + 1, y: seat.neon.y }, 'up', {}))).toBeNull();
+  });
+
+  it('prefers a faced idle creature over a busy one beside the player', () => {
+    // In front of Neon's desk, facing it, with busy Hydrogen standing on the next tile to the right.
+    const front = { x: seat.neon.x, y: seat.neon.y + 2 };
+    const world = standAt(front, 'up', { hydrogen: 'working' });
+    world.creatures.find((c) => c.id === 'hydrogen')!.tile = { x: front.x + 1, y: front.y };
+    expect(nearby(world)).toBe('neon');
+    world.player.facing = 'down';
+    expect(nearby(world)).toBe('hydrogen');
+  });
+
+  it('ignores diagonals, and two tiles away without a desk between', () => {
     expect(nearby(standAt({ x: seat.neon.x + 1, y: seat.neon.y + 1 }, 'left', { neon: 'working' }))).toBeNull();
     expect(nearby(standAt({ x: seat.neon.x + 2, y: seat.neon.y }, 'left', { neon: 'working' }))).toBeNull();
     expect(nearby(standAt({ x: seat.neon.x, y: seat.neon.y + 3 }, 'up', { neon: 'working' }))).toBeNull();
@@ -104,8 +120,12 @@ describe('inspectPopup', () => {
     expect(creature.history[0].summary).toBe('kept');
   });
 
+  it('describes an idle creature the player faces as idle, with no task', () => {
+    expect(inspectPopup(office, standAt(front, 'up', {}), T0)).toMatchObject({ id: 'sonnet', state: 'idle', task: null, elapsedSec: null });
+  });
+
   it('is null away from busy creatures, and has no elapsed time, project or history before any', () => {
-    expect(inspectPopup(office, standAt(front, 'up', {}), T0)).toBeNull();
+    expect(inspectPopup(office, standAt(front, 'down', {}), T0)).toBeNull();
     expect(inspectPopup(office, standAt(front, 'up', { sonnet: 'working' }), T0)).toMatchObject({ elapsedSec: null, project: null, history: [] });
   });
 

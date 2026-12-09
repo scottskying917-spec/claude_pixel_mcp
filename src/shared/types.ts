@@ -388,8 +388,21 @@ export type UpdateState =
 /** The update as the office shows it: the box stands while there is one, the banner until the player closes it. */
 export type UpdateDump = UpdateState & { bannerShown: boolean };
 
+/** A thing on the map the player can use by standing next to it. The control panel (第 4 點) joins this list. */
+export type ObjectKind = 'terminal' | 'file' | 'cabinet' | 'board' | 'update_box';
+
+/** What a left click on the office picked: the player walks there, then uses it (an object) or faces it (a creature). */
+export type ClickTarget = { kind: ObjectKind } | { kind: 'creature'; key: CreatureKey } | { kind: 'floor'; tile: Tile };
+
+/** A click walk under way: what it is for, and the tile the current path ends on. */
+export interface RouteDump {
+  kind: ClickTarget['kind'];
+  to: Tile;
+}
+
 export interface OfficeStateDump {
-  player: { tile: Tile; facing: Facing; moving: boolean; frame: number };
+  /** `route` is the click walk under way, null with none. */
+  player: { tile: Tile; facing: Facing; moving: boolean; frame: number; route: RouteDump | null };
   /** The five fixed creatures, then the subagents drawn, in arrival order. */
   creatures: CreatureDump[];
   /** Live subagents not drawn: every guest seat and waiting tile is taken (M4 D6). */

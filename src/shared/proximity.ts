@@ -9,7 +9,7 @@ const sameTile = (a: Tile, b: Tile) => a.x === b.x && a.y === b.y;
  * How the player can reach `creature`: on the next tile, or across a desk in a straight line (a seated creature's
  * desk sits between it and the player standing in front). Null when neither.
  */
-function reach(office: Office, player: Tile, creature: Tile): { across: Tile | null } | null {
+export function reach(office: Office, player: Tile, creature: Tile): { across: Tile | null } | null {
   const dx = creature.x - player.x;
   const dy = creature.y - player.y;
   const distance = Math.abs(dx) + Math.abs(dy);
@@ -20,18 +20,19 @@ function reach(office: Office, player: Tile, creature: Tile): { across: Tile | n
 }
 
 /**
- * The busy creature the player stands by, for the inspect popup. A creature the player faces wins,
- * then a next-door one over one across a desk, then map order. Idle creatures never qualify.
+ * The creature whose card the player sees: a busy one the player stands by, or an idle one the player faces (D6: walking
+ * past an idle one's desk opens nothing). A creature the player faces wins, then a next-door one over one across a
+ * desk, then map order.
  */
-export function findNearbyWorkingCreature(office: Office, world: World): Creature | null {
+export function findInspectedCreature(office: Office, world: World): Creature | null {
   const { tile, facing } = world.player;
   const faced = stepTile(tile, facing);
   let best: { creature: Creature; rank: number } | null = null;
   for (const creature of world.creatures) {
-    if (creature.activityState === 'idle') continue;
     const r = reach(office, tile, creature.tile);
     if (!r) continue;
     const facesIt = sameTile(faced, r.across ?? creature.tile);
+    if (!facesIt && creature.activityState === 'idle') continue;
     const rank = (facesIt ? 0 : 2) + (r.across ? 1 : 0);
     if (!best || rank < best.rank) best = { creature, rank };
   }
@@ -40,7 +41,7 @@ export function findNearbyWorkingCreature(office: Office, world: World): Creatur
 
 /** The card for the creature the player stands by, or null when there is none. */
 export function inspectPopup(office: Office, world: World, nowMs: number): PopupDump | null {
-  const c = findNearbyWorkingCreature(office, world);
+  const c = findInspectedCreature(office, world);
   if (!c) return null;
   return {
     instanceId: c.instanceId,

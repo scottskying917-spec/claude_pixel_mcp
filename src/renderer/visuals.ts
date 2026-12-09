@@ -14,7 +14,7 @@ export const STATE_CUE: Readonly<Record<AgentState, Cue>> = {
 };
 
 export const STATE_LABEL: Readonly<Record<AgentState, string>> = {
-  idle: '待命',
+  idle: '閒置中',
   working: '工作中',
   delegating: '指派中',
   verifying: '驗證中',

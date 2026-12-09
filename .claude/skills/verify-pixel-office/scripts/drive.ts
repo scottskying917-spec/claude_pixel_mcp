@@ -59,10 +59,10 @@ const USAGE = `usage:
   ${SKILL} cleanup
 setup:   --name <label>  --mkdir <name>  --set <file>=<text>  --emit "<emit.ts args>"  --missing-data-dir
          --idle-ms <ms> [--idle-seed <n>]   (the app idles after <ms> with nothing to do; without it, never)
-actions: press:<Key>  hold:<Key>:<ms>  wait:<ms>  state[:label]  shot[:label]  focus:other  focus:office
+actions: press:<Key>  hold:<Key>:<ms>  click:<x>,<y>  wait:<ms>  state[:label]  shot[:label]  focus:other  focus:office
          emit:"<emit.ts args>"  emit-hook:<${Object.keys(HOOK_PAYLOADS).join('|')}>
          wait-state:<path>=<value>   (a dotted path from the state root, or creature:<id>.<field>)
-journeys: player-move  quota-red  live-activity  inspect-card  find-me  file-cabinet  desk-monitor  subagents  workflow-board
+journeys: player-move  click-walk  quota-red  live-activity  inspect-card  find-me  file-cabinet  desk-monitor  subagents  workflow-board
           model-switch   (needs a project: --mkdir "switch project; demo" -- --project "{tmp}/switch project; demo")
           idle           (needs --idle-ms ${IDLE_MS} --idle-seed ${IDLE_SEED})
           multi-project  (needs alpha bound: ${MULTI_PROJECT_ARGS})
@@ -259,10 +259,10 @@ const readState = (s: Session): Promise<OfficeStateDump> => s.page.evaluate(() =
 const sameTile = (a: Tile, b: Tile) => a.x === b.x && a.y === b.y;
 const show = (value: unknown) => JSON.stringify(value);
 
-/** Samples the player every animation frame while `act` runs: at least `minMs`, then until it stands still. */
-async function sampleWhile(s: Session, act: () => Promise<void>, minMs: number): Promise<Sample[]> {
+/** Samples the player every animation frame while `act` runs: at least `minMs`, then until it stands still, `maxMs` at most. */
+async function sampleWhile(s: Session, act: () => Promise<void>, minMs: number, maxMs = minMs + 2000): Promise<Sample[]> {
   const sampling = s.page.evaluate(
-    (min) =>
+    ([min, max]) =>
       new Promise<Sample[]>((done) => {
         const samples: Sample[] = [];
         const start = performance.now();
@@ -270,12 +270,12 @@ async function sampleWhile(s: Session, act: () => Promise<void>, minMs: number):
           const { tile, moving, frame } = window.__pixelOffice.state().player;
           const t = performance.now() - start;
           samples.push({ t: Math.round(t), tile, moving, frame });
-          if ((t >= min && !moving) || t > min + 2000) done(samples);
+          if ((t >= min && !moving) || t > max) done(samples);
           else requestAnimationFrame(tick);
         };
         tick();
       }),
-    minMs,
+    [minMs, maxMs] as const,
   );
   await act();
   return sampling;
@@ -330,6 +330,8 @@ async function perform(s: Session, action: Action): Promise<{ after: OfficeState
       await s.page.keyboard.up(action.key);
     }, action.ms + 50);
   }
+  // A click walk chains its steps with no stop between them, so sampling ends once the player stands on the last tile.
+  if (action.kind === 'click') samples = await sampleWhile(s, () => s.page.mouse.click((action.tile.x + 0.5) * ROW, (action.tile.y + 0.5) * ROW), 300, WAIT_STATE_MS);
   if (action.kind === 'wait') await s.page.waitForTimeout(action.ms);
   if (action.kind === 'focus') await focus(s, action.target);
   if (action.kind === 'shot') {
@@ -383,6 +385,8 @@ function stepsFor(s: Session) {
   const tile = async () => (await readState(s)).player.tile;
   return {
     press,
+    /** A left click on a map tile, waiting until the click walk it starts is over. */
+    click: (at: Tile) => perform(s, { kind: 'click', tile: at }),
     tile,
     shot: (label: string, clip?: Extract<Action, { kind: 'shot' }>['clip']) => perform(s, { kind: 'shot', label, clip }),
     snapshot: (label: string) => perform(s, { kind: 'state', label }),
@@ -417,7 +421,7 @@ async function playerMove(s: Session): Promise<void> {
 
   const start = (await perform(s, { kind: 'state', label: 'before' })).after;
   await shot('spawn');
-  check(s, 'the player starts on the spawn tile, facing down, standing', show(start.player) === show({ tile: office.spawn, facing: 'down', moving: false, frame: 0 }), start.player);
+  check(s, 'the player starts on the spawn tile, facing down, standing', show(start.player) === show({ tile: office.spawn, facing: 'down', moving: false, frame: 0, route: null }), start.player);
   check(s, 'five creatures sit on their seats', start.creatures.length === 5 && start.creatures.every((c) => sameTile(c.tile, office.seats[c.id])), start.creatures);
 
   const up = await press('ArrowUp');
@@ -469,6 +473,71 @@ async function playerMove(s: Session): Promise<void> {
 
   await perform(s, { kind: 'state', label: 'after' });
   await shot('after');
+}
+
+/**
+ * Left-click walking (12/9 第 6 點): a click walks the player there tile by tile with the walk animation, then uses what it
+ * clicked: the terminal opens the menu, the board and the file icon their windows, a creature shows its card (an idle
+ * one 「閒置中」). An arrow mid-walk takes over, and a click with a window open does nothing.
+ */
+async function clickWalk(s: Session): Promise<void> {
+  const { click, press, emit, waitState, shot, tile } = stepsFor(s);
+  const office = parseOffice(OFFICE_ROWS);
+  const cardLines = () => s.page.locator('#inspect-popup div').allTextContents();
+  const floor = { x: 3, y: 10 };
+  /** Next to the creature on `seat` or across its desk, facing it: where its card shows. */
+  const facesSeat = (p: OfficeStateDump['player'], seat: Tile) => (nextTo(p.tile, seat) || sameTile(p.tile, { x: seat.x, y: seat.y + 2 })) && p.facing === facingTo(p.tile, seat);
+
+  const walk = await click(floor);
+  check(s, 'a click on the floor walks there a tile at a time, through the whole walk cycle, then stands with no walk left', sameTile(walk.after.player.tile, floor) && walk.record.walking.movingSamples > 0 && [1, 2].every((f) => walk.record.walking.frames.includes(f)) && !walk.after.player.moving && walk.after.player.route === null, walk.record);
+  await shot('floor');
+
+  const menu = await click(office.terminal);
+  check(s, 'a click on the terminal walks beside it, faces it, and opens the model switch menu', nextTo(menu.after.player.tile, office.terminal) && menu.after.player.facing === facingTo(menu.after.player.tile, office.terminal) && menu.after.modelMenu?.open === true && menu.record.walking.movingSamples > 0, { player: menu.after.player, menu: menu.after.modelMenu?.open });
+  await shot('terminal-menu');
+  const still = await click(floor);
+  check(s, 'with the menu open a click does nothing', sameTile(still.after.player.tile, menu.after.player.tile) && still.after.player.route === null && still.record.walking.movingSamples === 0, still.record);
+  await press('Escape');
+  await waitState('modelMenu.open=false');
+
+  const board = await click(office.board[0]);
+  check(s, 'a click on the workflow board walks beside it first, then opens it', office.board.some((b) => nextTo(board.after.player.tile, b)) && board.after.workflowBoard !== null && board.record.walking.movingSamples > 0, { player: board.after.player, open: board.after.workflowBoard !== null });
+  await shot('board');
+  await press('Escape');
+  await waitState('workflowBoard=null');
+
+  const log = await click(office.file);
+  check(s, 'a click on the file icon walks beside it first, then opens the AI 找我 log', nextTo(log.after.player.tile, office.file) && log.after.logView !== null && log.record.walking.movingSamples > 0, { player: log.after.player, log: log.after.logView });
+  await press('Escape');
+  await waitState('logView=null');
+
+  const hydrogen = await click(office.seats.hydrogen);
+  await waitState('popup.instanceId=model:hydrogen');
+  let idleCard = await cardLines();
+  for (let i = 0; i < 20 && idleCard[1] !== '閒置中'; i++) {
+    await s.page.waitForTimeout(100);
+    idleCard = await cardLines();
+  }
+  check(s, 'a click on idle Hydrogen walks up to it, faces it, and its card says 閒置中', facesSeat(hydrogen.after.player, office.seats.hydrogen) && hydrogen.record.walking.movingSamples > 0 && idleCard[1] === '閒置中', { player: hydrogen.after.player, idleCard });
+  await shot('idle-card');
+
+  await emit('activity', '--model', 'grok', '--state', 'working', '--task', '查社群反應');
+  await waitState('creature:grok.state=working');
+  const desk = { x: office.seats.grok.x, y: office.seats.grok.y + 1 };
+  const grok = await click(desk);
+  await waitState('popup.instanceId=model:grok');
+  const busy = (await readState(s)).popup;
+  check(s, "a click on busy Grok's desk walks up to Grok, and its card shows the work", facesSeat(grok.after.player, office.seats.grok) && grok.record.walking.movingSamples > 0 && busy?.state === 'working' && busy.task === '查社群反應', { player: grok.after.player, busy });
+  await shot('busy-card');
+
+  // An arrow mid-walk: the click walk ends at once, and the arrow walks on its own.
+  const from = await tile();
+  await s.page.mouse.click((floor.x + 0.5) * ROW, (floor.y + 0.5) * ROW);
+  // Not `wait-state:`: every step waits for the player to stand, and this walk is longer than that wait.
+  await s.page.waitForFunction(() => window.__pixelOffice.state().player.moving, undefined, { polling: 'raf', timeout: 5_000 });
+  const taken = await press('ArrowDown');
+  check(s, 'an arrow mid-walk ends the click walk short of its goal, and the player stands facing the arrow', taken.after.player.route === null && !sameTile(taken.after.player.tile, floor) && !sameTile(taken.after.player.tile, from) && taken.after.player.facing === 'down', taken.record);
+  await shot('arrow-took-over');
 }
 
 const GEMINI = ['neon', 'hydrogen'] as const;
@@ -622,9 +691,9 @@ async function liveActivity(s: Session): Promise<void> {
   await shot('grok-timed-out');
 }
 
-/** The card the player opens by walking up to a busy creature, read from the DOM and from state().popup at once. */
+/** The card the player opens by walking up to a busy creature, or by facing an idle one, read from the DOM and from state().popup at once. */
 async function inspectCard(s: Session): Promise<void> {
-  const { emitHook, waitState, walkTo, shot } = stepsFor(s);
+  const { emitHook, waitState, walkTo, shot, press } = stepsFor(s);
   const office = parseOffice(OFFICE_ROWS);
   /** Across the desk from a creature. */
   const front = (id: ModelId): Tile => ({ x: office.seats[id].x, y: office.seats[id].y + 2 });
@@ -640,13 +709,24 @@ async function inspectCard(s: Session): Promise<void> {
   const working = await readState(s);
   check(s, 'Neon works on the call\'s description, its key masked, and the state holds no key or command', creatureOf(working, 'neon').task === KEYED_DESCRIPTION_SHOWN && !show(working).includes(FAKE_KEY) && !/agy -p|GEMINI_API_KEY/.test(show(working)), creatureOf(working, 'neon'));
 
+  // Up the spawn's column to the row in front of the desks, then right: passing idle Hydrogen's desk opens nothing.
   const idle = front('hydrogen');
-  await walkTo('ArrowRight', 'x', idle.x);
   await walkTo('ArrowUp', 'y', idle.y);
+  await walkTo('ArrowRight', 'x', idle.x);
   await waitState('popup=null');
   const none = await card();
-  check(s, 'in front of idle Hydrogen no card opens', sameTile(none.tile, idle) && none.popup === null && none.hidden, none);
+  check(s, 'in front of idle Hydrogen, not facing it, no card opens', sameTile(none.tile, idle) && none.popup === null && none.hidden, none);
   await shot('idle-no-card');
+  // Turning to it (the desk stops the step) opens its card, which says it is idle (D6).
+  await press('ArrowUp');
+  await waitState('popup.instanceId=model:hydrogen');
+  let faced = await card();
+  for (let i = 0; i < 20 && faced.lines[1] !== '閒置中'; i++) {
+    await s.page.waitForTimeout(100);
+    faced = await card();
+  }
+  check(s, 'facing idle Hydrogen opens its card, which says 閒置中 and no task', sameTile(faced.tile, idle) && !faced.hidden && faced.popup?.state === 'idle' && faced.popup.task === null && faced.lines[1] === '閒置中', faced);
+  await shot('idle-card');
 
   const neon = front('neon');
   await walkTo('ArrowLeft', 'x', neon.x);
@@ -1829,6 +1909,7 @@ async function workflowBoard(s: Session): Promise<void> {
 
 const JOURNEYS: Record<string, (s: Session) => Promise<void>> = {
   'player-move': playerMove,
+  'click-walk': clickWalk,
   'quota-red': quotaRed,
   'live-activity': liveActivity,
   'inspect-card': inspectCard,

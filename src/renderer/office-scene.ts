@@ -1,10 +1,11 @@
 import * as Phaser from 'phaser';
+import { clickTarget, planRoute } from '../shared/click-walk.ts';
 import { TILES, TILE_SIZE, type Office } from '../shared/office.ts';
 import { inspectPopup, isAdjacentToBoard, isAdjacentToCabinet, isAdjacentToFile, isAdjacentToTerminal, isByUpdateBox } from '../shared/proximity.ts';
-import type { CreatureKey, Facing, Tile } from '../shared/types.ts';
+import type { CreatureKey, Facing, ObjectKind, Tile } from '../shared/types.ts';
 import { createIdle } from '../shared/idle.ts';
 import { idleRng, type IdleSettings } from '../shared/idle-settings.ts';
-import { sendHome, type Visits } from '../shared/visits.ts';
+import { facingOf, sendHome, type Visits } from '../shared/visits.ts';
 import { STEP_MS } from '../shared/motion.ts';
 import { stepTarget, tickCreatures, walkFrame, type World } from '../shared/world.ts';
 import { showFrame, tileToPixel } from './actor.ts';
@@ -22,7 +23,6 @@ const TILE_CHARS = Object.keys(TILES);
 const KEY_FACING: Readonly<Record<string, Facing>> = { ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up' };
 
 const cssColor = (color: number) => `#${color.toString(16).padStart(6, '0')}`;
-const sameTile = (a: Tile, b: Tile) => a.x === b.x && a.y === b.y;
 
 /** The model switch menu, the log, the file cabinet and the workflow board: only one is ever open, and an open one takes every key. */
 interface SceneWindow {
@@ -215,26 +215,27 @@ export class OfficeScene extends Phaser.Scene {
       const facing = KEY_FACING[event.key];
       // Ctrl/Alt/Win + arrow belong to the OS (window snapping, etc.), and their keyup may never reach us.
       if (!facing || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+      // An arrow takes over from a click walk (D4).
+      player.route = null;
       this.held = [...this.held.filter((f) => f !== facing), facing];
       this.queued = facing;
     });
-    // A left click on the file icon opens the log too (D9), one on the workflow board opens it (M8 D9), and one on the
-    // update box starts the update, but only in the focused window with nothing else open.
+    // A left click walks the player there, step by step like the arrows, and then uses what it clicked (D1-D5): only in
+    // the focused window with nothing else open. A second click changes where it goes; one it cannot reach does nothing.
     this.input.on(Phaser.Input.Events.POINTER_DOWN, (pointer: Phaser.Input.Pointer) => {
       if (pointer.button !== 0 || !window.pixelApi.isWindowFocused() || this.openOne()) return;
       const tile = { x: Math.floor(pointer.worldX / TILE_SIZE), y: Math.floor(pointer.worldY / TILE_SIZE) };
-      if (sameTile(tile, this.office.file)) this.openWindow(this.log);
-      else if (this.office.board.some((b) => sameTile(tile, b))) this.openWindow(this.board);
-      else if (sameTile(tile, this.office.updateBox) && this.updateBoxStands()) this.onUpdateBox();
+      const target = clickTarget(this.office, this.world, tile);
+      const plan = target && planRoute(this.office, this.world, target);
+      if (!target || !plan) return;
+      this.dropInput();
+      this.world.player.route = { target, to: plan.to };
     });
     keyboard.on('keyup', (event: KeyboardEvent) => {
       this.held = this.held.filter((f) => f !== KEY_FACING[event.key]);
     });
-    // Switching to the terminal must not leave a held key or a buffered tap that walks on its own.
-    this.game.events.on(Phaser.Core.Events.BLUR, () => {
-      this.held = [];
-      this.queued = null;
-    });
+    // Switching to the terminal must not leave a held key, a buffered tap or a click walk that walks on its own.
+    this.game.events.on(Phaser.Core.Events.BLUR, () => this.dropInput());
     // Ready means the first frame is on screen, so a screenshot taken right away is never blank. The idle clocks start
     // then, never from a replayed event's time (M4 D5).
     this.game.events.once(Phaser.Core.Events.POST_RENDER, () => {
@@ -255,8 +256,7 @@ export class OfficeScene extends Phaser.Scene {
       showFrame(this.player, player.facing, walkFrame(player.walkMs));
       return;
     }
-    const facing = this.takeDirection();
-    if (facing) this.startStep(facing);
+    this.walkOn();
   }
 
   /** The window that is open, if any. */
@@ -316,16 +316,27 @@ export class OfficeScene extends Phaser.Scene {
   /** Opens the workflow board with the standard workflow ready to write (the expiry notice's banner or toast, M8 D6), unless a window is open. */
   openWorkflowBoard(): void {
     if (this.openOne()) return;
-    this.held = [];
-    this.queued = null;
+    this.dropInput();
     this.board.open(true);
   }
 
-  /** A held arrow must not walk on once the window closes, and the inspect card must not sit under it. */
+  /** A held arrow or a click walk must not walk on once the window closes, and the inspect card must not sit under it. */
   private openWindow(modal: SceneWindow): void {
+    this.dropInput();
+    modal.open();
+  }
+
+  /** Forgets every arrow held or tapped and the click walk under way; a step already started still ends on its tile. */
+  private dropInput(): void {
     this.held = [];
     this.queued = null;
-    modal.open();
+    this.world.player.route = null;
+  }
+
+  /** What each object does once a click walk reaches it (D5), as Enter beside it does. */
+  private use(kind: ObjectKind): void {
+    if (kind === 'update_box') return this.onUpdateBox();
+    this.openWindow({ terminal: this.menu, file: this.log, cabinet: this.cabinet, board: this.board }[kind]);
   }
 
   /**
@@ -374,15 +385,38 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   private takeDirection(): Facing | undefined {
-    // Native focus can drop without a DOM blur (another window takes it): drop every pending key then too.
+    // Native focus can drop without a DOM blur (another window takes it): drop every pending key and the click walk then too.
     if (!window.pixelApi.isWindowFocused()) {
-      this.held = [];
-      this.queued = null;
+      this.dropInput();
       return undefined;
     }
     const facing = this.queued ?? this.held.at(-1);
     this.queued = null;
     return facing;
+  }
+
+  /** On a tile and standing: the arrows first, then the click walk's next step. Returns whether a step started. */
+  private walkOn(): boolean {
+    const facing = this.takeDirection();
+    if (facing) return this.startStep(facing);
+    const player = this.world.player;
+    if (!player.route) return false;
+    // Planned again on each tile, so a target that moved is still caught; one gone or out of reach ends the walk.
+    const { target } = player.route;
+    const plan = planRoute(this.office, this.world, target);
+    if (plan && plan.path.length > 0) {
+      player.route.to = plan.to;
+      if (this.startStep(facingOf(player.tile, plan.path[0]))) return true;
+    }
+    player.route = null;
+    if (!plan || plan.path.length > 0) return false;
+    // Arrived: face the target, then use it. A creature needs nothing more: facing it shows its card (D6).
+    if (plan.facing) {
+      player.facing = plan.facing;
+      showFrame(this.player, plan.facing, 0);
+    }
+    if (target.kind !== 'floor' && target.kind !== 'creature') this.use(target.kind);
+    return false;
   }
 
   /** Turns toward `facing`, then walks one tile if it is free. Returns whether a step started. */
@@ -403,8 +437,7 @@ export class OfficeScene extends Phaser.Scene {
       onUpdate: () => this.player.setDepth(this.player.y),
       onComplete: () => {
         player.tile = target;
-        const next = this.takeDirection();
-        if (next && this.startStep(next)) return;
+        if (this.walkOn()) return;
         player.moving = false;
         player.walkMs = 0;
         showFrame(this.player, player.facing, 0);

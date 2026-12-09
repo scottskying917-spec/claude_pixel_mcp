@@ -88,7 +88,7 @@ const EVENT_PHRASES: ReadonlyMap<string, string> = new Map([
 
 /** `emit activity` sets a state by hand. */
 const STATE_PHRASES: Readonly<Record<AgentState, string>> = {
-  idle: '待命',
+  idle: '閒置中',
   working: '工作中',
   delegating: '指派中',
   verifying: '驗證中',

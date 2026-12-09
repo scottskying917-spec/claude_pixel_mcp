@@ -68,7 +68,7 @@ describe('plainPhrase', () => {
     ['delegating', '指派中'],
     ['verifying', '驗證中'],
     ['waiting_user', '等你回覆'],
-    ['idle', '待命'],
+    ['idle', '閒置中'],
     ['exhausted', '額度用完'],
     [null, '處理中'],
   ])('names an injected %s activity as %s', (state, phrase) => {

@@ -6,7 +6,7 @@ The installed app looks for a new version on GitHub Releases (`electron-updater`
 
 - `update-offer`: `update.phase` `available`, the banner with its text and a pointer cursor, the box and its pulsing glow, the `#update-box-label` 「新版本」.
 - `update-box-blocks`: while the box stands the player cannot step onto `{7,12}`; one it showed up under walks off. With no update the tile is plain floor.
-- `update-triggers`: the banner click and the box click (neither while the menu, the log or the cabinet is open), and Enter or Space beside the box or on it.
+- `update-triggers`: the banner click and the box click (neither while the menu, the log or the cabinet is open), and Enter or Space beside the box or on it. A click on the box first walks the player beside it (12/9 第 6 點), then starts the update.
 - `update-progress`: `downloading` with `percent`, then `installing`, whose banner takes no click.
 - `update-failed`: `failed` with a plain reason (`網路連不上`, `下載的檔案驗證不過` or `下載沒有完成`), never the raw error; a click retries.
 - `update-close`: ✕ hides the banner (`update.bannerShown` false) for that version while it offers or failed; a start shows the progress again.

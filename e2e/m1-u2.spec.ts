@@ -107,7 +107,7 @@ test('--dump-state prints the office from a hidden window and exits 0', async ()
   const dump = JSON.parse(stdout) as { office: OfficeStateDump; dataDir: string; mode: string };
   expect(dump.mode).toBe('isolated');
   expect(dump.dataDir).toBe(displayPath(dataDir, homedir()));
-  expect(dump.office.player).toEqual({ tile: office.spawn, facing: 'down', moving: false, frame: 0 });
+  expect(dump.office.player).toEqual({ tile: office.spawn, facing: 'down', moving: false, frame: 0, route: null });
   expect(dump.office.creatures.map((c) => c.id).sort()).toEqual(['grok', 'hydrogen', 'neon', 'opus', 'sonnet']);
 });
 

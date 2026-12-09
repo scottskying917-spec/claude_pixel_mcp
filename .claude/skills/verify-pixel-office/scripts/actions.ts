@@ -168,6 +168,8 @@ export const WAIT_STATE_MS = 10_000;
 export type Action =
   | { kind: 'press'; key: string }
   | { kind: 'hold'; key: string; ms: number }
+  /** A left click on the middle of a map tile; the step waits until the click walk it starts is over. */
+  | { kind: 'click'; tile: Tile }
   | { kind: 'wait'; ms: number }
   | { kind: 'state'; label: string }
   /** `clip`, a page rectangle, is for journeys only: `--do` has no syntax for it. */
@@ -190,6 +192,10 @@ export function parseAction(token: string): Action {
   const ms = (v: string | undefined) => (v && /^\d+$/.test(v) ? Number(v) : usage(`${token}: needs a time in ms`));
   if (kind === 'press' && a) return { kind, key: a };
   if (kind === 'hold' && a) return { kind, key: a, ms: ms(b) };
+  if (kind === 'click') {
+    const at = /^(\d+),(\d+)$/.exec(rest);
+    return at ? { kind, tile: { x: Number(at[1]), y: Number(at[2]) } } : usage(`${token}: needs a map tile, e.g. click:12,12`);
+  }
   if (kind === 'wait') return { kind, ms: ms(a) };
   if (kind === 'state' || kind === 'shot') {
     const label = a || kind;
@@ -215,6 +221,7 @@ export function describe(a: Action): string {
   if (a.kind === 'emit-hook') return `emit-hook:${a.name}`;
   if (a.kind === 'hook') return `hook:${a.label}${a.ts ? ` --ts ${a.ts}` : ''}`;
   if (a.kind === 'wait-state') return `wait-state:${a.condition.text}`;
+  if (a.kind === 'click') return `click:${a.tile.x},${a.tile.y}`;
   return [a.kind, 'key' in a ? a.key : '', 'ms' in a ? a.ms : '', 'label' in a ? a.label : '', 'target' in a ? a.target : ''].filter((x) => x !== '').join(':');
 }
 

@@ -16,7 +16,7 @@
 
 | Field | Holds |
 |---|---|
-| `player` | `{ tile, facing, moving, frame }`. |
+| `player` | `{ tile, facing, moving, frame, route }`. `route` is the click walk under way (12/9 第 6 點), `{ kind, to }` with `kind` one of `floor`, `creature`, `terminal`, `file`, `cabinet`, `board` or `update_box` and `to` the tile its current path ends on, else null. It turns null on arrival, on an arrow key, when a window opens, and when the window loses focus. |
 | `creatures` | The five fixed creatures in `MODEL_IDS` order, then one per subagent drawn, in arrival order (M4 D6): `{ instanceId, id, tile, seat, facing, state, quotaColor, remainingPct, countdownSec, bubble, task, project, subagent, visit, speech, monitorColor, idle }`. Melo (`model:sonnet`) is Sonnet itself and never stands in for a subagent; each subagent is `subagent:<agentId>` with `id` `sonnet`. `tile` follows a visitor or an idle walker as it walks; `monitorColor` stays with the desk (M4 D2). Select one in `wait-state:` with `creature:<model id>.` or `creature:subagent:<agentId>.`. |
 | `creatures[].seat` | Where it sits: a fixed creature's own seat; a subagent's spot, the first free guest seat left to right, else the first free waiting tile (a spot someone still stands on is not free yet); null once a subagent gets up to leave by a door, and for one resumed under its id while it walked out until it has a spot again. A subagent walking in from a door, moving up to a freed guest seat, or walking out, its last step on the door included, shows `visit` `returning`. It comes in and goes out by the door the player is not standing on. |
 | `creatures[].monitorColor` | The monitor on its desk. Null for a subagent on a waiting tile (no desk), one still walking to its guest seat (the desk stays dark until it sits), or one leaving. |
@@ -47,7 +47,7 @@ Preconditions:
 
 - The baseline from the README holds.
 
-- **Dump to a file.** Run `D cli --name dump-state --expect-code 0 -- --dump-state --out "{evidence}/dump.json"`. It shows exit code 0. `dump.json` has `mode` `isolated`, a `dataDir` under `~\...\pixel-office-verify-*\data`, the player `{ tile: {x:9,y:11}, facing: "down", moving: false, frame: 0 }`, and five creatures at the seats listed in the README, each `visit` `seated`, `idle` `none` and `speech` null. `idleThresholdMs` is null: a verify run never idles unless it passes `--idle-ms`. `notifications` is `{ tier1: 0, tier2: 0, toast: 0, sound: 0, lastSound: null }`, and `banner`, `logView` and `cabinet` are null.
+- **Dump to a file.** Run `D cli --name dump-state --expect-code 0 -- --dump-state --out "{evidence}/dump.json"`. It shows exit code 0. `dump.json` has `mode` `isolated`, a `dataDir` under `~\...\pixel-office-verify-*\data`, the player `{ tile: {x:9,y:11}, facing: "down", moving: false, frame: 0, route: null }`, and five creatures at the seats listed in the README, each `visit` `seated`, `idle` `none` and `speech` null. `idleThresholdMs` is null: a verify run never idles unless it passes `--idle-ms`. `notifications` is `{ tier1: 0, tier2: 0, toast: 0, sound: 0, lastSound: null }`, and `banner`, `logView` and `cabinet` are null.
 - **Proof.** Use `dump.json` and `cli.json` in the evidence dir.
 
 ## Gotchas
