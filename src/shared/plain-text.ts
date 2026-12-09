@@ -5,15 +5,18 @@
 import type { PixelEvent } from './formats.ts';
 import type { AgentState, CabinetTab, FindMeTier } from './types.ts';
 
-/** The tools the office tells apart, by what they do. The card's phrase and the desk monitor's colour both read this one table. */
+/**
+ * The tools the office tells apart, by what they do. The card's phrase and the desk monitor's colour both read this one
+ * table. Claude Code's names first, then agy's (its snake_case names, with the older ones agy may still send).
+ */
 export const TOOL_GROUPS = {
-  read: ['Read', 'NotebookRead'],
+  read: ['Read', 'NotebookRead', 'read_file', 'view_file'],
   search: ['Grep', 'Glob', 'LS'],
-  edit: ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'],
-  shell: ['Bash', 'PowerShell'],
-  web: ['WebFetch', 'WebSearch'],
-  agent: ['Agent', 'Task'],
-  ask: ['AskUserQuestion'],
+  edit: ['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'edit_file', 'write_file', 'write_to_file', 'replace_file_content'],
+  shell: ['Bash', 'PowerShell', 'run_command'],
+  web: ['WebFetch', 'WebSearch', 'search_web'],
+  agent: ['Agent', 'Task', 'invoke_subagent', 'define_subagent', 'manage_subagents'],
+  ask: ['AskUserQuestion', 'ask_question'],
 } as const satisfies Record<string, readonly string[]>;
 export type ToolGroup = keyof typeof TOOL_GROUPS;
 
@@ -84,6 +87,8 @@ const EVENT_PHRASES: ReadonlyMap<string, string> = new Map([
   ['Stop', '回合結束'],
   ['SessionStart', '開始工作階段'],
   ['SessionEnd', '結束工作階段'],
+  // agy's first model call of a turn, before any tool.
+  ['PreInvocation', '思考中'],
 ]);
 
 /** `emit activity` sets a state by hand. */

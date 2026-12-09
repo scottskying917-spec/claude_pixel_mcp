@@ -171,7 +171,8 @@ test('M2.5 (12/8 v2) the conversation IPC: this project own conversations by wha
     expect(await switchWith(AGY_OPUS, resume(DEMO_AGY.recent))).toEqual({ ok: true, controller: AGY_OPUS });
     await expect.poll(() => existsSync(record)).toBe(true);
     expect(terminal()).toEqual({ plan: realPlan(AGY_OPUS, resume(DEMO_AGY.recent)), cwd: project });
-    expect(terminal().plan.args.at(-1)).toBe(`agy --model claude-opus-5-5-high --conversation ${DEMO_AGY.recent}`);
+    // Marked as the controller for agy's hook; wt reads `\;` as a plain `;`.
+    expect(terminal().plan.args.at(-1)!.replaceAll('\\;', ';')).toBe(`$env:PIXEL_OFFICE_AGY_ROLE='controller'; try { agy --model claude-opus-5-5-high --conversation ${DEMO_AGY.recent} } finally { Remove-Item Env:PIXEL_OFFICE_AGY_ROLE -ErrorAction SilentlyContinue }`);
   });
 
   await test.step('resuming the Claude Code conversation in use runs claude --resume in the folder it started in', async () => {

@@ -26,6 +26,7 @@ const OUTCOME_LABEL: Readonly<Record<TaskHistoryEntry['outcome'], string>> = {
   done: '完成',
   timed_out: '逾時',
   rate_limited: '額度不足',
+  interrupted: '中斷',
 };
 
 /** A light multiply tint for the sprite; yellow and normal leave the creature as drawn. */

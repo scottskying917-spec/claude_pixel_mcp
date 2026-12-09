@@ -5,7 +5,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rm
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { postToolUse } from '../fixtures/hook-payloads.ts';
-import { HOOK_EVENTS } from '../src/shared/hook-snippet.ts';
+import { HOOK_EVENTS, packagedAgyHookSnippet } from '../src/shared/hook-snippet.ts';
 import { findWindowsTerminal, switchTerminalCommand } from '../src/shared/launcher.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -147,6 +147,12 @@ test('M6 with no mode flag the packaged app launches: Claude Code in the project
     const snippet = JSON.parse(readFileSync(snippetFile(), 'utf8')) as { hooks: Record<string, { hooks: { command: string; args: string[] }[] }[]> };
     expect(Object.keys(snippet.hooks)).toEqual([...HOOK_EVENTS]);
     for (const event of HOOK_EVENTS) expect(snippet.hooks[event][0].hooks[0]).toEqual({ type: 'command', command: EXE, args: ['--hook'], async: true, timeout: 5 });
+  });
+
+  await test.step('agy-hook-snippet.json is a whole agy hooks.json that runs this exe, quoted, with --hook', async () => {
+    const snippet = JSON.parse(readFileSync(join(dataDir, 'agy-hook-snippet.json'), 'utf8')) as unknown;
+    expect(snippet).toEqual(packagedAgyHookSnippet(EXE));
+    expect(JSON.stringify(snippet)).toContain(JSON.stringify(`"${EXE}" "--hook"`));
   });
 });
 

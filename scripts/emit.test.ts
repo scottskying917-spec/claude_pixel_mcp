@@ -3,6 +3,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } fr
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { AGY_SUMMARY, agySessionStart, agyPreToolUse, agyStop, runCommand } from '../fixtures/agy-hook-payloads.ts';
 import { FAKE_KEY, agentInput, agentLaunched, postToolUse, preToolUse } from '../fixtures/hook-payloads.ts';
 import { findAgyGroup, parseAgyUsage, parsePixelEvent, parseStateQuota, parseStatusline } from '../src/shared/formats.ts';
 
@@ -210,6 +211,19 @@ describe('emit for M2 replay and staleness', () => {
     expect(post.summary).toBe('審查解析器');
     expect(read('events.jsonl')).not.toMatch(/agy -p|gemini-4-neon-high/);
     expect(post).toMatchObject({ ts: '2026-12-01T00:00:00.000Z', launched_agent_id: 'agent-9', resolved_model: 'claude-sonnet-5' });
+    expect(read('events.jsonl')).not.toContain(FAKE_KEY);
+  });
+
+  it('hook converts an agy payload too, started by the user unless --from-claude or --as-controller says who started it', () => {
+    expect(emit(['hook'], undefined, JSON.stringify(agyPreToolUse(runCommand('call-1')))).code).toBe(0);
+    expect(emit(['hook', '--from-claude'], undefined, JSON.stringify(agyStop())).code).toBe(0);
+    expect(emit(['hook', '--as-controller'], undefined, JSON.stringify(agyStop())).code).toBe(0);
+    // Written nothing: the office does not keep SessionStart.
+    expect(emit(['hook'], undefined, JSON.stringify(agySessionStart()))).toMatchObject({ code: 2 });
+    const [pre, stopped, controlled] = events().slice(-3).map(parsePixelEvent);
+    expect(pre).toMatchObject({ event: 'PreToolUse', tool_name: 'run_command', summary: AGY_SUMMARY, detected_model: 'neon', antigravity: { from_claude: false, controller: false } });
+    expect(stopped).toMatchObject({ event: 'Stop', antigravity: { from_claude: true, controller: false, outcome: 'done' } });
+    expect(controlled).toMatchObject({ event: 'Stop', antigravity: { from_claude: false, controller: true, outcome: 'done' } });
     expect(read('events.jsonl')).not.toContain(FAKE_KEY);
   });
 

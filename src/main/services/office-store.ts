@@ -14,6 +14,7 @@ import {
   completeBackgroundJob,
   createOfficeMachine,
   drainCalls,
+  releaseStaleWait,
   setController as applyController,
   setGrokOutProjects,
   setQuotas,
@@ -250,8 +251,10 @@ export function startOfficeStore({
     await Promise.all([loaders.statusline(), loaders.agyUsage()]);
     await readEvents();
     await readProjects();
-    // Replayed work whose deadline passed while the office was closed ends now, not on the first tick.
+    // Replayed work whose deadline passed while the office was closed ends now, not on the first tick, and so does a
+    // wait from the tool that is no longer in control, as switching to the saved controller would have ended it.
     tickTimeouts(m, Date.now());
+    releaseStaleWait(m);
     setAllQuotas();
     drainCalls(m); // the replay's calls: reopening the office never notifies
     loaded = true;

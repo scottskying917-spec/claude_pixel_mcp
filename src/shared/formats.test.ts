@@ -65,6 +65,7 @@ describe('parseStateQuota', () => {
 });
 
 const EVENT_KEYS = [
+  'antigravity',
   'background_output_path',
   'background_task_id',
   'background_task_ids',
@@ -110,6 +111,13 @@ describe('parsePixelEvent', () => {
       { run_in_background: 'yes' },
       { rate_limited: 1 },
       { is_verify: 'true' },
+      { antigravity: 'agy' },
+      { antigravity: { model: 'gemini-4-neon-low' } },
+      { antigravity: { model: '', from_claude: true } },
+      { antigravity: { model: 7, from_claude: true } },
+      { antigravity: { model: 'gemini-4-neon-low', from_claude: true, controller: 'yes' } },
+      { antigravity: { model: 'gemini-4-neon-low', from_claude: 'yes' } },
+      { antigravity: { model: 'gemini-4-neon-low', from_claude: false, outcome: 'timed_out' } },
       { background_task_id: 5 },
       { background_task_ids: 'b1' },
       { background_task_ids: ['b1', 2] },
@@ -143,6 +151,21 @@ describe('parsePixelEvent', () => {
     for (const e of lines.map(parsePixelEvent)) {
       expect(e).toMatchObject({ v: 2, background_task_id: null, background_output_path: null, launched_agent_id: null, resolved_model: null, background_task_ids: null, rate_limited: null, is_verify: null });
     }
+  });
+
+  it('reads an agy line, its outcome and model null and its controller false when omitted, and older lines with no antigravity as null', () => {
+    const base = { v: 2, ts: '2026-12-09T13:20:00Z', source: 'hook', event: 'Stop' };
+    const agy = (antigravity: object) => parsePixelEvent(JSON.stringify({ ...base, antigravity })).antigravity;
+    expect(agy({ model: 'gemini-4-neon-low', from_claude: true, controller: true, outcome: 'interrupted' })).toEqual({
+      model: 'gemini-4-neon-low',
+      from_claude: true,
+      controller: true,
+      outcome: 'interrupted',
+    });
+    expect(agy({ model: 'gemini-4-neon-low', from_claude: false })).toEqual({ model: 'gemini-4-neon-low', from_claude: false, controller: false, outcome: null });
+    expect(agy({ model: null, from_claude: false, controller: false })!.model).toBeNull();
+    expect(agy({ from_claude: true })!.model).toBeNull();
+    expect(parsePixelEvent(JSON.stringify(base)).antigravity).toBeNull();
   });
 
   it('keeps the M2 fields when present', () => {

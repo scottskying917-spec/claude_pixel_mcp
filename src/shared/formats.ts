@@ -2,7 +2,7 @@
  * On-disk formats the office reads, copied from docs/data-sources.md section 1, plus the
  * `events.jsonl` line format. Parsers check only what a reader relies on and throw FormatError.
  */
-import { AGENT_STATES, MODEL_IDS, type AgentState, type ModelId } from './types.ts';
+import { AGENT_STATES, MODEL_IDS, type AgentState, type ModelId, type TaskOutcome } from './types.ts';
 
 export class FormatError extends Error {}
 
@@ -163,6 +163,24 @@ export interface PixelSubagent {
  */
 export const PIXEL_EVENT_VERSIONS = [1, 2] as const;
 
+/** How an agy run ended, read from its Stop. */
+export const AGY_OUTCOMES = ['done', 'interrupted', 'rate_limited'] as const satisfies readonly TaskOutcome[];
+
+/** An event from agy's own hook (.ai/agy-hook-measurement.md), not Claude Code's. */
+export interface PixelAgy {
+  /** agy's `modelName`, for example `gemini-4-neon-low`; null when it is not a plain model id (letters, digits, `_.:-`). */
+  model: string | null;
+  /** The hook ran with `CLAUDECODE=1`: Claude Code's Bash tool started this agy, so Claude's events own the work. */
+  from_claude: boolean;
+  /**
+   * The hook ran with `PIXEL_OFFICE_AGY_ROLE=controller`: the office's model switch started this agy as the controller.
+   * Wins over `from_claude`. Lines written before it existed read it as false.
+   */
+  controller: boolean;
+  /** Stop only: how the run ended. Null on every other event. */
+  outcome: (typeof AGY_OUTCOMES)[number] | null;
+}
+
 export interface PixelEvent {
   v: (typeof PIXEL_EVENT_VERSIONS)[number];
   ts: string;
@@ -176,6 +194,10 @@ export interface PixelEvent {
   tool_name: string | null;
   tool_use_id: string | null;
   run_in_background: boolean | null;
+  /**
+   * The creature doing the work. On an agy line, the Gemini creature its model runs as (Hydrogen or Neon), or null
+   * when Claude started a model with none; the state machine then decides who works, with `agy` and the controller.
+   */
   detected_model: ModelId | null;
   /** Set only by `emit activity`; M2's state machine derives the state from hook events otherwise. */
   state: AgentState | null;
@@ -204,6 +226,8 @@ export interface PixelEvent {
    * (v2 only). Null for other tools and for lines written before it existed.
    */
   is_verify: boolean | null;
+  /** Added for agy's hook (agy is the Antigravity CLI): set on its events, null on Claude Code's and on older lines. */
+  antigravity: PixelAgy | null;
 }
 
 function nullableField<T>(raw: Json, key: string, is: (v: unknown) => v is T, what: string): T | null {
@@ -224,6 +248,19 @@ function parseSubagent(s: unknown): PixelSubagent | null {
   const model = s.model ?? null;
   if (!isNullableString(agentType) || !isNullableString(model)) throw new FormatError('event: subagent agent_type and model must be strings');
   return { agent_id: s.agent_id, agent_type: agentType, model };
+}
+
+function parseAgy(a: unknown): PixelAgy | null {
+  if (a === undefined || a === null) return null;
+  if (!isObject(a)) throw new FormatError('event: antigravity must be an object');
+  const model = a.model ?? null;
+  const controller = a.controller ?? false;
+  if (model === '' || !isNullableString(model) || typeof a.from_claude !== 'boolean' || typeof controller !== 'boolean') {
+    throw new FormatError('event: antigravity needs from_claude, and model and controller of their types');
+  }
+  const outcome = a.outcome ?? null;
+  if (outcome !== null && !AGY_OUTCOMES.includes(outcome as (typeof AGY_OUTCOMES)[number])) throw new FormatError('event: antigravity outcome is unknown');
+  return { model, from_claude: a.from_claude, controller, outcome: outcome as PixelAgy['outcome'] };
 }
 
 /**
@@ -262,5 +299,6 @@ export function parsePixelEvent(line: string): PixelEvent {
     background_task_ids: nullableField(raw, 'background_task_ids', isStringList, 'a list of strings'),
     rate_limited: flag('rate_limited'),
     is_verify: flag('is_verify'),
+    antigravity: parseAgy(raw.antigravity),
   };
 }

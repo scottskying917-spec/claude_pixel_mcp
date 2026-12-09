@@ -235,8 +235,12 @@ export interface TaskHistoryEntry {
   ts: string;
   /** Redacted short summary. */
   summary: string;
-  outcome: 'done' | 'timed_out' | 'rate_limited';
+  outcome: TaskOutcome;
 }
+
+/** How a task ended. `interrupted`: agy reported the run canceled or failed (USER_CANCELED, ERROR). */
+export const TASK_OUTCOMES = ['done', 'timed_out', 'rate_limited', 'interrupted'] as const;
+export type TaskOutcome = (typeof TASK_OUTCOMES)[number];
 
 export interface SubagentInfo {
   agentId: string;

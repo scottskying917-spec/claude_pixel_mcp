@@ -3,6 +3,7 @@
  * parser, the `wait-state:` condition, two tile helpers, and the named hook payloads that `emit-hook:` pipes to `emit.ts hook`.
  */
 import { inflateSync } from 'node:zlib';
+import { agyPreInvocation, agyPreToolUse, agyStop, runCommand } from '../../../../fixtures/agy-hook-payloads.ts';
 import {
   FAKE_KEY,
   GROK_COMMAND,
@@ -145,6 +146,10 @@ export const HOOK_PAYLOADS = {
   'grok-call': preToolUse('Bash', { command: GROK_COMMAND, description: GROK_DESCRIPTION }, 'toolu_verify_grok_call'),
   'grok-done': postToolUse('Bash', { command: GROK_COMMAND, description: GROK_DESCRIPTION }, 'toolu_verify_grok_call', bashOutput('people like it')),
   'idle-prompt': notification('idle_prompt'),
+  // agy's own hook, from an agy the user started (emit.ts hook without --from-claude or --as-controller): it thinks, runs a test, stops.
+  'agy-own-think': agyPreInvocation(0),
+  'agy-own-run': agyPreToolUse(runCommand('call_verify_agy_run')),
+  'agy-own-stop': agyStop(),
 } as const;
 export type HookName = keyof typeof HOOK_PAYLOADS;
 

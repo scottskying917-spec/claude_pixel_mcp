@@ -16,6 +16,19 @@ import {
   subagentStart,
   subagentStop,
 } from '../../fixtures/hook-payloads.ts';
+import {
+  AGY_CONVERSATION,
+  AGY_SUB_CONVERSATION,
+  AGY_SUMMARY,
+  agyPostToolUse,
+  agyPreInvocation,
+  agyPreToolUse,
+  agyStop,
+  readFile,
+  runCommand,
+  type AgyOptions,
+} from '../../fixtures/agy-hook-payloads.ts';
+import { agyPayloadToPixelEvent, type AgyOrigin } from './agy-hook.ts';
 import { parsePixelEvent, type PixelEvent } from './formats.ts';
 import { hookPayloadToPixelEvent } from './model-detector.ts';
 import { normalizeAllQuotas } from './quota-normalizer.ts';
@@ -28,12 +41,14 @@ import {
   completeBackgroundJob,
   createOfficeMachine,
   drainCalls,
+  NESTED_AGY_WINDOW_MS,
+  releaseStaleWait,
   setController,
   setGrokOutProjects,
   setQuotas,
   tickTimeouts,
 } from './state-machine.ts';
-import type { CreatureSnapshot, FindMeCall, ModelId } from './types.ts';
+import type { ControllerId, CreatureSnapshot, FindMeCall, ModelId } from './types.ts';
 
 const T0 = Date.parse('2026-12-04T01:00:00Z');
 const SEC = 1000;
@@ -411,6 +426,7 @@ describe('emit activity', () => {
     background_task_ids: null,
     rate_limited: null,
     is_verify: null,
+    antigravity: null,
     ...fields,
   });
 
@@ -1210,5 +1226,365 @@ describe('sessions and projects (M4 D7)', () => {
     const text = JSON.stringify(o.snapshot(2 * SEC));
     for (const leak of ['Users', 'demo\\\\', 'projects\\\\', '"cwd"']) expect(text).not.toContain(leak);
     expect(o.creature(2 * SEC, 'subagent:agent-p2')!.project).toBe('beta');
+  });
+});
+
+describe("agy's own hook (plan G3)", () => {
+  /** Who comes, without the call's id and time. */
+  const said = (calls: FindMeCall[]) => calls.map(({ model, tier, reason, summary }) => ({ model, tier, reason, summary }));
+  const AGY_OPUS = 'agy:claude-opus-5-5-high';
+  /** Who started the agy whose hook wrote the line: the user, Claude Code's `agy -p`, or the office's model switch. */
+  const OWN: AgyOrigin = { fromClaude: false, controller: false };
+  const CLAUDE: AgyOrigin = { fromClaude: true, controller: false };
+  const CONTROLLER: AgyOrigin = { fromClaude: false, controller: true };
+  const OTHER_AGY = { conversationId: AGY_SUB_CONVERSATION, rootConversationId: AGY_SUB_CONVERSATION };
+  /**
+   * An office whose `feedAgy` runs agy payloads through the hook's converter, started by the user unless `origin` says
+   * otherwise. A payload the hook writes no line for never reaches the office.
+   */
+  function agyOffice({ controller = 'claude' }: { controller?: ControllerId } = {}) {
+    const o = office();
+    o.m.controller = controller;
+    const lineOf = (offsetMs: number, payload: Record<string, unknown>, origin = OWN) => agyPayloadToPixelEvent(payload, new Date(T0 + offsetMs), DEMO_HOME, origin);
+    const feedAgy = (offsetMs: number, payload: Record<string, unknown>, origin = OWN) => {
+      const e = lineOf(offsetMs, payload, origin);
+      if (e) applyPixelEvent(o.m, e);
+    };
+    /** One whole agy turn: think, run a test, stop. */
+    const turn = (origin: AgyOrigin, stopFields: Parameters<typeof agyStop>[0] = {}, opts?: AgyOptions) => {
+      feedAgy(SEC, agyPreInvocation(0, 1, opts), origin);
+      feedAgy(2 * SEC, agyPreToolUse(runCommand('call-run-1'), 2, opts), origin);
+      feedAgy(3 * SEC, agyPostToolUse(runCommand('call-run-1'), '', 2, opts), origin);
+      feedAgy(4 * SEC, agyStop(stopFields, opts), origin);
+    };
+    return { ...o, lineOf, feedAgy, turn };
+  }
+  const neonFg = { command: 'agy -p "review" --model gemini-4-neon-low', description: 'Neon：審查計畫' };
+
+  describe('started by Claude (CLAUDECODE=1): Claude owns the work, agy only shows its step', () => {
+    it("shows agy's step on the card and monitor while Claude's agy -p runs; agy's Stop ends nothing, Claude's PostToolUse does", () => {
+      const o = agyOffice();
+      o.feed(0, preToolUse('Bash', neonFg, 'toolu_n1'));
+      o.feedAgy(SEC, agyPreInvocation(0), CLAUDE);
+      expect(o.creature(SEC, 'neon')).toMatchObject({ state: 'working', task: '思考中' });
+      o.feedAgy(2 * SEC, agyPreToolUse(runCommand('call-run-1')), CLAUDE);
+      expect(o.creature(2 * SEC, 'neon')).toMatchObject({ state: 'working', task: AGY_SUMMARY, toolName: 'run_command' });
+      // The refinement never starts verifying or restarts the work's clock.
+      expect(o.creature(2 * SEC, 'neon')!.startedAtEpochMs).toBe(T0);
+      o.feedAgy(3 * SEC, agyPostToolUse(runCommand('call-run-1')), CLAUDE);
+      o.feedAgy(4 * SEC, agyStop(), CLAUDE);
+      expect(o.creature(4 * SEC, 'neon')).toMatchObject({ state: 'working', task: AGY_SUMMARY });
+      expect(o.state(4 * SEC, 'opus')).toBe('delegating');
+      expect(drainCalls(o.m)).toEqual([]);
+
+      o.feed(5 * SEC, postToolUse('Bash', neonFg, 'toolu_n1', bashOutput('looks fine')));
+      expect(o.creature(5 * SEC, 'neon')).toMatchObject({ state: 'idle', task: null, history: [{ summary: 'Neon：審查計畫', outcome: 'done' }] });
+      expect(said(drainCalls(o.m))).toEqual([{ model: 'neon', tier: 2, reason: 'delegate_done', summary: 'Neon：審查計畫' }]);
+    });
+
+    it("leaves an idle creature alone, and a model with no creature changes nothing", () => {
+      const o = agyOffice();
+      o.turn(CLAUDE);
+      o.feedAgy(5 * SEC, agyPreToolUse(readFile('c1'), 2, { model: 'claude-opus-5-5-high' }), CLAUDE);
+      expect(o.snapshot(6 * SEC).creatures.map((c) => c.state)).toEqual(['idle', 'idle', 'idle', 'idle', 'idle']);
+      expect(drainCalls(o.m)).toEqual([]);
+    });
+
+    it("refines Hydrogen's step for a Hydrogen model", () => {
+      const o = agyOffice();
+      o.feed(0, preToolUse('Bash', { command: 'agy -p "x" --model gemini-4-hydrogen-high' }, 'toolu_h1'));
+      o.feedAgy(SEC, agyPreToolUse(readFile('c1'), 2, { model: 'gemini-4-hydrogen-high' }), CLAUDE);
+      expect(o.creature(SEC, 'hydrogen')).toMatchObject({ state: 'working', task: '讀檔案', toolName: 'read_file' });
+      expect(o.state(SEC, 'neon')).toBe('idle');
+    });
+
+    it("keeps a background agy -p's Neon working past agy's Stop until its job ends", () => {
+      const o = agyOffice();
+      o.feed(0, preToolUse('Bash', neonBg, 'toolu_b1'));
+      o.feed(SEC, postToolUse('Bash', neonBg, 'toolu_b1', bashBackgroundLaunched('bg-n1')));
+      o.feedAgy(2 * SEC, agyPreToolUse(readFile('c1')), CLAUDE);
+      o.feedAgy(3 * SEC, agyStop(), CLAUDE);
+      expect(o.creature(3 * SEC, 'neon')).toMatchObject({ state: 'working', task: '讀檔案' });
+      o.feed(4 * SEC, stop([]));
+      expect(o.state(4 * SEC, 'neon')).toBe('idle');
+    });
+
+    it("adds no session of its own: Claude's session already lists the project", () => {
+      const o = agyOffice();
+      o.feed(0, preToolUse('Bash', neonFg, 'toolu_n1'));
+      o.turn(CLAUDE);
+      expect(o.snapshot(5 * SEC).projects).toEqual([{ name: 'demo-office', sessions: 1, grokExhausted: false }]);
+    });
+  });
+
+  describe('started by the user beside Claude Code: the Gemini creature works and finishes like a delegate', () => {
+    it('Neon thinks, verifies, works, and comes over at Stop with Tier 2', () => {
+      const o = agyOffice();
+      o.feedAgy(SEC, agyPreInvocation(0));
+      expect(o.creature(SEC, 'neon')).toMatchObject({ state: 'working', task: '思考中', toolName: null });
+      o.feedAgy(2 * SEC, agyPreToolUse(runCommand('call-run-1')));
+      expect(o.creature(2 * SEC, 'neon')).toMatchObject({ state: 'verifying', task: AGY_SUMMARY, toolName: 'run_command' });
+      o.feedAgy(4 * SEC, agyStop());
+      expect(o.creature(4 * SEC, 'neon')).toMatchObject({ state: 'idle', history: [{ summary: AGY_SUMMARY, outcome: 'done' }] });
+      expect(o.state(4 * SEC, 'opus')).toBe('idle');
+      expect(said(drainCalls(o.m))).toEqual([{ model: 'neon', tier: 2, reason: 'delegate_done', summary: AGY_SUMMARY }]);
+    });
+
+    it('a Hydrogen model is Hydrogen; any other model is Neon', () => {
+      const hydrogen = agyOffice();
+      hydrogen.turn(OWN, {}, { model: 'gemini-4-hydrogen-high' });
+      expect(hydrogen.creature(5 * SEC, 'hydrogen')!.history).toHaveLength(1);
+      const claudeInAgy = agyOffice();
+      claudeInAgy.feedAgy(SEC, agyPreToolUse(readFile('c1'), 2, { model: 'claude-opus-5-5-high' }));
+      expect(claudeInAgy.state(SEC, 'neon')).toBe('working');
+    });
+
+    it('a canceled or failed run ends as 中斷 and brings nobody over; a rate-limited one as 額度不足', () => {
+      for (const [fields, outcome] of [
+        [{ terminationReason: 'USER_CANCELED' }, 'interrupted'],
+        [{ terminationReason: 'ERROR', error: 'something broke' }, 'interrupted'],
+        [{ terminationReason: 'ERROR', error: '429 Too Many Requests' }, 'rate_limited'],
+      ] as const) {
+        const o = agyOffice();
+        o.turn(OWN, fields);
+        expect(o.creature(5 * SEC, 'neon'), outcome).toMatchObject({ state: 'idle', history: [{ outcome }] });
+        expect(drainCalls(o.m)).toEqual([]);
+      }
+    });
+
+    it('a Stop that is not fully idle, or continues, ends nothing', () => {
+      const o = agyOffice();
+      o.feedAgy(SEC, agyPreToolUse(readFile('c1')));
+      o.feedAgy(2 * SEC, agyStop({ fullyIdle: false }));
+      o.feedAgy(3 * SEC, agyStop({ continuationActive: true }));
+      expect(o.state(3 * SEC, 'neon')).toBe('working');
+    });
+
+    it("a subagent's events land on the same creature, and no subagent creature appears", () => {
+      const o = agyOffice();
+      o.feedAgy(SEC, agyPreToolUse(readFile('c1')));
+      o.feedAgy(2 * SEC, agyPreToolUse(runCommand('c2', 'ls'), 3, { conversationId: AGY_SUB_CONVERSATION, rootConversationId: AGY_CONVERSATION }));
+      expect(o.creature(2 * SEC, 'neon')).toMatchObject({ state: 'working', task: AGY_SUMMARY });
+      expect(o.snapshot(2 * SEC).creatures).toHaveLength(5);
+    });
+
+    it("lists the project as a session, and times out at Neon's work limit with no Stop", () => {
+      const o = agyOffice();
+      o.feedAgy(0, agyPreToolUse(readFile('c1')));
+      expect(o.snapshot(SEC).projects).toEqual([{ name: 'demo-office', sessions: 1, grokExhausted: false }]);
+      expect(o.state(TIMEOUT_MS.work.neon - 1, 'neon')).toBe('working');
+      expect(o.creature(TIMEOUT_MS.work.neon, 'neon')).toMatchObject({ state: 'idle', history: [{ outcome: 'timed_out' }] });
+    });
+
+    it("Claude's agy -p and the user's own agy interleave: the user's agy neither takes Neon over nor ends Claude's call", () => {
+      const o = agyOffice();
+      o.feed(0, preToolUse('Bash', neonFg, 'toolu_n1'));
+      o.feedAgy(SEC, agyPreInvocation(0, 1, OTHER_AGY));
+      o.feedAgy(2 * SEC, agyPreToolUse(runCommand('call-run-1'), 2, OTHER_AGY));
+      expect(o.creature(2 * SEC, 'neon')).toMatchObject({ state: 'working', task: 'Neon：審查計畫' });
+      o.feedAgy(3 * SEC, agyStop({}, OTHER_AGY));
+      expect(o.creature(3 * SEC, 'neon')).toMatchObject({ state: 'working', task: 'Neon：審查計畫', history: [] });
+      expect(drainCalls(o.m)).toEqual([]);
+      o.feed(4 * SEC, postToolUse('Bash', neonFg, 'toolu_n1', bashOutput('ok')));
+      expect(o.creature(4 * SEC, 'neon')).toMatchObject({ state: 'idle', history: [{ summary: 'Neon：審查計畫', outcome: 'done' }] });
+      expect(said(drainCalls(o.m))).toEqual([{ model: 'neon', tier: 2, reason: 'delegate_done', summary: 'Neon：審查計畫' }]);
+    });
+
+    it('two of the user\'s own agy conversations: the second waits its turn, and only the first one\'s Stop ends the work', () => {
+      const o = agyOffice();
+      o.feedAgy(SEC, agyPreToolUse(readFile('c1')));
+      o.feedAgy(2 * SEC, agyPreToolUse(runCommand('c2'), 2, OTHER_AGY));
+      expect(o.creature(2 * SEC, 'neon')).toMatchObject({ state: 'working', task: '讀檔案' });
+      o.feedAgy(3 * SEC, agyStop({}, OTHER_AGY));
+      expect(o.creature(3 * SEC, 'neon')).toMatchObject({ state: 'working', task: '讀檔案', history: [] });
+      o.feedAgy(4 * SEC, agyStop());
+      expect(o.creature(4 * SEC, 'neon')).toMatchObject({ state: 'idle', history: [{ summary: '讀檔案', outcome: 'done' }] });
+      expect(said(drainCalls(o.m))).toEqual([{ model: 'neon', tier: 2, reason: 'delegate_done', summary: '讀檔案' }]);
+      // Neon is free again: the other conversation's next step takes it.
+      o.feedAgy(5 * SEC, agyPreToolUse(readFile('c3'), 2, OTHER_AGY));
+      expect(o.creature(5 * SEC, 'neon')).toMatchObject({ state: 'working', task: '讀檔案' });
+    });
+
+    it('a finished run leaves the HUD at its Stop, and its next event brings it back', () => {
+      const o = agyOffice();
+      o.turn(OWN);
+      expect(o.snapshot(5 * SEC).projects).toEqual([]);
+      o.feedAgy(6 * SEC, agyPreInvocation(0));
+      expect(o.snapshot(6 * SEC).projects).toEqual([{ name: 'demo-office', sessions: 1, grokExhausted: false }]);
+    });
+  });
+
+  describe('the controller (PIXEL_OFFICE_AGY_ROLE=controller): the controller seat works, and its Stop is the main agent turn end', () => {
+    it('Koru works, then waits for the reply and comes over with Tier 1; Neon stays idle', () => {
+      const o = agyOffice({ controller: AGY_OPUS });
+      o.feedAgy(SEC, agyPreInvocation(0), CONTROLLER);
+      expect(o.creature(SEC, 'opus')).toMatchObject({ state: 'working', task: '思考中' });
+      o.feedAgy(2 * SEC, agyPreToolUse(runCommand('call-run-1')), CONTROLLER);
+      expect(o.creature(2 * SEC, 'opus')).toMatchObject({ state: 'verifying', task: AGY_SUMMARY, toolName: 'run_command' });
+      o.feedAgy(4 * SEC, agyStop(), CONTROLLER);
+      expect(o.creature(4 * SEC, 'opus')).toMatchObject({ state: 'waiting_user', bubble: '!', task: '等你回覆', history: [{ summary: AGY_SUMMARY, outcome: 'done' }] });
+      expect(o.state(4 * SEC, 'neon')).toBe('idle');
+      expect(said(drainCalls(o.m))).toEqual([{ model: 'opus', tier: 1, reason: 'opus_stop', summary: '這輪做完了' }]);
+      // The seat now waits on that conversation, so it stays listed (only the user's own agy leaves at its Stop).
+      expect(o.snapshot(4 * SEC).projects).toEqual([{ name: 'demo-office', sessions: 1, grokExhausted: false }]);
+      o.feedAgy(5 * SEC, agyPreInvocation(0), CONTROLLER);
+      expect(o.creature(5 * SEC, 'opus')).toMatchObject({ state: 'working', task: '思考中' });
+      expect(o.snapshot(5 * SEC).projects).toEqual([{ name: 'demo-office', sessions: 1, grokExhausted: false }]);
+    });
+
+    it("who owns a line is the line's own marker, not the office's controller at apply time", () => {
+      const underClaude = agyOffice();
+      underClaude.turn(CONTROLLER);
+      expect(underClaude.creature(5 * SEC, 'opus')).toMatchObject({ state: 'waiting_user', history: [{ summary: AGY_SUMMARY }] });
+      expect(underClaude.creature(5 * SEC, 'neon')!.history).toEqual([]);
+      const underAgy = agyOffice({ controller: AGY_OPUS });
+      underAgy.turn(OWN);
+      expect(underAgy.creature(5 * SEC, 'neon')).toMatchObject({ state: 'idle', history: [{ summary: AGY_SUMMARY }] });
+      expect(underAgy.state(5 * SEC, 'opus')).toBe('idle');
+    });
+
+    it('the marker wins over CLAUDECODE: an office started inside Claude Code passes it to the agy it launches', () => {
+      const o = agyOffice({ controller: AGY_OPUS });
+      o.feedAgy(SEC, agyPreToolUse(readFile('c1')), { fromClaude: true, controller: true });
+      expect(o.creature(SEC, 'opus')).toMatchObject({ state: 'working', task: '讀檔案' });
+      expect(o.snapshot(SEC).projects).toEqual([{ name: 'demo-office', sessions: 1, grokExhausted: false }]);
+    });
+
+    it("takes the seat from the Claude turn that was waiting before the switch, and Claude's work takes it back", () => {
+      const o = agyOffice();
+      o.feed(0, preToolUse('Edit', { file_path: 'a.ts' }, 't1'));
+      o.feed(SEC, stop());
+      expect(o.state(SEC, 'opus')).toBe('waiting_user');
+      o.feedAgy(2 * SEC, agyPreToolUse(readFile('c1')), CONTROLLER);
+      expect(o.creature(2 * SEC, 'opus')).toMatchObject({ state: 'working', task: '讀檔案', bubble: null });
+      o.feedAgy(3 * SEC, agyStop(), CONTROLLER);
+      expect(o.state(3 * SEC, 'opus')).toBe('waiting_user');
+      o.feed(4 * SEC, { ...preToolUse('Read', { file_path: 'b.ts' }, 't2'), session_id: 'demo-session-0002' });
+      expect(o.creature(4 * SEC, 'opus')).toMatchObject({ state: 'working', task: '讀檔案', bubble: null });
+    });
+
+    it('an agy wait holds against nothing: agy has no SessionEnd, so a new controller conversation takes the seat', () => {
+      const o = agyOffice({ controller: AGY_OPUS });
+      o.turn(CONTROLLER);
+      expect(o.state(5 * SEC, 'opus')).toBe('waiting_user');
+      o.feedAgy(6 * SEC, agyPreToolUse(readFile('c1'), 2, OTHER_AGY), CONTROLLER);
+      expect(o.creature(6 * SEC, 'opus')).toMatchObject({ state: 'working', task: '讀檔案', bubble: null });
+    });
+
+    it('after a switch to another agy model, its new conversation works on Koru, turn after turn, not held by the old wait', () => {
+      const o = agyOffice({ controller: AGY_OPUS });
+      o.turn(CONTROLLER);
+      setController(o.m, 'agy:gemini-4-neon-high', { statusline: null, agyUsage: null, stateQuota: null }, T0 + 5 * SEC);
+      expect(o.state(5 * SEC, 'opus')).toBe('waiting_user');
+      o.feedAgy(6 * SEC, agyPreInvocation(0, 1, OTHER_AGY), CONTROLLER);
+      expect(o.creature(6 * SEC, 'opus')).toMatchObject({ state: 'working', task: '思考中' });
+      o.feedAgy(7 * SEC, agyStop({}, OTHER_AGY), CONTROLLER);
+      o.feedAgy(8 * SEC, agyPreInvocation(0, 1, OTHER_AGY), CONTROLLER);
+      expect(o.state(8 * SEC, 'opus')).toBe('working');
+    });
+
+    it("an agy -p the controller runs itself is the user's own agy on Neon: its Stop never ends the controller's turn", () => {
+      const o = agyOffice({ controller: AGY_OPUS });
+      o.feedAgy(SEC, agyPreInvocation(0), CONTROLLER);
+      o.feedAgy(2 * SEC, agyPreToolUse(runCommand('call-run-1')), CONTROLLER);
+      o.feedAgy(3 * SEC, agyPreInvocation(0, 1, OTHER_AGY), CONTROLLER);
+      o.feedAgy(4 * SEC, agyPreToolUse(readFile('c1'), 2, OTHER_AGY), CONTROLLER);
+      expect(o.creature(4 * SEC, 'opus')).toMatchObject({ state: 'verifying', task: AGY_SUMMARY });
+      expect(o.creature(4 * SEC, 'neon')).toMatchObject({ state: 'working', task: '讀檔案' });
+      o.feedAgy(5 * SEC, agyStop({}, OTHER_AGY), CONTROLLER);
+      expect(o.creature(5 * SEC, 'opus')).toMatchObject({ state: 'verifying', task: AGY_SUMMARY });
+      expect(o.creature(5 * SEC, 'neon')).toMatchObject({ state: 'idle', history: [{ summary: '讀檔案', outcome: 'done' }] });
+      expect(said(drainCalls(o.m))).toEqual([{ model: 'neon', tier: 2, reason: 'delegate_done', summary: '讀檔案' }]);
+      o.feedAgy(6 * SEC, agyPostToolUse(runCommand('call-run-1')), CONTROLLER);
+      o.feedAgy(7 * SEC, agyStop(), CONTROLLER);
+      expect(o.state(7 * SEC, 'opus')).toBe('waiting_user');
+      expect(said(drainCalls(o.m))).toEqual([{ model: 'opus', tier: 1, reason: 'opus_stop', summary: '這輪做完了' }]);
+      // Still the controller's own run after the controller's turn ended: a late event of it stays on Neon.
+      o.feedAgy(8 * SEC, agyPreInvocation(0, 1, OTHER_AGY), CONTROLLER);
+      expect(o.state(8 * SEC, 'opus')).toBe('waiting_user');
+      expect(o.state(8 * SEC, 'neon')).toBe('working');
+    });
+
+    it('a controller conversation silent for a minute no longer makes a new one nested: the new one takes the seat', () => {
+      const o = agyOffice({ controller: AGY_OPUS });
+      o.feedAgy(SEC, agyPreToolUse(runCommand('call-run-1')), CONTROLLER);
+      const later = SEC + NESTED_AGY_WINDOW_MS;
+      o.feedAgy(later, agyPreInvocation(0, 1, OTHER_AGY), CONTROLLER);
+      expect(o.creature(later, 'opus')).toMatchObject({ state: 'working', task: '思考中' });
+      expect(o.state(later, 'neon')).toBe('idle');
+    });
+
+    it('a canceled turn waits for the reply but brings nobody over', () => {
+      const o = agyOffice({ controller: AGY_OPUS });
+      o.turn(CONTROLLER, { terminationReason: 'USER_CANCELED' });
+      expect(o.creature(5 * SEC, 'opus')).toMatchObject({ state: 'waiting_user', history: [{ outcome: 'interrupted' }] });
+      expect(drainCalls(o.m)).toEqual([]);
+    });
+
+    it("agy started by Claude still only refines Claude's delegate", () => {
+      const o = agyOffice({ controller: AGY_OPUS });
+      o.turn(CLAUDE);
+      expect(o.snapshot(5 * SEC).creatures.map((c) => c.state)).toEqual(['idle', 'idle', 'idle', 'idle', 'idle']);
+    });
+  });
+
+  describe("a wait from the tool that is no longer in control is released (agy has no SessionEnd)", () => {
+    const inputs = { statusline: null, agyUsage: null, stateQuota: null };
+
+    it("switching back to Claude Code frees Koru from agy's wait, and Claude's new session works on it", () => {
+      const o = agyOffice({ controller: AGY_OPUS });
+      o.feedAgy(SEC, agyPreInvocation(0), CONTROLLER);
+      o.feedAgy(2 * SEC, agyStop(), CONTROLLER);
+      expect(o.state(2 * SEC, 'opus')).toBe('waiting_user');
+      drainCalls(o.m);
+      setController(o.m, 'claude', inputs, T0 + 3 * SEC);
+      expect(o.creature(3 * SEC, 'opus')).toMatchObject({ state: 'idle', bubble: null, history: [{ summary: '思考中', outcome: 'done' }] });
+      expect(drainCalls(o.m)).toEqual([]);
+      o.feed(4 * SEC, { ...preToolUse('Edit', { file_path: 'a.ts' }, 't1'), session_id: 'demo-session-0002' });
+      expect(o.creature(4 * SEC, 'opus')).toMatchObject({ state: 'working', task: '修改檔案' });
+      o.feed(5 * SEC, { ...stop(), session_id: 'demo-session-0002' });
+      expect(o.state(6 * 60 * MIN, 'opus')).toBe('waiting_user');
+      expect(o.creature(6 * 60 * MIN, 'opus')!.task).toBe('等你回覆');
+    });
+
+    it('six hours after the switch, with no event since, Koru is not still waiting on agy', () => {
+      const o = agyOffice({ controller: AGY_OPUS });
+      o.turn(CONTROLLER);
+      setController(o.m, 'claude', inputs, T0 + 5 * SEC);
+      expect(o.state(6 * 60 * MIN, 'opus')).toBe('idle');
+    });
+
+    it("switching to agy leaves a Claude turn's wait to Claude's own reply or SessionEnd; agy's work takes the seat from it", () => {
+      const o = agyOffice();
+      o.feed(0, stop());
+      setController(o.m, AGY_OPUS, inputs, T0 + SEC);
+      expect(o.state(SEC, 'opus')).toBe('waiting_user');
+      o.feedAgy(2 * SEC, agyPreInvocation(0), CONTROLLER);
+      expect(o.creature(2 * SEC, 'opus')).toMatchObject({ state: 'working', task: '思考中' });
+    });
+
+    it('a replay under the saved controller ends where the running office did: Claude in control drops the agy wait', () => {
+      const writer = agyOffice();
+      const lines = [writer.lineOf(SEC, agyPreInvocation(0), CONTROLLER)!, writer.lineOf(2 * SEC, agyStop(), CONTROLLER)!];
+      const replayed = createOfficeMachine();
+      for (const line of lines) applyPixelEvent(replayed, parsePixelEvent(JSON.stringify(line)));
+      tickTimeouts(replayed, T0 + 3 * SEC);
+      expect(releaseStaleWait(replayed)).toBe(true);
+      expect(buildOfficeSnapshot(replayed, T0 + 3 * SEC).creatures[0]).toMatchObject({ id: 'opus', state: 'idle' });
+      const underAgy = createOfficeMachine();
+      underAgy.controller = AGY_OPUS;
+      for (const line of lines) applyPixelEvent(underAgy, parsePixelEvent(JSON.stringify(line)));
+      expect(releaseStaleWait(underAgy)).toBe(false);
+      expect(buildOfficeSnapshot(underAgy, T0 + 3 * SEC).creatures[0]).toMatchObject({ id: 'opus', state: 'waiting_user' });
+    });
+  });
+
+  it('leaves Claude Code events exactly as before', () => {
+    const o = agyOffice();
+    o.feed(0, preToolUse('Bash', neonFg, 'toolu_n1'));
+    o.feed(SEC, postToolUse('Bash', neonFg, 'toolu_n1', bashOutput('ok')));
+    o.feed(2 * SEC, stop());
+    expect(o.creature(2 * SEC, 'opus')).toMatchObject({ state: 'waiting_user', task: '等你回覆' });
+    expect(o.creature(2 * SEC, 'neon')).toMatchObject({ state: 'idle', history: [{ summary: 'Neon：審查計畫', outcome: 'done' }] });
   });
 });

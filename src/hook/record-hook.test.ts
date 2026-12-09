@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { agyPostInvocation, agyPostToolUse, agyPreInvocation, agyPreToolUse, agySessionStart, agyStop, runCommand } from '../../fixtures/agy-hook-payloads.ts';
 import { bashOutput, DEMO_HOME, FAKE_KEY, postToolUse, preToolUse, stop } from '../../fixtures/hook-payloads.ts';
 import { APP_NAME } from '../shared/data-paths.ts';
 import { parsePixelEvent } from '../shared/formats.ts';
@@ -51,6 +52,26 @@ describe('recordHook', () => {
     expect(existsSync(join(data, 'events.jsonl'))).toBe(false);
   });
 
+  it("records agy's payloads through the same entry, redacted, and only the events the office keeps", () => {
+    const write = (payload: object, env: NodeJS.ProcessEnv = {}) => recordHook(JSON.stringify(payload), { ...isolated(), env: { ...isolated().env, ...env } });
+    expect(write(agySessionStart())).toBeNull();
+    expect(write(agyPostInvocation(0))).toBeNull();
+    write(agyPreToolUse(runCommand('call-run-1')));
+    write(agyPostToolUse(runCommand('call-run-1')), { CLAUDECODE: '1' });
+    write(agyPreInvocation(0), { PIXEL_OFFICE_AGY_ROLE: 'controller', CLAUDECODE: '1' });
+    write(agyPreInvocation(0), { PIXEL_OFFICE_AGY_ROLE: 'Controller' });
+    write(agyStop(), { CLAUDECODE: '0' });
+    const written = lines(join(data, 'events.jsonl'));
+    expect(written.map((l) => parsePixelEvent(l)).map((e) => [e.event, e.tool_use_id, e.antigravity!.from_claude, e.antigravity!.controller])).toEqual([
+      ['PreToolUse', 'call-run-1', false, false],
+      ['PostToolUse', 'call-run-1', true, false],
+      ['PreInvocation', null, true, true],
+      ['PreInvocation', null, false, false],
+      ['Stop', null, false, false],
+    ]);
+    expect(written.join('\n')).not.toMatch(new RegExp(`${FAKE_KEY}|npm test|secret-plan|output with`));
+  });
+
   it('never creates a missing isolated data dir; it throws for the entry to swallow', () => {
     const gone = join(dir, 'gone');
     expect(() => recordHook(JSON.stringify(stop()), { ...isolated(), env: { PIXEL_OFFICE_DATA_DIR: gone } })).toThrow();
@@ -66,6 +87,17 @@ describe('pixel-hook entry', () => {
     const r = run(JSON.stringify(stop()), data);
     expect(r).toMatchObject({ status: 0, stdout: '', stderr: '' });
     expect(lines(join(data, 'events.jsonl'))).toHaveLength(1);
+  });
+
+  it('records an agy payload silently with exit 0, marking it started from Claude Code only under CLAUDECODE=1', () => {
+    const r = spawnSync(process.execPath, [ENTRY], {
+      input: JSON.stringify(agyStop()),
+      encoding: 'utf8',
+      env: { ...process.env, PIXEL_OFFICE_DATA_DIR: data, CLAUDECODE: '1' },
+      timeout: 15_000,
+    });
+    expect(r).toMatchObject({ status: 0, stdout: '', stderr: '' });
+    expect(parsePixelEvent(lines(join(data, 'events.jsonl'))[0]).antigravity).toMatchObject({ from_claude: true, outcome: 'done' });
   });
 
   it('exits 0 with no output on garbage stdin and on a missing data dir', () => {

@@ -96,6 +96,28 @@ node scripts/release.ts --confirm   # 真的發布到 GitHub Releases
 - 移動 repo 資料夾或換 node 之後，重新產生片段並替換。安裝版換了安裝資料夾的話，開一次新的安裝版，再用新的 `hook-snippet.json` 替換。
 - 解除安裝：從設定檔刪掉這 9 個事件裡指向 `pixel-hook.js`（原始碼版）或 `Pixel Office.exe` 加 `--hook`（安裝版）的項目。移除安裝版之前先刪，否則 Claude Code 每個事件都會找不到程式（不會擋住 Claude Code，但會一直失敗）。用過分工板的話，先在分工板選「停用」，或手動刪掉 `~/.claude/rules/pixel-office-workflow.md`；這個檔案不會隨解除安裝刪掉，留著的話 Claude Code 會繼續照它分工。
 
+## 接上 agy（Gemini，hook，手動安裝）
+同一支 hook 也讀得懂 agy（Antigravity CLI，實測 1.5.27）的 hook。接上之後，agy 自己在做的那一步（例如「讀檔案」、agy 寫的指令說明）會出現在角色的卡片和桌上螢幕：
+- Claude Code 裡用 `agy -p` 指派的工作：開始和結束仍照 Claude Code 的事件，agy 的 hook 只補上 Neon（或 Hydrogen）目前在做哪一步。
+- 用辦公室的模型切換開的 agy（主控）：算在主控的座位，回合結束時等你回覆。辦公室開 agy 時會在那個 agy 執行期間設 `PIXEL_OFFICE_AGY_ROLE=controller`（agy 結束就拿掉，之後在同一個視窗打 `claude` 不會帶到），hook 照這個標記判斷，所以算在誰身上看的是那一行自己的標記，不是看辦公室現在的主控。agy 沒有結束工作階段的事件，所以 agy 留下的「等你回覆」不會擋住任何人：新的 agy 對話或 Claude Code 一開始工作就接手座位；切回 Claude Code 時也會清掉。主控自己在工作時跑的 `agy -p`（一分鐘內冒出來的另一個帶標記的對話）算在 Neon，它結束不算主控的回合結束。
+- 你自己開的 agy（沒有這個標記）：算在 Neon（模型名稱有 hydrogen 就是 Hydrogen），做完會像委派完成一樣來找你。那隻角色正在做 Claude 指派的工作或另一個 agy 對話時，不會被搶走。
+- agy 的子代理在同一份事件裡：它的工具步驟算在同一隻角色身上，它自己的開始和結束不算。
+- hook 只挑需要的欄位記錄：不記 prompt、工具輸出、檔案內容、指令本身和對話紀錄的路徑。
+
+**本專案絕不自動修改 agy 的設定檔。** 安裝步驟：
+1. 取得 `hooks.json` 的內容：
+   - 安裝版：每次開啟都會寫 `%APPDATA%\claude-pixel-office\agy-hook-snippet.json`，裡面填好 `Pixel Office.exe` 的路徑。
+   - 原始碼版：`npm run -s hook-snippet -- --agy`。
+2. 放進 `~/.gemini/config/hooks.json`（全域）。檔案還不存在就直接用這份內容；已經有的話，把 `"pixel-office"` 這一段加進最外層的物件，不要覆蓋其他段落。
+3. 重新開 agy。
+
+說明：
+- 只掛 4 個事件：PreInvocation、PreToolUse、PostToolUse（`"matcher": "*"`）、Stop，`"timeout": 5`。agy 會等 hook 跑完（每次約 0.1 秒），所以沒用到的事件不掛。
+- agy 的 `"command"` 是一整行指令，agy 用 `cmd /s /c "<那一行>"` 執行（實測）。所以程式路徑和每個參數都用雙引號包起來，路徑有空格或 `&`、`(`、`)` 也能執行。cmd 沒辦法處理路徑裡的 `"` 和 `%`：安裝資料夾的路徑有這兩個字元時，安裝版不寫 `agy-hook-snippet.json`（只留一行警告），原始碼版的 `hook-snippet -- --agy` 會印出錯誤。
+- 你自己開的 agy 每次 `agy -p` 都是新的對話，結束（Stop）時就從專案列的工作階段數拿掉，下一個事件再加回來。主控的回合結束不拿掉（主控座位還在等那個對話）。
+- hook 不輸出任何東西、永遠正常結束，不會影響 agy 的權限判斷。
+- 解除安裝：刪掉 `hooks.json` 裡的 `"pixel-office"` 段落（或設 `"enabled": false`）。移除安裝版之前先刪。
+
 ## License
 - 程式碼：[MIT](LICENSE)。
 - 美術（`assets/` 裡的像素圖）：[CC BY 4.0](assets/LICENSE)。

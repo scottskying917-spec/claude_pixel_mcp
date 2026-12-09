@@ -777,7 +777,9 @@ async function modelSwitch(s: Session): Promise<void> {
   const at = app.argv.indexOf('--project');
   if (at < 0) throw new Error(`model-switch needs a bound project: ${SKILL} app --journey model-switch --mkdir "switch project; demo" -- --project "{tmp}/switch project; demo"`);
   const project = resolve(app.argv[at + 1]);
-  const agyCommand = `agy --model claude-opus-5-5-high -i '${HANDOFF_PROMPT}'`;
+  const agyCommand = `$env:PIXEL_OFFICE_AGY_ROLE='controller'; try { agy --model claude-opus-5-5-high -i '${HANDOFF_PROMPT}' } finally { Remove-Item Env:PIXEL_OFFICE_AGY_ROLE -ErrorAction SilentlyContinue }`;
+  /** The command a launch runs, as PowerShell gets it: wt reads `\;` as a plain `;`. */
+  const commandOf = (launch: Launch) => launch.plan.args.at(-1)?.replaceAll('\\;', ';');
   // 12/8 v2: demo conversations for this run's project; the conversation in use started outside it.
   const startDir = join(s.scratch.tmp, 'launched here; 起點');
   seedDemoConversations({ dataDir: app.dataDir, projectDir: project, startDir, otherDir: join(s.scratch.tmp, 'other project') });
@@ -859,7 +861,7 @@ async function modelSwitch(s: Session): Promise<void> {
   await waitState('modelMenu.open=false');
   await waitState(`controller=${AGY_OPUS}`);
   const first = await launched(1);
-  check(s, 'Enter on 開新對話 starts one terminal in the project, running agy Opus 5.5 High with the hand-off prompt', first.length === 1 && first[0].cwd === project && first[0].plan.cwd === project && first[0].plan.args.at(-1) === agyCommand, first);
+  check(s, 'Enter on 開新對話 starts one terminal in the project, running agy Opus 5.5 High with the hand-off prompt', first.length === 1 && first[0].cwd === project && first[0].plan.cwd === project && commandOf(first[0]) === agyCommand, first);
   check(s, 'the switch saves agy Opus 5.5 High in controller.json', show(saved()) === show({ controller: AGY_OPUS }), saved());
 
   await waitState('creature:opus.quotaColor=gray');
@@ -909,7 +911,7 @@ async function modelSwitch(s: Session): Promise<void> {
     both.length === 2 &&
       both[0].cwd === project &&
       both[0].plan.cwd === project &&
-      both[0].plan.args.at(-1) === agyCommand &&
+      commandOf(both[0]) === agyCommand &&
       both[1].cwd === startDir &&
       both[1].plan.cwd === startDir &&
       both[1].plan.args.at(-1) === `${s.scratch.env.PIXEL_OFFICE_CLAUDE_CMD} --resume ${DEMO_CLAUDE.current}`,
@@ -944,7 +946,7 @@ async function modelSwitch(s: Session): Promise<void> {
   await waitState('modelMenu.open=false');
   await waitState(`controller=${AGY_OPUS}`);
   const third = await launched(3);
-  check(s, 'picking an older conversation starts a third terminal in the project running agy with --conversation and its id, and no prompt', third.length === 3 && third[2].cwd === project && third[2].plan.args.at(-1) === `agy --model claude-opus-5-5-high --conversation ${DEMO_AGY.handoff}`, third[2]);
+  check(s, 'picking an older conversation starts a third terminal in the project running agy with --conversation and its id, and no prompt', third.length === 3 && third[2].cwd === project && commandOf(third[2]) === `$env:PIXEL_OFFICE_AGY_ROLE='controller'; try { agy --model claude-opus-5-5-high --conversation ${DEMO_AGY.handoff} } finally { Remove-Item Env:PIXEL_OFFICE_AGY_ROLE -ErrorAction SilentlyContinue }`, third[2]);
   await press('m');
   await waitState(`modelMenu.selectedController=${AGY_OPUS}`);
   await press('Enter');

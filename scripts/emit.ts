@@ -19,7 +19,8 @@ import {
   type PixelEvent,
   type StatuslineState,
 } from '../src/shared/formats.ts';
-import { hookPayloadToPixelEvent } from '../src/shared/model-detector.ts';
+import { hookEvent } from '../src/hook/record-hook.ts';
+import { AGY_CONTROLLER_ROLE, AGY_ROLE_ENV } from '../src/shared/agy-hook.ts';
 import { plainPhrase } from '../src/shared/plain-text.ts';
 import { redactText } from '../src/shared/redact.ts';
 import { AGENT_STATES, MODEL_IDS, type ModelId } from '../src/shared/types.ts';
@@ -32,7 +33,10 @@ const USAGE = `usage: PIXEL_OFFICE_DATA_DIR=<dir> node scripts/emit.ts <command>
   activity --model <${MODEL_IDS.join('|')}> --state <${AGENT_STATES.join('|')}> --task "..." [--ts ISO]
   subagent --start|--stop --agent-id X [--agent-type T] [--model M]
   notify   --model <${MODEL_IDS.join('|')}> --summary "..."
-  hook     [--ts ISO] < payload.json   (a raw Claude Code hook payload, converted and redacted like the real hook)`;
+  hook     [--ts ISO] [--from-claude] [--as-controller] < payload.json   (a raw Claude Code or agy hook payload,
+           converted and redacted like the real hook; --from-claude: an agy payload as if Claude Code started that
+           agy, which the real hook reads from CLAUDECODE=1; --as-controller: as if the office's model switch started
+           it as the controller, which the real hook reads from PIXEL_OFFICE_AGY_ROLE=controller)`;
 
 const QUOTA_MODELS = ['opus', 'neon', 'hydrogen', 'agy-claude', 'grok'] as const;
 const QUOTA_WINDOWS = ['5h', 'week'] as const;
@@ -182,6 +186,7 @@ function pixelEvent(now: Date, fields: Pick<PixelEvent, 'event' | 'detected_mode
     background_task_ids: null,
     rate_limited: null,
     is_verify: null,
+    antigravity: null,
     ...fields,
   };
 }
@@ -222,7 +227,10 @@ const EVENTS: Readonly<Record<'activity' | 'subagent' | 'notify' | 'hook', (valu
     } catch {
       return fail('hook needs a JSON hook payload on stdin');
     }
-    return hookPayloadToPixelEvent(payload, isoTime('ts', v.ts as string | undefined, now), homedir()) ?? fail('stdin is not a hook payload (no hook_event_name)');
+    // Flags, not this process's own environment: emit itself often runs under Claude Code.
+    const env = { CLAUDECODE: v['from-claude'] ? '1' : undefined, [AGY_ROLE_ENV]: v['as-controller'] ? AGY_CONTROLLER_ROLE : undefined };
+    const ctx = { env, homeDir: homedir(), now: isoTime('ts', v.ts as string | undefined, now) };
+    return hookEvent(payload, ctx) ?? fail('stdin is not a hook payload the office keeps (Claude Code hook_event_name, or agy hookEventName)');
   },
 };
 
@@ -235,7 +243,7 @@ const COMMAND_OPTIONS = {
   activity: { model: text, state: text, task: text, ts: text },
   subagent: { start: flag, stop: flag, 'agent-id': text, 'agent-type': text, model: text },
   notify: { model: text, summary: text },
-  hook: { ts: text },
+  hook: { ts: text, 'from-claude': flag, 'as-controller': flag },
 } as const;
 type Command = keyof typeof COMMAND_OPTIONS;
 

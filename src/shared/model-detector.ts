@@ -31,6 +31,14 @@ function optionValue(args: readonly string[], ...names: string[]): string | null
   return null;
 }
 
+/** The Gemini creature an agy model runs as: Hydrogen for `*hydrogen*`, Neon for `*neon*`, none for any other model. */
+export function geminiCreatureOf(model: string): 'neon' | 'hydrogen' | null {
+  const id = model.toLowerCase();
+  if (id.includes('hydrogen')) return 'hydrogen';
+  if (id.includes('neon')) return 'neon';
+  return null;
+}
+
 /**
  * The creature a Bash command hands work to: `agy -p` is Neon unless its `--model` names Hydrogen
  * (another `--model` is not Gemini work), and `grok -p` is Grok. `agy usage` and `grok usage` are not work.
@@ -42,9 +50,8 @@ export function detectDelegate(command: string): DelegateModel | null {
     if (!args.some(isPrintFlag)) continue;
     if (name === 'grok') return 'grok';
     if (name !== 'agy') continue;
-    const model = (optionValue(args, '--model', '-m') ?? 'gemini-4-neon').toLowerCase();
-    if (model.includes('hydrogen')) return 'hydrogen';
-    if (model.includes('neon')) return 'neon';
+    const creature = geminiCreatureOf(optionValue(args, '--model', '-m') ?? 'gemini-4-neon');
+    if (creature) return creature;
   }
   return null;
 }
@@ -151,5 +158,6 @@ export function hookPayloadToPixelEvent(raw: unknown, now: Date, homeDir: string
     background_task_ids: Array.isArray(raw.background_tasks) ? raw.background_tasks.flatMap((t) => (isObject(t) && str(t.id) ? [t.id as string] : [])) : null,
     rate_limited: event === 'PostToolUse' && delegate ? hasRateLimit429(response) : null,
     is_verify: isVerify,
+    antigravity: null,
   };
 }

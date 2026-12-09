@@ -6,7 +6,7 @@ import { basename, join, resolve } from 'node:path';
 import { cabinetSpec } from '../shared/cabinet.ts';
 import { recordHookFromStdin } from '../hook/record-hook.ts';
 import { appUserModelId, defaultUserDataDir, displayPath, resolveDataPaths } from '../shared/data-paths.ts';
-import { packagedHookSnippet } from '../shared/hook-snippet.ts';
+import { packagedAgyHookSnippet, packagedHookSnippet } from '../shared/hook-snippet.ts';
 import { idleArgs } from '../shared/idle-settings.ts';
 import { redactHome } from '../shared/redact.ts';
 import { checkDataDir, formatDoctor, runDoctor, type FsReader } from '../shared/doctor.ts';
@@ -467,13 +467,20 @@ async function launch(): Promise<void> {
   openOffice(dir);
 }
 
-/** An installed app keeps `hook-snippet.json` next to events.jsonl, rewritten each start, for the user to paste (M6 D5). */
+/**
+ * An installed app keeps `hook-snippet.json` (Claude Code) and `agy-hook-snippet.json` (agy's hooks.json) next to
+ * events.jsonl, rewritten each start, for the user to paste (M6 D5).
+ */
 function writeHookSnippet(): void {
-  try {
-    writeTextAtomic(join(dataDir ?? defaultUserDataDir(process.platform, process.env, HOME), 'hook-snippet.json'), `${JSON.stringify(packagedHookSnippet(process.execPath), null, 2)}
-`);
-  } catch (error) {
-    warn(`could not write the hook snippet: ${(error as Error).message}`);
+  const folder = dataDir ?? defaultUserDataDir(process.platform, process.env, HOME);
+  // agy's snippet throws for an install path its command line cannot carry: that file is skipped, the office still opens.
+  const snippets = { 'hook-snippet.json': () => packagedHookSnippet(process.execPath), 'agy-hook-snippet.json': () => packagedAgyHookSnippet(process.execPath) };
+  for (const [name, snippet] of Object.entries(snippets)) {
+    try {
+      writeTextAtomic(join(folder, name), `${JSON.stringify(snippet(), null, 2)}\n`);
+    } catch (error) {
+      warn(`could not write ${name}: ${(error as Error).message}`);
+    }
   }
 }
 

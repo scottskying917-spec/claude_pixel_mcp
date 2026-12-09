@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, posix, win32 } from 'node:path';
+import { AGY_CONTROLLER_ROLE, AGY_ROLE_ENV } from './agy-hook.ts';
 import { HANDOFF_PROMPT, agyModelOf, parseControllerId } from './model-switch.ts';
 import { launchChoiceFor } from './conversations.ts';
 import type { ControllerId, SwitchLaunchChoice } from './types.ts';
@@ -23,8 +24,11 @@ const claudeFlags = (choice: SwitchLaunchChoice): string => (choice.kind === 'ne
  * The controller's CLI in `projectDir`: a new Windows Terminal window when `wtPath` is set, else a new console window.
  * Claude Code runs `claudeCommand`, with `--resume` (its picker) or `--resume <id>` as `launch` asks. An agy model resumes a
  * conversation by its id, or starts a new one with the fixed hand-off prompt in single quotes, which PowerShell takes
- * literally. The folder reaches wt only as `-d`; without wt it travels only as the spawn's cwd, never on a command
- * line. Each title has a space, so Node quotes it and `start` reads it as the title.
+ * literally. PowerShell first marks that agy as the controller for its hook (`PIXEL_OFFICE_AGY_ROLE`): set on the
+ * command line, since a new wt window does not reliably get the caller's environment, and removed once agy exits, so a
+ * `claude` typed later in the same `-NoExit` window does not pass it on. The folder reaches wt only as
+ * `-d`; without wt it travels only as the spawn's cwd, never on a command line. Each title has a space, so Node quotes
+ * it and `start` reads it as the title.
  */
 export function switchTerminalCommand({ projectDir, wtPath, controller, claudeCommand = 'claude', launch = { kind: 'new' } }: {
   projectDir: string;
@@ -39,7 +43,8 @@ export function switchTerminalCommand({ projectDir, wtPath, controller, claudeCo
   if (choice === null) throw new Error(`invalid launch for ${controller}: ${JSON.stringify(launch)}`);
   const model = agyModelOf(controller);
   const title = model === null ? 'Claude Code' : `agy ${model}`;
-  const command = model === null ? claudeCommand + claudeFlags(choice) : choice.kind === 'resume' ? `agy --model ${model} --conversation ${choice.id}` : `agy --model ${model} -i '${HANDOFF_PROMPT}'`;
+  const agy = choice.kind === 'resume' ? `agy --model ${model} --conversation ${choice.id}` : `agy --model ${model} -i '${HANDOFF_PROMPT}'`;
+  const command = model === null ? claudeCommand + claudeFlags(choice) : `$env:${AGY_ROLE_ENV}='${AGY_CONTROLLER_ROLE}'; try { ${agy} } finally { Remove-Item Env:${AGY_ROLE_ENV} -ErrorAction SilentlyContinue }`;
   const shell = ['powershell.exe', '-NoLogo', '-NoExit', '-Command', command];
   // A detached child with ignored stdio gets NUL for its std handles, so PowerShell spawned directly
   // could not take input. `start` opens a fresh console window whose handles are the console's own.

@@ -76,6 +76,19 @@ describe('initial load', () => {
     expect(creature(first, 'grok').state).toBe('working');
   });
 
+  it("reopened under Claude Code, Koru is not left on an agy controller's wait; reopened under agy, it still waits", async () => {
+    const agy = { model: 'gemini-4-neon-low', from_claude: false, controller: true, outcome: null };
+    const ago = Date.now() - MINUTE;
+    writeFileSync(
+      join(data, 'events.jsonl'),
+      event({ event: 'PreInvocation', session_id: 'agy-c1', summary: '思考中', ts: iso(ago), antigravity: agy }) +
+        event({ event: 'Stop', session_id: 'agy-c1', summary: '回合結束', ts: iso(ago + 1000), antigravity: { ...agy, outcome: 'done' } }),
+    );
+    expect(creature(await start().initialLoad(), 'opus').state).toBe('idle');
+    store!.close();
+    expect(creature(await start(isolated(), { controller: 'agy:gemini-4-neon-high' }).initialLoad(), 'opus').state).toBe('waiting_user');
+  });
+
   it('sets quotas from every source at startup, so seq is above 0', async () => {
     writeFileSync(join(data, 'statusline-state.json'), statusline(40));
     // Written, not copied: a copy keeps the fixture's old mtime, which reads as stale.

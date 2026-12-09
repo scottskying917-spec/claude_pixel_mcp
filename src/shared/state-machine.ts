@@ -5,7 +5,7 @@
  * `events.jsonl` and then calling `tickTimeouts(now)` therefore ends everything that would have timed out
  * meanwhile: opening the window never shows a zombie.
  */
-import type { PixelEvent, PixelSubagent } from './formats.ts';
+import type { PixelAgy, PixelEvent, PixelSubagent } from './formats.ts';
 import { AGENT_TOOLS, BASH_TOOLS } from './model-detector.ts';
 import { QUOTA_OUT, QUOTA_OUT_SWITCH, REPLY, SUBAGENT_FINISHED, SUBAGENT_STARTED, TURN_DONE, plainPhrase } from './plain-text.ts';
 import { UNKNOWN_QUOTA, countdownSec, normalizeAllQuotas, type QuotaInputs } from './quota-normalizer.ts';
@@ -55,10 +55,17 @@ export interface Activity {
   startedAtMs: number;
   deadlineMs: number;
   sessionId: string | null;
-  /** Plain text for the card. */
+  /** Plain text for the card, and what the history and a find-me call keep. */
   task: string;
+  /**
+   * The step agy itself reports while Claude's `agy -p` runs (plan G3): the card shows it instead of the task, which the
+   * history keeps. Null when no finer step is known.
+   */
+  step: string | null;
   /** The tool this creature called last in this activity, for its desk monitor (M4 D2); null before its first. */
   toolName: string | null;
+  /** Raised by an agy hook event rather than a Claude Code one: a wait holds only against the same tool. */
+  fromAgy: boolean;
 }
 
 export interface CreatureRuntime {
@@ -89,6 +96,11 @@ export interface BackgroundJob {
 export const STOPPED_SUBAGENTS_REMEMBERED = 64;
 /** How many sessions the office remembers as just stopped, to know their late idle_prompt. */
 export const STOPPED_SESSIONS_REMEMBERED = 64;
+/**
+ * A controller-marked agy conversation that starts while the controller seat works for another one within this long is
+ * an `agy -p` the controller itself runs (the marker is inherited by everything it starts), not a new controller turn.
+ */
+export const NESTED_AGY_WINDOW_MS = 60_000;
 
 export interface OfficeMachine {
   /** Keyed by instance id; the five fixed creatures come first. */
@@ -113,6 +125,8 @@ export interface OfficeMachine {
    * a minute after a Stop; in such a session it is the same stop, so nobody comes twice.
    */
   stoppedSessions: Set<string>;
+  /** Controller-marked agy conversations taken as the controller's own `agy -p` runs, oldest first (NESTED_AGY_WINDOW_MS). */
+  nestedAgy: Set<string>;
   /** Active sessions by id, first seen first, each with the folder name it works in (M4 D7). */
   sessions: Map<string, SessionRuntime>;
   /** The folder name of the project the office was opened for; listed first even with no session. */
@@ -150,6 +164,7 @@ export function createOfficeMachine({ boundProject = null }: { boundProject?: st
     seq: 0,
     calls: [],
     stoppedSessions: new Set(),
+    nestedAgy: new Set(),
     sessions: new Map(),
     boundProject,
     grokOutProjects: new Set(),
@@ -184,8 +199,19 @@ const toolTimeout = (c: CreatureRuntime, isBash: boolean) => (c.id === 'opus' &&
 const busyInOtherSession = (c: CreatureRuntime, e: PixelEvent) =>
   c.activity !== null && c.activity.sessionId !== null && e.session_id !== null && c.activity.sessionId !== e.session_id;
 
-/** Waiting on the user ends only with the same session's next event (plan 4.4); other sessions leave it be. */
-const heldByOtherSession = (c: CreatureRuntime, e: PixelEvent) => c.activity?.state === 'waiting_user' && busyInOtherSession(c, e);
+/** Whether `e` comes from the tool (agy or Claude Code) that raised `a`. */
+const sameTool = (a: Activity, e: PixelEvent) => a.fromAgy === (e.antigravity !== null);
+
+/**
+ * A Claude session's wait on the user ends only with that session's next event (plan 4.4); other Claude sessions leave
+ * it be, since each one ends with its SessionEnd. agy has no SessionEnd, so its wait holds against nothing: a new agy
+ * conversation or Claude's work takes the seat. Neither does Claude's wait hold against agy's work.
+ */
+const heldByOtherSession = (c: CreatureRuntime, e: PixelEvent) =>
+  c.activity?.state === 'waiting_user' && !c.activity.fromAgy && e.antigravity === null && busyInOtherSession(c, e);
+
+/** `c` already waits on the player for this tool: a newer wait of the same tool is the same wait. */
+const waitsForSameTool = (c: CreatureRuntime, e: PixelEvent) => c.activity?.state === 'waiting_user' && sameTool(c.activity, e);
 
 /** What the card says for an event. A v1 line's summary is raw text, so it is rebuilt from the line's fields. */
 const taskOf = (e: PixelEvent): string => (e.v === 2 && e.summary) || plainPhrase(e);
@@ -202,7 +228,7 @@ function descriptionOf(e: PixelEvent): string | null {
  */
 function busy(c: CreatureRuntime, state: BusyState, e: PixelEvent, atMs: number, timeoutMs: number, { task = taskOf(e), calledTool = true } = {}): void {
   const toolName = (calledTool ? e.tool_name : null) ?? c.activity?.toolName ?? null;
-  c.activity = { state, startedAtMs: atMs, deadlineMs: atMs + timeoutMs, sessionId: e.session_id, task, toolName };
+  c.activity = { state, startedAtMs: atMs, deadlineMs: atMs + timeoutMs, sessionId: e.session_id, task, step: null, toolName, fromAgy: e.antigravity !== null };
   c.project = e.project ?? c.project;
 }
 
@@ -391,28 +417,32 @@ function onPostToolUse(m: OfficeMachine, e: PixelEvent, atMs: number): void {
 /** Only starting to wait brings the caller over: a permission_prompt after its PermissionRequest is the same wait. */
 function waitForUser(m: OfficeMachine, e: PixelEvent, atMs: number): void {
   const caller = callerOf(m, e);
-  if (caller.activity?.state === 'waiting_user') return;
+  if (waitsForSameTool(caller, e)) return;
   busy(caller, 'waiting_user', e, atMs, TIMEOUT_MS.waitingUser);
   if (!repeatsStop(m, e)) call(m, caller, 'waiting_user', `${e.session_id}:${e.ts}`, atMs, caller.activity!.task);
 }
 
 /** A session's turn or session ended: its caller goes idle, unless the caller is busy for another session. */
-function finishOwnWork(m: OfficeMachine, e: PixelEvent, atMs: number): void {
+function finishOwnWork(m: OfficeMachine, e: PixelEvent, atMs: number, outcome: TaskHistoryEntry['outcome'] = 'done'): void {
   const caller = callerOf(m, e);
-  if (!busyInOtherSession(caller, e)) finish(caller, 'done', atMs);
+  if (!busyInOtherSession(caller, e)) finish(caller, outcome, atMs);
 }
 
-/** Main-agent turn end. An async subagent may still run (Stop can precede SubagentStop), so subagents are left alone. */
+/**
+ * Main-agent turn end. An async subagent may still run (Stop can precede SubagentStop), so subagents are left alone.
+ * agy's Stop says how its run ended; only a finished one brings the controller over.
+ */
 function onStop(m: OfficeMachine, e: PixelEvent, atMs: number): void {
   const caller = callerOf(m, e);
+  const outcome = e.antigravity?.outcome ?? 'done';
   reconcileJobs(m, caller.instanceId, e, atMs);
-  finishOwnWork(m, e, atMs);
+  finishOwnWork(m, e, atMs, outcome);
   // Every session's stop counts, busy elsewhere or not: that session now waits on the player. A Stop that lists
   // background work still running only pauses the task until that work reports back, so it brings nobody over.
   const wholeTaskDone = !e.background_task_ids?.length;
   if (e.subagent !== null || !wholeTaskDone) return;
-  call(m, caller, 'opus_stop', `${e.session_id}:${e.ts}`, atMs, TURN_DONE, e.project ?? caller.project);
-  if (caller.activity?.state !== 'waiting_user') {
+  if (outcome === 'done') call(m, caller, 'opus_stop', `${e.session_id}:${e.ts}`, atMs, TURN_DONE, e.project ?? caller.project);
+  if (!waitsForSameTool(caller, e)) {
     busy(caller, 'waiting_user', e, atMs, TIMEOUT_MS.awaitingReply, { task: REPLY, calledTool: false });
     caller.activity!.toolName = null;
   }
@@ -471,21 +501,107 @@ const HANDLERS: Readonly<Record<string, (m: OfficeMachine, e: PixelEvent, atMs: 
   Activity: onActivity,
 };
 
-/** Any event of a session keeps it active and names its project; its SessionEnd ends it. */
-function trackSession(m: OfficeMachine, e: PixelEvent, atMs: number): void {
+// ---- agy's own hook (plan G3) ----
+
+/**
+ * agy started by Claude's `agy -p`: Claude's Bash events start and finish the Gemini creature's work, so agy's events
+ * only show the step it is on, on the card and the desk monitor, while that work runs.
+ */
+function showAgyStep(m: OfficeMachine, e: PixelEvent): void {
+  if (e.detected_model !== 'neon' && e.detected_model !== 'hydrogen') return;
+  const activity = fixed(m, e.detected_model).activity;
+  if (activity === null || e.event === 'Stop') return;
+  activity.step = taskOf(e);
+  activity.toolName = e.tool_name ?? activity.toolName;
+}
+
+/** agy working on its own: its first model call of a turn and each tool call keep `c` busy on that step. */
+function agyWorks(c: CreatureRuntime, e: PixelEvent, atMs: number): void {
+  const isBash = e.tool_name !== null && BASH_TOOLS.has(e.tool_name);
+  if (!heldByOtherSession(c, e)) busy(c, e.is_verify === true ? 'verifying' : 'working', e, atMs, toolTimeout(c, isBash));
+}
+
+/**
+ * Who started an agy, read from its own line, never from the office's current controller: the office's model switch
+ * (the controller), Claude Code's `agy -p`, or the user. The controller wins: an office started from inside Claude Code
+ * passes CLAUDECODE on to the agy it launches.
+ */
+const agyRole = (agy: PixelAgy): 'controller' | 'claude' | 'own' => (agy.controller ? 'controller' : agy.from_claude ? 'claude' : 'own');
+
+type AgySeat = ReturnType<typeof agyRole>;
+
+/**
+ * The seat an agy line goes to. A controller-marked conversation that first shows up while the controller seat works
+ * (not waits) for another agy conversation that was heard from within NESTED_AGY_WINDOW_MS is an `agy -p` the
+ * controller runs itself: it is the user's own agy from then on, so its Stop never ends the controller's turn. Decided
+ * from the lines in order, so a replay decides the same.
+ */
+function agySeat(m: OfficeMachine, e: PixelEvent, agy: PixelAgy, atMs: number): AgySeat {
+  const role = agyRole(agy);
+  if (role !== 'controller' || e.session_id === null) return role;
+  if (m.nestedAgy.has(e.session_id)) return 'own';
+  const seat = fixed(m, 'opus').activity;
+  const nested =
+    seat !== null && seat.fromAgy && seat.state !== 'waiting_user' && seat.sessionId !== null && seat.sessionId !== e.session_id && atMs - seat.startedAtMs < NESTED_AGY_WINDOW_MS;
+  if (!nested) return 'controller';
+  m.nestedAgy.add(e.session_id);
+  if (m.nestedAgy.size > STOPPED_SESSIONS_REMEMBERED) m.nestedAgy.delete(m.nestedAgy.values().next().value!);
+  return 'own';
+}
+
+/**
+ * Who an agy event is about. The controller: the controller seat, whose Stop is the main agent's. Started by Claude:
+ * only the step of Claude's delegate. Otherwise the user's own agy: Hydrogen for a Hydrogen model, else Neon, finishing
+ * like a delegate, and never over work another session (Claude's delegate call, another agy conversation) gave it. A
+ * subagent's tool events carry its root conversation, so they stay with the same creature.
+ */
+function onAgyEvent(m: OfficeMachine, e: PixelEvent, agy: PixelAgy, role: AgySeat, atMs: number): void {
+  if (role === 'controller') return e.event === 'Stop' ? onStop(m, e, atMs) : agyWorks(fixed(m, 'opus'), e, atMs);
+  if (role === 'claude') return showAgyStep(m, e);
+  const model = e.detected_model === 'hydrogen' ? 'hydrogen' : 'neon';
+  const c = fixed(m, model);
+  if (e.event !== 'Stop') {
+    if (!busyInOtherSession(c, e)) agyWorks(c, e, atMs);
+  } else if (c.activity?.sessionId === e.session_id) finishDelegate(m, model, agy.outcome ?? 'done', atMs, `agy:${e.session_id}:${e.ts}`);
+}
+
+/**
+ * Any event of a session keeps it active and names its project. Its SessionEnd ends it, and so does the Stop of the
+ * user's own agy (`endsAtStop`): each `agy -p` run is a new conversation that never sends SessionEnd, and a later event
+ * of it adds it back. The controller's Stop does not: the controller seat now waits on that conversation.
+ */
+function trackSession(m: OfficeMachine, e: PixelEvent, atMs: number, endsAtStop = false): void {
   if (e.session_id === null) return;
   const known = m.sessions.get(e.session_id);
-  if (e.event === 'SessionEnd') m.sessions.delete(e.session_id);
+  if (e.event === 'SessionEnd' || (endsAtStop && e.event === 'Stop')) m.sessions.delete(e.session_id);
   else m.sessions.set(e.session_id, { project: e.project ?? known?.project ?? null, lastEventMs: Math.max(atMs, known?.lastEventMs ?? atMs) });
 }
 
 /** Applies one events.jsonl line at its own time. Unknown event names change nothing but `seq`. */
 export function applyPixelEvent(m: OfficeMachine, e: PixelEvent): void {
   const atMs = Date.parse(e.ts);
-  if (Object.hasOwn(HANDLERS, e.event) && !isLateForStoppedSubagent(m, e)) HANDLERS[e.event](m, e, atMs);
+  const seat = e.antigravity && agySeat(m, e, e.antigravity, atMs);
+  if (e.antigravity && seat) onAgyEvent(m, e, e.antigravity, seat, atMs);
+  else if (Object.hasOwn(HANDLERS, e.event) && !isLateForStoppedSubagent(m, e)) HANDLERS[e.event](m, e, atMs);
   trackStoppedSession(m, e);
-  trackSession(m, e, atMs);
+  // The agy that Claude started belongs to Claude's session, which already lists its project.
+  if (seat !== 'claude') trackSession(m, e, atMs, seat === 'own');
   m.seq++;
+}
+
+/**
+ * Koru's wait raised by agy once Claude Code is in control goes, with no history entry and no call: agy has no
+ * SessionEnd, so nothing else would end it. A Claude turn's wait stays for Claude's own reply or SessionEnd, and agy's
+ * work takes the seat from it anyway. Run after a switch and after the startup replay. One case still differs after a
+ * restart: an agy wait raised while Claude Code was already in control stays until something else replaces it in the
+ * running office, but a restart drops it. Returns whether anything changed.
+ */
+export function releaseStaleWait(m: OfficeMachine): boolean {
+  const activity = fixed(m, 'opus').activity;
+  if (activity?.state !== 'waiting_user' || !activity.fromAgy || m.controller !== 'claude') return false;
+  fixed(m, 'opus').activity = null;
+  m.seq++;
+  return true;
 }
 
 /** Ends every job and busy state whose deadline has passed. Returns whether anything changed. */
@@ -525,9 +641,13 @@ export function setGrokOutProjects(m: OfficeMachine, names: ReadonlySet<string>)
   m.seq++;
 }
 
-/** Switches the controller and recomputes every quota from `inputs` with it, so Opus's source moves in the same step. */
+/**
+ * Switches the controller and recomputes every quota from `inputs` with it, so Opus's source moves in the same step.
+ * Koru's wait from agy goes with a switch to Claude Code (releaseStaleWait).
+ */
 export function setController(m: OfficeMachine, controller: ControllerId, inputs: QuotaInputs, nowMs: number): void {
   m.controller = controller;
+  releaseStaleWait(m);
   setQuotas(m, normalizeAllQuotas(inputs, nowMs, controller), nowMs);
 }
 
@@ -544,7 +664,7 @@ function snapshotOf(c: CreatureRuntime, quota: NormalizedQuota, nowMs: number): 
     // The bubble is the waiting cue, so an exhausted quota hides it like every other activity cue.
     bubble: state === 'waiting_user' ? '!' : null,
     project: c.project,
-    task: c.activity?.task ?? null,
+    task: c.activity ? (c.activity.step ?? c.activity.task) : null,
     toolName: c.activity?.toolName ?? null,
     startedAtEpochMs: c.activity?.startedAtMs ?? null,
     history: [...c.history],

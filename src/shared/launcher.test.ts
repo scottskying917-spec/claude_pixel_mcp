@@ -105,19 +105,26 @@ describe('launcher.json', () => {
 
 describe('switchTerminalCommand', () => {
   const projectDir = 'C:\\Users\\demo\\work\\my project';
-  const agyShell = (id: string) => ['powershell.exe', '-NoLogo', '-NoExit', '-Command', `agy --model ${id} -i '讀 .ai/STATE.md（如果有 .ai/HANDOFF-agy.md 也讀），接續未完成的工作。'`];
+  /** PowerShell marks the agy as the controller for as long as it runs; wt reads `;` as its own separator, so its copy says `\;`. */
+  const agyShell = (id: string, separator = ';') => [
+    'powershell.exe',
+    '-NoLogo',
+    '-NoExit',
+    '-Command',
+    `$env:PIXEL_OFFICE_AGY_ROLE='controller'${separator} try { agy --model ${id} -i '讀 .ai/STATE.md（如果有 .ai/HANDOFF-agy.md 也讀），接續未完成的工作。' } finally { Remove-Item Env:PIXEL_OFFICE_AGY_ROLE -ErrorAction SilentlyContinue }`,
+  ];
 
   it('for an agy model opens a new wt window titled after the model, running agy with the fixed hand-off prompt', () => {
     expect(switchTerminalCommand({ projectDir, wtPath: WT, controller: 'agy:claude-opus-5-5-high' })).toEqual({
       file: WT,
-      args: ['-w', 'new', '-d', projectDir, '--title', 'agy claude-opus-5-5-high', ...agyShell('claude-opus-5-5-high')],
+      args: ['-w', 'new', '-d', projectDir, '--title', 'agy claude-opus-5-5-high', ...agyShell('claude-opus-5-5-high', '\\;')],
     });
   });
 
-  it('escapes `;` in the folder for wt, and the agy command carries none to escape', () => {
+  it('escapes `;` for wt in the folder and in the command that marks the controller', () => {
     const { args } = switchTerminalCommand({ projectDir: 'C:\\work\\switch project; demo', wtPath: WT, controller: 'agy:claude-sonnet-5-5-high' });
     expect(args[3]).toBe('C:\\work\\switch project\\; demo');
-    expect(args.slice(4)).toEqual(['--title', 'agy claude-sonnet-5-5-high', ...agyShell('claude-sonnet-5-5-high')]);
+    expect(args.slice(4)).toEqual(['--title', 'agy claude-sonnet-5-5-high', ...agyShell('claude-sonnet-5-5-high', '\\;')]);
   });
 
   it('without wt, starts a titled console window; the folder goes only to cwd', () => {
@@ -134,7 +141,7 @@ describe('switchTerminalCommand', () => {
 
   it('never lets the claude stand-in replace agy', () => {
     const { args } = switchTerminalCommand({ projectDir, wtPath: null, controller: 'agy:claude-opus-5-5-high', claudeCommand: 'echo hi' });
-    expect(args.at(-1)).toMatch(/^agy --model claude-opus-5-5-high -i '/);
+    expect(args.at(-1)).toMatch(/^\$env:PIXEL_OFFICE_AGY_ROLE='controller'; try \{ agy --model claude-opus-5-5-high -i '/);
   });
 });
 
@@ -177,9 +184,9 @@ describe('switchTerminalCommand with a launch choice (12/8)', () => {
   const command = (controller: ControllerId, launch: SwitchLaunchChoice, wtPath: string | null = WT, claudeCommand?: string) =>
     switchTerminalCommand({ projectDir, wtPath, controller, claudeCommand, launch }).args.at(-1);
 
-  it('resumes an agy conversation by id, with no hand-off prompt, in wt and without it', () => {
-    for (const wtPath of [WT, null]) {
-      expect(command('agy:gemini-4-neon-high', { kind: 'resume', id: ID }, wtPath)).toBe(`agy --model gemini-4-neon-high --conversation ${ID}`);
+  it('resumes an agy conversation by id, marked as the controller, with no hand-off prompt, in wt and without it', () => {
+    for (const [wtPath, separator] of [[WT, '\\;'], [null, ';']] as const) {
+      expect(command('agy:gemini-4-neon-high', { kind: 'resume', id: ID }, wtPath)).toBe(`$env:PIXEL_OFFICE_AGY_ROLE='controller'${separator} try { agy --model gemini-4-neon-high --conversation ${ID} } finally { Remove-Item Env:PIXEL_OFFICE_AGY_ROLE -ErrorAction SilentlyContinue }`);
     }
   });
 
@@ -212,7 +219,7 @@ describe('switchTerminalCommand with a launch choice (12/8)', () => {
     expect(switchLaunchPlan({ ...base, controller: 'claude', env: {}, launch: { kind: 'resume', id: ID } }).args.at(-1)).toBe(`claude --resume ${ID}`);
     const env = { PIXEL_OFFICE_DATA_DIR: 'C:\\data', PIXEL_OFFICE_TERMINAL: 'C:\\fake.js', PATH: 'C:\\Apps\\WindowsApps' };
     const plan = switchLaunchPlan({ ...base, controller: 'agy:gemini-4-carbon-high', env, launch: { kind: 'resume', id: ID } });
-    expect(JSON.parse(plan.args[1]).args.at(-1)).toBe(`agy --model gemini-4-carbon-high --conversation ${ID}`);
+    expect(JSON.parse(plan.args[1]).args.at(-1)).toBe(`$env:PIXEL_OFFICE_AGY_ROLE='controller'\\; try { agy --model gemini-4-carbon-high --conversation ${ID} } finally { Remove-Item Env:PIXEL_OFFICE_AGY_ROLE -ErrorAction SilentlyContinue }`);
   });
 });
 

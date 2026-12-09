@@ -22,6 +22,19 @@ describe('plainPhrase', () => {
     ['Agent', '指派子代理'],
     ['Task', '指派子代理'],
     ['AskUserQuestion', '等你回覆'],
+    // agy's tools (.ai/agy-hook-measurement.md), with the older names it may still send.
+    ['read_file', '讀檔案'],
+    ['view_file', '讀檔案'],
+    ['edit_file', '修改檔案'],
+    ['write_file', '修改檔案'],
+    ['write_to_file', '修改檔案'],
+    ['replace_file_content', '修改檔案'],
+    ['run_command', '執行指令'],
+    ['search_web', '查資料'],
+    ['invoke_subagent', '指派子代理'],
+    ['define_subagent', '指派子代理'],
+    ['manage_subagents', '指派子代理'],
+    ['ask_question', '等你回覆'],
   ])('names a %s call as %s, before and after it runs', (tool_name, phrase) => {
     expect(plainPhrase(fields({ event: 'PreToolUse', tool_name }))).toBe(phrase);
     expect(plainPhrase(fields({ event: 'PostToolUse', tool_name }))).toBe(phrase);
@@ -33,7 +46,7 @@ describe('plainPhrase', () => {
     expect(plainPhrase(fields({ tool_name: 'Skill' }))).toBe('執行技能');
   });
 
-  it.each(['mcp__github__create_issue', 'TaskCreate', 'constructor', 'toString', '__proto__'])('calls the unknown tool %s only 使用工具', (tool_name) => {
+  it.each(['mcp__github__create_issue', 'mcp_github_create_issue', 'manage_task', 'TaskCreate', 'constructor', 'toString', '__proto__'])('calls the unknown tool %s only 使用工具', (tool_name) => {
     expect(plainPhrase(fields({ tool_name }))).toBe('使用工具');
   });
 
@@ -48,6 +61,7 @@ describe('plainPhrase', () => {
     ['Stop', '回合結束'],
     ['SessionStart', '開始工作階段'],
     ['SessionEnd', '結束工作階段'],
+    ['PreInvocation', '思考中'],
   ])('names %s as %s', (event, phrase) => {
     expect(plainPhrase(fields({ event, tool_name: 'Bash' }))).toBe(phrase);
   });
