@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { APP_NAME, DATA_SOURCE_IDS, defaultUserDataDir, displayPath, expandHome, resolveDataPaths } from './data-paths.ts';
+import { APP_NAME, APP_USER_MODEL_ID, DATA_SOURCE_IDS, appUserModelId, defaultUserDataDir, displayPath, expandHome, resolveDataPaths } from './data-paths.ts';
 
 const home = join(sep, 'home', 'someone');
 const userData = join(home, 'app-data', 'pixel-office');
@@ -61,6 +61,16 @@ describe('defaultUserDataDir', () => {
     expect(defaultUserDataDir('darwin', { XDG_CONFIG_HOME: join(home, 'x') }, home)).toBe(join(home, 'Library', 'Application Support', APP_NAME));
     expect(defaultUserDataDir('linux', { XDG_CONFIG_HOME: join(home, 'x') }, home)).toBe(join(home, 'x', APP_NAME));
     expect(defaultUserDataDir('linux', {}, home)).toBe(join(home, '.config', APP_NAME));
+  });
+});
+
+describe('appUserModelId', () => {
+  it("is the installer's appId only for the installed app; `electron .` never claims it", () => {
+    const appId = /^appId:\s*(\S+)\s*$/m.exec(readFileSync(resolve('electron-builder.yml'), 'utf8'))?.[1];
+    expect(appUserModelId(true)).toBe(APP_USER_MODEL_ID);
+    expect(appId).toBe(APP_USER_MODEL_ID);
+    expect(appUserModelId(false)).not.toBe(APP_USER_MODEL_ID);
+    expect(appUserModelId(false)).toBe(`${APP_USER_MODEL_ID}.dev`);
   });
 });
 

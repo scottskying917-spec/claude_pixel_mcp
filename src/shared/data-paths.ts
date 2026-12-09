@@ -5,8 +5,16 @@ import { RULES_FILE_NAME } from './workflow.ts';
 /** `package.json`'s `name`, which Electron uses for the `userData` folder (there is no `productName`). */
 export const APP_NAME = 'claude-pixel-office';
 
-/** The Windows AppUserModelID toasts carry (M3 D6). package.json has no build appId; M6's packaging reuses this one. */
+/** The installed app's Windows AppUserModelID (M3 D6), equal to electron-builder.yml's appId; `electron .` uses `appUserModelId(false)`. */
 export const APP_USER_MODEL_ID = 'com.claude-pixel-office.app';
+
+/**
+ * The id a run sets: the installed app's, or a separate one for `electron .`. The first toast a run shows makes
+ * Electron add a Start Menu shortcut tying the id to its own exe, and Windows sends a toast click to the shortcut
+ * that carries the id. A development run under the installed app's id once left an `Electron` shortcut that sent
+ * every click on the installed office's toasts to node_modules' bare electron.exe (12/9).
+ */
+export const appUserModelId = (packaged: boolean): string => (packaged ? APP_USER_MODEL_ID : `${APP_USER_MODEL_ID}.dev`);
 
 /**
  * Electron's default `app.getPath('userData')`, for code that runs outside Electron (the hook script):

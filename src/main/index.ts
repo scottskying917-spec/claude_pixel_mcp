@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { cabinetSpec } from '../shared/cabinet.ts';
 import { recordHookFromStdin } from '../hook/record-hook.ts';
-import { APP_USER_MODEL_ID, defaultUserDataDir, displayPath, resolveDataPaths } from '../shared/data-paths.ts';
+import { appUserModelId, defaultUserDataDir, displayPath, resolveDataPaths } from '../shared/data-paths.ts';
 import { packagedHookSnippet } from '../shared/hook-snippet.ts';
 import { idleArgs } from '../shared/idle-settings.ts';
 import { redactHome } from '../shared/redact.ts';
@@ -477,8 +477,9 @@ function writeHookSnippet(): void {
   }
 }
 
-// Toasts carry the app's id (D6), and the find-me sound plays before the player has clicked the window (D7).
-app.setAppUserModelId(APP_USER_MODEL_ID);
+// Toasts carry the app's id (D6), a development run's its own, and the find-me sound plays before the player has
+// clicked the window (D7).
+app.setAppUserModelId(appUserModelId(app.isPackaged));
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 const fatal = checkDataDir(dataDir, HOME, diskReader);
