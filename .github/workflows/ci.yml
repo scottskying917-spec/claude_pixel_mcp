@@ -1,5 +1,5 @@
-# Every push and pull request builds and tests the office on both platforms it is worked on:
-# Windows with Node 26, as the owner runs it at home, and Linux with Node 22, as a Claude Code cloud session runs it.
+# Every push and pull request builds and tests the office on both platforms it is worked on: Windows, as the owner runs
+# it at home, and Linux, as a Claude Code cloud session runs it. Both use the Node (and so the npm) in .node-version.
 name: CI
 
 on:
@@ -15,22 +15,18 @@ permissions:
 
 jobs:
   test:
-    name: ${{ matrix.os }} / Node ${{ matrix.node }}
+    name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            node: 26
-          - os: ubuntu-latest
-            node: 22
+        os: [windows-latest, ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node }}
+          node-version-file: .node-version
           cache: npm
       # npm ci installs the lockfile as it is and never rewrites it.
       - run: npm ci --no-audit --no-fund

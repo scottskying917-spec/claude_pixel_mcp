@@ -46,7 +46,7 @@ M1～M6 已完成；0.2.0 加上雙擊直接開上次的專案、點專案名稱
 5. 之後每個功能都用 verify skill 證明完成，再交給 Neon 審查。
 
 ## Run it
-需要：Windows 10／11、Node.js 26（腳本直接用 `node` 執行 `.ts` 檔；開發時用 v26.12）、Windows Terminal，以及已登入的 Claude Code。agy 和 Grok 只有分工板選到它們時才需要。
+需要：Windows 10／11、Node.js 26（腳本直接用 `node` 執行 `.ts` 檔；版本寫在 `.node-version`，目前是 26.12.1，附 npm 11.20.0）、Windows Terminal，以及已登入的 Claude Code。agy 和 Grok 只有分工板選到它們時才需要。
 
 ```sh
 npm install
@@ -58,8 +58,8 @@ npm run e2e      # 建置後跑 Playwright 端對端測試
 `npm run launch -- --project <資料夾>` 指定專案資料夾。上次的資料夾記在 Electron userData 的 `launcher.json`，沒給 `--project` 時就開它，只有第一次（或那個資料夾不見了）才會跳出選資料夾的對話框。
 
 ## 在 Linux 上開發（Claude Code 雲端）
-出門在外時，可以用 Claude Code 的雲端 session 繼續開發。雲端是 Linux、Node 22，以 root 執行，沒有螢幕。
-- **開 session 時自動準備**：`.claude/hooks/session-start.ts` 會用 `npm ci` 裝依賴（不改寫 `package-lock.json`）、先下載 Electron、把這個 repo 的 commit 身分設成 GitHub noreply（隱私掃描只接受這種），並在 root 底下關掉 Chromium 的 sandbox。不在雲端時（例如你的 Windows），它什麼都不做就結束。
+出門在外時，可以用 Claude Code 的雲端 session 繼續開發。雲端是 Linux，以 root 執行，沒有螢幕；Node 和 npm 的版本照 `.node-version`，和你的 Windows 相同。
+- **開 session 時自動準備**：`.claude/hooks/session-start.ts` 會從 nodejs.org 下載 `.node-version` 寫的 Node（核對官方的 SHA-256），用它附的 npm 執行 `npm ci` 裝依賴（不改寫 `package-lock.json`）、先下載 Electron、把這個 repo 的 commit 身分設成 GitHub noreply（隱私掃描只接受這種），並在 root 底下關掉 Chromium 的 sandbox。不在雲端時（例如你的 Windows），它什麼都不做就結束。
 - **沒有螢幕**：會開 Electron 的指令前面加 `xvfb-run -a`：
   ```sh
   npm test
@@ -72,7 +72,8 @@ npm run e2e      # 建置後跑 Playwright 端對端測試
 - 換地方之前先 commit 並 push，到了先 pull。雲端做的修改在 `claude/...` 分支，回家後合併進來再 `npm install`。
 - `.ai/STATE.md` 和 `.ai/plan.md` 不進 git，換地方時要另外帶過去（例如貼給雲端的 Claude）。
 - 測試在兩個平台都要過。路徑格式只有一個平台成立的測試（例如 `C:\`、反斜線），在另一個平台會標成略過，不算失敗。
-- CI（`.github/workflows/ci.yml`）每次 push 都在 Windows（Node 26）和 Linux（Node 22）跑單元測試和端對端測試，Windows 另外打包並測安裝版。
+- CI（`.github/workflows/ci.yml`）每次 push 都在 Windows 和 Linux 跑單元測試和端對端測試，Windows 另外打包並測安裝版。兩邊都用 `.node-version` 的 Node。
+- 你在 Windows 升級 Node 時，把新版本號寫進 `.node-version`，雲端和 CI 就會跟著換，兩邊的 npm 也就一致（`package-lock.json` 不會被另一邊改寫）。
 
 ## 安裝版（Windows）
 ```sh
