@@ -200,6 +200,7 @@ describe('dumpState modelMenu', () => {
       selectedRow: 'new',
       busy: false,
       error: null,
+      setupSelected: false,
       helpSelected: false,
     };
     world.modelMenu = structuredClone(menu);
@@ -208,6 +209,16 @@ describe('dumpState modelMenu', () => {
     dump.modelMenu!.models[0].efforts.push('max');
     dump.modelMenu!.rows.push('resume-picker');
     expect(world.modelMenu).toEqual(menu);
+  });
+
+  it('reports the setup window (12/9 第 1 點) as a copy, null while closed', () => {
+    const world = createWorld(office);
+    expect(dumpState(world).setup).toBeNull();
+    world.setup = { step: 'items', available: true, row: 'hooks', items: [{ id: 'hooks', status: 'missing', checked: true, installable: true, removable: false }], op: null, files: [], changed: [], backups: [], errors: [], error: null };
+    const dump = dumpState(world);
+    expect(dump.setup).toEqual(world.setup);
+    dump.setup!.items[0].checked = false;
+    expect(world.setup.items[0].checked).toBe(true);
   });
 });
 

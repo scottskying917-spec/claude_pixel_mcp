@@ -35,15 +35,18 @@ describe('manualChapters', () => {
     for (const id of MODEL_IDS) expect(text).toContain(`Test${id}`);
   });
 
-  it('covers the keys, the mouse, both hook snippets and where they go', () => {
+  it('covers the keys, the mouse, the one-click setup, both hook snippets and where they go', () => {
     const byId = new Map(manualChapters(realName).map((c) => [c.id, c.body]));
     expect(byId.get('walking')).toMatch(/方向鍵[\s\S]*滑鼠左鍵/);
     expect(byId.get('objects')).toMatch(/按 M/);
     const setup = byId.get('setup')!;
-    for (const part of ['%APPDATA%\\claude-pixel-office\\hook-snippet.json', '~/.claude/settings.json', '%APPDATA%\\claude-pixel-office\\agy-hook-snippet.json', '~/.gemini/config/hooks.json', '"pixel-office"', 'npm run -s hook-snippet -- --agy']) {
+    for (const part of ['%APPDATA%\\claude-pixel-office\\hook-snippet.json', '~/.claude/settings.json', 'agy-hook-snippet.json', '~/.gemini/config/hooks.json', '"pixel-office"', 'npm run -s hook-snippet -- --agy']) {
       expect(setup).toContain(part);
     }
-    expect(setup).toContain('辦公室不會自己去改 Claude Code 或 agy 的設定檔');
+    for (const part of ['一鍵設定', '寫入勾選的項目', '再按一次 Enter 才會寫入', '.pixel-office-backup-', '包起來', '以後再說', '全部拿掉', '按 M']) expect(setup).toContain(part);
+    const faq = byId.get('faq')!;
+    expect(faq).toContain('移除時會問你要不要一起拿掉');
+    expect(faq).toContain('辦公室不會自己去改');
   });
 
   it('is written for the person using the office: no internal names, source paths or full paths', () => {

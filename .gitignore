@@ -7,5 +7,6 @@ test-results/
 playwright-report/
 .claude/settings.local.json
 release/
-build-resources/
+build-resources/*
+!build-resources/installer.nsh
 .privacy-denylist.txt

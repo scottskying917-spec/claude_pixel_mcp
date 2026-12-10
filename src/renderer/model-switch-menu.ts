@@ -3,7 +3,8 @@
  * focus or the mouse, so the scene's single keydown handler feeds it every key while it is open.
  * All text goes in with `textContent`: labels, warnings and errors come from the main process.
  * Two steps since 12/8: Enter on a model asks for its conversations; Enter on one of those opens the terminal.
- * Below the models, 「使用說明」 (12/9 第 5 點) closes the menu and hands over to the manual.
+ * Below the models, 「一鍵設定」 (12/9 第 1 點) and 「使用說明」 (12/9 第 5 點) close the menu and hand over to the setup
+ * window or the manual.
  * One row per model since 12/9 (第 2 點): ←→ picks the row's effort, and each row keeps its own while the menu is open.
  */
 import { effortLabel } from '../shared/model-switch.ts';
@@ -17,17 +18,19 @@ export type MenuApi = Pick<Window['pixelApi'], 'listModelOptions' | 'listConvers
 export const MENU_TEXT = {
   title: '切換主控',
   about: '選一個模型，開新的終端機接手目前的工作',
+  setup: '一鍵設定',
   help: '使用說明',
   loading: '讀取模型清單…',
   rescanning: '重新掃描模型…',
   modelHint: '↑↓ 選擇 · ←→ 強度 · Enter 下一步 · Esc 關閉',
+  setupHint: '↑↓ 選擇 · Enter 打開一鍵設定 · Esc 關閉',
   helpHint: '↑↓ 選擇 · Enter 打開使用說明 · Esc 關閉',
   above: (n: number) => `▲ 上面還有 ${n} 個`,
   below: (n: number) => `▼ 下面還有 ${n} 個`,
 } as const;
 
 /**
- * At most this many of the model step's rows, 「使用說明」 included, show at once: with the heading, a warning, an error,
+ * At most this many of the model step's rows, 「一鍵設定」 and 「使用說明」 included, show at once: with the heading, a warning, an error,
  * the two 還有 lines and the hint, the menu still ends inside the window. The rest scroll with the cursor.
  */
 export const MENU_VISIBLE_ROWS = 11;
@@ -40,7 +43,7 @@ export function rowWindow(index: number, count: number, visible = MENU_VISIBLE_R
 }
 
 /**
- * The model step: main's rows, the row under the cursor (`index`, one past the rows on 「使用說明」), and each row's
+ * The model step: main's rows, the row under the cursor (`index`, past the rows on 「一鍵設定」 then 「使用說明」), and each row's
  * effort now (`efforts[i]` indexes `rows[i].efforts`). The conversation step keeps it whole for Escape.
  */
 export interface ModelStep {
@@ -139,10 +142,14 @@ function startIndex(data: ModelSwitchMenuData): number {
   return Math.max(0, at((r) => r.current));
 }
 
-/** The model step's cursor is on 「使用說明」, the row after the models. */
-const onHelpRow = (s: ModelStep) => s.index === s.data.rows.length;
+/** The rows after the models, in order: each closes the menu and hands over to its window. */
+const EXTRA_ROWS = ['setup', 'help'] as const;
+type ExtraRow = (typeof EXTRA_ROWS)[number];
 
-/** What Enter on the model step starts: the cursor's row at its effort now; null on 「使用說明」. */
+/** The extra row under the model step's cursor, or null on a model. */
+const extraRowOf = (s: ModelStep): ExtraRow | null => EXTRA_ROWS[s.index - s.data.rows.length] ?? null;
+
+/** What Enter on the model step starts: the cursor's row at its effort now; null on an extra row. */
 export const chosenModel = (s: ModelStep): ModelRowEffort | null => s.data.rows[s.index]?.efforts[s.efforts[s.index]] ?? null;
 
 /** `index` moved one row up or down `count` rows, wrapping around. */
@@ -169,9 +176,9 @@ function onKey(state: MenuState, action: MenuAction, request: number): MenuState
   }
   if (action === 'back') return { kind: 'closed' };
   if (state.kind !== 'ready') return state;
-  if (action === 'confirm') return onHelpRow(state) ? { kind: 'closed' } : { kind: 'loading-conversations', ...modelStep(state), request };
+  if (action === 'confirm') return extraRowOf(state) !== null ? { kind: 'closed' } : { kind: 'loading-conversations', ...modelStep(state), request };
   if (action === 'left' || action === 'right') return changeEffort(state, action);
-  return { ...state, index: step(state.index, action, state.data.rows.length + 1) };
+  return { ...state, index: step(state.index, action, state.data.rows.length + EXTRA_ROWS.length) };
 }
 
 function dumpMenu(state: MenuState): ModelMenuDump {
@@ -192,26 +199,32 @@ function dumpMenu(state: MenuState): ModelMenuDump {
     selectedRow: conv ? conv.conv.rows[conv.row].key : null,
     busy: state.kind === 'busy',
     error: state.kind === 'failed' || state.kind === 'ready' || state.kind === 'conversations' ? state.error : null,
-    helpSelected: shown !== null && onHelpRow(shown),
+    setupSelected: shown !== null && extraRowOf(shown) === 'setup',
+    helpSelected: shown !== null && extraRowOf(shown) === 'help',
   };
 }
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** Runs the menu over the IPC; `show` gets every new state, and `openHelp` runs once Enter on 「使用說明」 closed the menu. */
+/**
+ * Runs the menu over the IPC; `show` gets every new state, and `openSetup` or `openHelp` runs once Enter on
+ * 「一鍵設定」 or 「使用說明」 closed the menu.
+ */
 export class ModelSwitchMenu {
   private readonly api: MenuApi;
   private readonly show: (state: MenuState) => void;
+  private readonly openSetup: () => void;
   private readonly openHelp: () => void;
   private state: MenuState = { kind: 'closed' };
   private opens = 0;
   /** Numbers each conversation list asked for, so only the latest reply lands. */
   private requests = 0;
 
-  constructor(api: MenuApi, show: (state: MenuState) => void, openHelp: () => void) {
+  constructor(api: MenuApi, show: (state: MenuState) => void, openHelp: () => void, openSetup: () => void) {
     this.api = api;
     this.show = show;
     this.openHelp = openHelp;
+    this.openSetup = openSetup;
   }
 
   get isOpen(): boolean {
@@ -243,10 +256,12 @@ export class ModelSwitchMenu {
     const before = this.state;
     this.dispatch({ type: 'key', action, request: this.requests + 1 });
     const now = this.state;
-    // A conversation step always has a model under the cursor: Enter on 「使用說明」 closes the menu instead.
+    // A conversation step always has a model under the cursor: Enter on an extra row closes the menu instead.
     const chosen = now.kind === 'closed' || now.kind === 'loading' || now.kind === 'failed' ? null : chosenModel(now);
     if (before.kind === 'ready' && now.kind === 'loading-conversations' && chosen) this.listConversations(chosen, ++this.requests);
-    if (before.kind === 'ready' && onHelpRow(before) && action === 'confirm') this.openHelp();
+    const extra = before.kind === 'ready' && action === 'confirm' ? extraRowOf(before) : null;
+    if (extra === 'setup') this.openSetup();
+    if (extra === 'help') this.openHelp();
     if (before.kind === 'conversations' && now.kind === 'busy' && chosen) this.switchTo(chosen, now.conv.rows[now.row].choice);
   }
 
@@ -309,7 +324,7 @@ export function menuLines(state: MenuState): MenuLine[] {
   if (state.kind !== 'ready') return [...heading, project, ...conversationLines(state)];
   const error = state.error;
   const row = (i: number, label: string): MenuLine => ({ role: i === index ? 'selected' : 'option', text: `${i === index ? '▶' : ' '} ${label}` });
-  const rows = [...data.rows.map((_, i) => row(i, modelRowText(data, i, state.efforts[i], i === index))), row(data.rows.length, MENU_TEXT.help)];
+  const rows = [...data.rows.map((_, i) => row(i, modelRowText(data, i, state.efforts[i], i === index))), ...EXTRA_ROWS.map((r, i) => row(data.rows.length + i, MENU_TEXT[r]))];
   const { from, to } = rowWindow(index, rows.length);
   const more = (n: number, text: (n: number) => string): MenuLine[] => (n > 0 ? [{ role: 'info', text: text(n) }] : []);
   return [
@@ -320,7 +335,7 @@ export function menuLines(state: MenuState): MenuLine[] {
     ...more(rows.length - to, MENU_TEXT.below),
     ...(data.warning === null ? [] : [{ role: 'warning', text: data.warning } as const]),
     ...(error === null ? [] : [{ role: 'error', text: error } as const]),
-    { role: 'hint', text: onHelpRow(state) ? MENU_TEXT.helpHint : MENU_TEXT.modelHint },
+    { role: 'hint', text: { setup: MENU_TEXT.setupHint, help: MENU_TEXT.helpHint, none: MENU_TEXT.modelHint }[extraRowOf(state) ?? 'none'] },
   ];
 }
 

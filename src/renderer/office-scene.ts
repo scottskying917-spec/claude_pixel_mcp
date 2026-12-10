@@ -16,6 +16,7 @@ import { headsBackForNewWork, speechOf, type SeenActivity } from './find-me.ts';
 import type { InspectPopup } from './inspect-popup.ts';
 import { parseManifest } from '../shared/manifest.ts';
 import { hasModifier, isConfirm, opensMenu, type KeyInput, type ModelSwitchMenu } from './model-switch-menu.ts';
+import type { SetupWindow } from './setup-window.ts';
 import { creatureBadge, projectLabel } from './visuals.ts';
 import { opensBoard, type WorkflowBoard } from './workflow-board.ts';
 
@@ -24,7 +25,7 @@ const KEY_FACING: Readonly<Record<string, Facing>> = { ArrowDown: 'down', ArrowL
 
 const cssColor = (color: number) => `#${color.toString(16).padStart(6, '0')}`;
 
-/** The model switch menu, the log, the file cabinet and the workflow board: only one is ever open, and an open one takes every key. */
+/** The model switch menu, the log, the file cabinet, the workflow board and the setup window: only one is ever open, and an open one takes every key. */
 interface SceneWindow {
   readonly isOpen: boolean;
   open(): void;
@@ -102,6 +103,8 @@ export interface OfficeSceneParts {
   log: FindMeLogView;
   cabinet: FileCabinet;
   board: WorkflowBoard;
+  /** One-click setup (12/9 第 1 點): opened by main's say-so at start, or from the model menu. */
+  setup: SetupWindow;
   /** Started by 「AI 找我」 pushes; the scene walks them every frame. */
   visits: Visits;
   /** When idle creatures doze or head for the pantry (M4 D5), and the dice they roll. */
@@ -128,6 +131,7 @@ export class OfficeScene extends Phaser.Scene {
   private readonly log: FindMeLogView;
   private readonly cabinet: FileCabinet;
   private readonly board: WorkflowBoard;
+  private readonly setup: SetupWindow;
   private readonly windows: readonly SceneWindow[];
   private readonly visits: Visits;
   private readonly idle: IdleSettings;
@@ -153,7 +157,7 @@ export class OfficeScene extends Phaser.Scene {
    */
   private readonly seenKeys = new WeakSet<KeyboardEvent>();
 
-  constructor({ office, world, popup, menu, log, cabinet, board, visits, idle, names, labelLayer, speechLayer, onReady, onUpdateBox }: OfficeSceneParts) {
+  constructor({ office, world, popup, menu, log, cabinet, board, setup, visits, idle, names, labelLayer, speechLayer, onReady, onUpdateBox }: OfficeSceneParts) {
     super('office');
     this.office = office;
     this.world = world;
@@ -162,7 +166,8 @@ export class OfficeScene extends Phaser.Scene {
     this.log = log;
     this.cabinet = cabinet;
     this.board = board;
-    this.windows = [menu, log, cabinet, board];
+    this.setup = setup;
+    this.windows = [menu, log, cabinet, board, setup];
     this.visits = visits;
     this.idle = idle;
     this.rng = idleRng(idle);
@@ -319,6 +324,13 @@ export class OfficeScene extends Phaser.Scene {
     if (this.openOne()) return;
     this.dropInput();
     this.board.open(true);
+  }
+
+  /** Opens the setup window (main asked at start), unless a window is open. */
+  openSetup(): void {
+    if (this.openOne()) return;
+    this.dropInput();
+    this.setup.open();
   }
 
   /** A held arrow or a click walk must not walk on once the window closes, and the inspect card must not sit under it. */

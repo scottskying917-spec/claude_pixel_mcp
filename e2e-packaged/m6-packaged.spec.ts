@@ -1,12 +1,13 @@
 import { listPackage } from '@electron/asar';
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { postToolUse } from '../fixtures/hook-payloads.ts';
-import { HOOK_EVENTS, packagedAgyHookSnippet } from '../src/shared/hook-snippet.ts';
+import { HOOK_EVENTS, packagedAgyHookSnippet, packagedHookSnippet } from '../src/shared/hook-snippet.ts';
 import { findWindowsTerminal, switchTerminalCommand } from '../src/shared/launcher.ts';
+import { findGitBash, statuslineCommand } from '../src/shared/statusline.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const UNPACKED = join(ROOT, 'release', 'win-unpacked');
@@ -210,4 +211,133 @@ test('M6 --doctor in the packaged app reads every fixture source and writes its 
   expect(report.match(/^\[ok\] /gm)).toHaveLength(5);
   expect(report).toContain('all sources ok');
   expect(existsSync(snippetFile())).toBe(false);
+});
+
+// ---- One-click setup (12/9 第 1 點): the installed exe's own status line and --unsetup ----
+
+const STATUSLINE_JS = join(UNPACKED, 'resources', 'app.asar', 'dist-electron', 'hook', 'pixel-statusline.js');
+const GIT_BASH = findGitBash(process.env, existsSync);
+/** Claude Code's stdin for one status line update, both windows resetting in the future. */
+const statuslineStdin = () => {
+  const resets = Math.floor(Date.now() / 1000) + 3600;
+  return JSON.stringify({ model: { id: 'claude-opus-5-5', display_name: 'Opus 5.5' }, rate_limits: { five_hour: { used_percentage: 24, resets_at: resets }, seven_day: { used_percentage: 41, resets_at: resets + 86400 } }, cwd: project });
+};
+
+/** Runs `command` as Claude Code runs a status line, `runs` times; the output of the last run and every run's time. */
+function runStatusline(shell: 'bash' | 'powershell', command: string, runs: number, extraEnv: Record<string, string> = {}): { stdout: string; status: number | null; ms: number[] } {
+  const ms: number[] = [];
+  let last = spawnSync('cmd', ['/c', 'exit 0']);
+  for (let i = 0; i < runs; i++) {
+    const start = Date.now();
+    last = shell === 'bash'
+      ? spawnSync(GIT_BASH!, ['-c', command], { input: statuslineStdin(), env: { ...env, ...extraEnv }, timeout: 30_000 })
+      : spawnSync('powershell.exe', ['-NoProfile', '-Command', command], { input: statuslineStdin(), env: { ...env, ...extraEnv }, timeout: 30_000 });
+    ms.push(Date.now() - start);
+  }
+  return { stdout: last.stdout.toString('utf8'), status: last.status, ms };
+}
+const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+
+test.describe('one-click setup in the packaged app', () => {
+  test.skip(GIT_BASH === null, 'needs Git Bash, as Claude Code does');
+
+  test('the window writes a status line that Git Bash runs in well under the update rate, with no blank first row; it records the quota and wraps the user own', async () => {
+    const home = join(dataDir, 'home');
+    mkdirSync(join(home, '.claude'), { recursive: true });
+    writeFileSync(join(home, '.claude', 'settings.json'), `${JSON.stringify({ statusLine: { type: 'command', command: 'cat >/dev/null; echo "mine $((6*7))"' } }, null, 2)}\n`);
+    app = await electron.launch({ executablePath: EXE, args: ['--project', project], env });
+    page = await app.firstWindow();
+    await page.waitForFunction(() => window.__pixelOffice !== undefined && window.__pixelOffice.state().snapshotSeq > 0);
+    await expect.poll(async () => (await state()).setup?.items.map((i) => i.status)).toEqual(['missing', 'other', 'not-installed']);
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => (await state()).setup?.items.map((i) => i.status)).toEqual(['installed', 'wrapped', 'not-installed']);
+    await page.screenshot({ path: join(SHOTS, 'packaged-setup-written.png') });
+    const settings = JSON.parse(readFileSync(join(home, '.claude', 'settings.json'), 'utf8'));
+    expect(settings.hooks.Stop).toEqual([{ hooks: [{ type: 'command', command: EXE, args: ['--hook'], async: true, timeout: 5 }] }]);
+    const wrapped: string = settings.statusLine.command;
+    expect(wrapped.startsWith(statuslineCommand({ exe: EXE, script: STATUSLINE_JS, shell: 'bash' }, null))).toBe(true);
+    await app.close();
+    app = undefined;
+
+    await test.step("the wrapped command: the user's own output and exit code, the quota recorded on the way", async () => {
+      const r = runStatusline('bash', wrapped, 1);
+      expect([r.status, r.stdout]).toEqual([0, 'mine 42\n']);
+      const recorded = JSON.parse(readFileSync(join(dataDir, 'statusline-state.json'), 'utf8'));
+      expect(recorded).toMatchObject({ model: 'Opus 5.5', rate_limits: { five_hour: { used_percentage: 24 }, seven_day: { used_percentage: 41 } } });
+    });
+
+    await test.step('the office own line, in Git Bash and in PowerShell: exactly one line, and fast', async () => {
+      const bash = runStatusline('bash', statuslineCommand({ exe: EXE, script: STATUSLINE_JS, shell: 'bash' }, null), 7);
+      expect([bash.status, bash.stdout]).toEqual([0, 'Opus 5.5 | 5h 24% | 7d 41%\n']);
+      const ps = runStatusline('powershell', statuslineCommand({ exe: EXE, script: STATUSLINE_JS, shell: 'powershell' }, null), 3);
+      expect([ps.status, ps.stdout.replace(/\r\n/g, '\n')]).toEqual([0, 'Opus 5.5 | 5h 24% | 7d 41%\n']);
+      // Only Windows on PATH, as on a PC with no node: the exe alone runs it.
+      const bare = spawnSync(EXE, [STATUSLINE_JS], { input: statuslineStdin(), env: { SystemRoot: process.env.SystemRoot ?? 'C:\\Windows', PATH: BARE_PATH, PIXEL_OFFICE_DATA_DIR: dataDir, ELECTRON_RUN_AS_NODE: '1' }, timeout: 30_000 });
+      expect([bare.status, bare.stdout.toString('utf8')]).toEqual([0, 'Opus 5.5 | 5h 24% | 7d 41%\n']);
+      const timing = { gitBashMs: bash.ms, powershellMs: ps.ms, gitBashMedian: median(bash.ms), powershellMedian: median(ps.ms) };
+      writeFileSync(join(SHOTS, 'statusline-timing.json'), `${JSON.stringify(timing, null, 2)}\n`);
+      console.log(`statusline timing ${JSON.stringify(timing)}`);
+      // Claude Code updates at most every 300 ms and cancels a run still going; the office's own share must stay far below.
+      expect(median(bash.ms)).toBeLessThan(1_000);
+    });
+  });
+
+  test('--unsetup takes the office out of the isolated home, with a backup, and leaves the rest', () => {
+    const home = join(dataDir, 'home');
+    mkdirSync(join(home, '.claude'), { recursive: true });
+    mkdirSync(join(home, '.gemini', 'config'), { recursive: true });
+    const theirs = { model: 'opus', statusLine: { type: 'command', command: 'echo mine' } };
+    const office = { ...theirs, hooks: packagedHookSnippet(EXE).hooks, statusLine: { type: 'command', command: statuslineCommand({ exe: EXE, script: STATUSLINE_JS, shell: 'bash' }, 'echo mine') } };
+    writeFileSync(join(home, '.claude', 'settings.json'), `${JSON.stringify(office, null, 2)}\n`);
+    writeFileSync(join(home, '.gemini', 'config', 'hooks.json'), `${JSON.stringify({ mine: {}, ...packagedAgyHookSnippet(EXE) }, null, 2)}\n`);
+    const out = join(dir, 'unsetup.txt');
+    const r = spawnSync(EXE, ['--unsetup', '--out', out], { env, encoding: 'utf8', timeout: 60_000 });
+    expect(r.status, r.stderr).toBe(0);
+    expect(readFileSync(out, 'utf8')).toMatch(/^Pixel Office unsetup\nremoved: hooks, statusline, agy\nbackup: ~\/\.claude\/settings\.json\.pixel-office-backup-\d{8}-\d{6}\nbackup: ~\/\.gemini\/config\/hooks\.json\.pixel-office-backup-\d{8}-\d{6}\n$/);
+    expect(JSON.parse(readFileSync(join(home, '.claude', 'settings.json'), 'utf8'))).toEqual(theirs);
+    expect(JSON.parse(readFileSync(join(home, '.gemini', 'config', 'hooks.json'), 'utf8'))).toEqual({ mine: {} });
+  });
+
+  test('--unsetup with no console, as the uninstaller starts it, exits within seconds, with --out and without', () => {
+    const home = join(dataDir, 'home');
+    mkdirSync(join(home, '.claude'), { recursive: true });
+    writeFileSync(join(home, '.claude', 'settings.json'), `${JSON.stringify({ hooks: packagedHookSnippet(EXE).hooks }, null, 2)}\n`);
+    const out = join(dir, 'unsetup.txt');
+    for (const args of [['--unsetup', '--out', out], ['--unsetup']]) {
+      const start = Date.now();
+      const r = spawnSync(EXE, args, { env, stdio: 'ignore', timeout: 30_000 });
+      const ms = Date.now() - start;
+      console.log(`--unsetup ${args.length > 1 ? 'with' : 'without'} --out, stdio ignore: ${ms} ms, exit ${r.status}`);
+      expect(r.error, args.join(' ')).toBeUndefined();
+      expect(r.status, args.join(' ')).toBe(0);
+      expect(ms, args.join(' ')).toBeLessThan(10_000);
+    }
+    expect(readFileSync(out, 'utf8')).toMatch(/^Pixel Office unsetup\nremoved: hooks\n/);
+    expect(JSON.parse(readFileSync(join(home, '.claude', 'settings.json'), 'utf8'))).toEqual({});
+  });
+
+  test('--unsetup with no console on a settings file it cannot read exits 1 within seconds and changes nothing', () => {
+    const home = join(dataDir, 'home');
+    mkdirSync(join(home, '.claude', 'settings.json'), { recursive: true });
+    const out = join(dir, 'unsetup.txt');
+    const start = Date.now();
+    const r = spawnSync(EXE, ['--unsetup', '--out', out], { env, stdio: 'ignore', timeout: 30_000 });
+    const ms = Date.now() - start;
+    console.log(`--unsetup on an unreadable settings.json, stdio ignore: ${ms} ms, exit ${r.status}`);
+    expect(r.error).toBeUndefined();
+    expect(r.status).toBe(1);
+    expect(ms).toBeLessThan(10_000);
+    expect(readFileSync(out, 'utf8')).toBe('Pixel Office unsetup\nremoved: nothing (none of the office settings were there)\nerror: 讀不到 ~/.claude/settings.json（EISDIR），沒有改它\n');
+    expect(readdirSync(join(home, '.claude'))).toEqual(['settings.json']);
+    expect(readdirSync(join(home, '.claude', 'settings.json'))).toEqual([]);
+  });
+
+  test('the installer build carries the uninstall step: never on an update or a silent uninstall, else it asks first, writes its report to a file and says when it failed', () => {
+    const nsh = readFileSync(join(ROOT, 'build-resources', 'installer.nsh'), 'utf8');
+    expect(readFileSync(join(ROOT, 'electron-builder.yml'), 'utf8')).toMatch(/^ {2}include: build-resources\/installer\.nsh$/m);
+    expect(nsh).toMatch(/!macro customUnInstall\n {2}\$\{ifNot\} \$\{isUpdated\}\n {4}\$\{ifNot\} \$\{Silent\}\n {6}MessageBox MB_YESNO[^\n]*\/SD IDNO IDNO pixelOfficeKeepSettings\n/);
+    expect(nsh).toContain(`ExecWait '"$INSTDIR\\\${APP_EXECUTABLE_FILENAME}" --unsetup --out "$PLUGINSDIR\\unsetup.txt"' $0\n`);
+    expect(nsh).toMatch(/\n {8}InitPluginsDir\n {8}ClearErrors\n {8}ExecWait [^\n]+\n {8}\$\{if\} \$\{Errors\}\n {8}\$\{orIf\} \$0 != 0\n {10}MessageBox MB_OK[^\n]*沒有拿掉[^\n]*\n {8}\$\{endIf\}\n/);
+  });
 });

@@ -79,7 +79,26 @@ export interface DataPaths {
    * dir's `claude-rules` in isolated mode, so a test never writes the real `~/.claude`. Not a doctor source.
    */
   workflowRules: string;
+  /**
+   * One-click setup (12/9 第 1 點): the home whose settings it changes, the user's own in default mode and the data
+   * dir's `home` in isolated mode, so a test never touches the real `~/.claude` or `~/.gemini`. Not doctor sources.
+   */
+  setupHome: string;
+  /** Claude Code's user settings: `<setupHome>/.claude/settings.json`. */
+  claudeSettings: string;
+  /** agy's hooks: `<setupHome>/.gemini/config/hooks.json`. */
+  agyHooks: string;
+  /** The state the setup window last closed on, next to the app's other files. */
+  setupFile: string;
 }
+
+/** The setup files under `home`. */
+const setupPaths = (home: string, appDir: string) => ({
+  setupHome: home,
+  claudeSettings: join(home, '.claude', 'settings.json'),
+  agyHooks: join(home, '.gemini', 'config', 'hooks.json'),
+  setupFile: join(appDir, 'setup.json'),
+});
 
 /** Where each source lives. Pure: no fs access. Isolated mode never points outside `dataDir`. */
 export function resolveDataPaths({ dataDir, homeDir, userDataDir, projectDir }: DataPathsInput): DataPaths {
@@ -101,6 +120,7 @@ export function resolveDataPaths({ dataDir, homeDir, userDataDir, projectDir }: 
       customSoundDir: dataDir,
       workflowFile: join(dataDir, 'workflow.json'),
       workflowRules: join(dataDir, 'claude-rules', RULES_FILE_NAME),
+      ...setupPaths(join(dataDir, 'home'), dataDir),
     };
   }
   return {
@@ -120,6 +140,7 @@ export function resolveDataPaths({ dataDir, homeDir, userDataDir, projectDir }: 
     customSoundDir: userDataDir,
     workflowFile: join(userDataDir, 'workflow.json'),
     workflowRules: join(homeDir, '.claude', 'rules', RULES_FILE_NAME),
+    ...setupPaths(homeDir, userDataDir),
   };
 }
 

@@ -9,6 +9,7 @@
 - `dump-out` writes the same JSON to a file.
 - `dump-find-me` holds the 「AI 找我」 fields (M3): `notifications`, `banner`, `logView`, and each creature's `visit` and `speech`.
 - `dump-cabinet` holds the file cabinet's view (M3) in `cabinet`.
+- `dump-setup` holds the one-click setup window (12/9 第 1 點) in `setup`. `--dump-state` never opens it by itself.
 
 ## The office fields
 
@@ -28,13 +29,14 @@
 | `idleThresholdMs` | How long a creature has nothing to do before it idles: 20000 in normal mode. Null means never, which is isolated mode unless `PIXEL_OFFICE_IDLE_MS` is a positive integer; `PIXEL_OFFICE_IDLE_SEED` then fixes the doze-or-pantry rolls. Both variables are ignored in normal mode. |
 | `popup` | The open inspect card, or null. |
 | `snapshotSeq` | The last data snapshot applied, 0 before the first. |
-| `controller`, `modelMenu` | The model switch: see `model-switch.md`. `modelMenu.models` lists each row's key and efforts; `selectedModel`, `selectedEffort`, `selectedController` and `selectedClaude` say what Enter starts; `rescanned` is true when the open asked main to rerun `agy models` (12/9 第 2 點). |
+| `controller`, `modelMenu` | The model switch: see `model-switch.md`. `modelMenu.models` lists each row's key and efforts; `selectedModel`, `selectedEffort`, `selectedController` and `selectedClaude` say what Enter starts; `setupSelected` and `helpSelected` say the cursor is on the 「一鍵設定」 or 「使用說明」 row; `rescanned` is true when the open asked main to rerun `agy models` (12/9 第 2 點). |
 | `notifications` | `{ tier1, tier2, toast, sound, lastSound }`: the calls that reached the player this run. `toast` counts a toast the call would show (isolated mode never shows one), `sound` counts a `play()` that succeeded, and `lastSound` is `'default'`, `'custom'` or `null` (before any sound played). All 0 / `null` at start, because calls replayed at start are dropped. |
 | `banner` | `{ model, summary, offersSwitch, offersWorkflow }` while the Tier 1 banner shows (5 s), else null. `offersSwitch` is true only for Opus's quota running out: that banner takes a click, which opens the model switch menu (M5). `offersWorkflow` is true only for a temporary workflow that ran out: that banner takes a click, which opens the workflow board (M8). |
 | `logView` | `{ count, selectedIndex, error }` while the log window is open, else null. |
 | `update` | A new version (`auto-update.md`): `{ phase: 'none' }`, `{ phase: 'available', version }`, `{ phase: 'downloading', version, percent }`, `{ phase: 'installing', version }` or `{ phase: 'failed', version, message }`, each with `bannerShown` (false once ✕ closed the banner for that version). The box stands, and blocks the player, whenever `phase` is not `none`. |
 | `workflowBoard` | The workflow board (`workflow-board.md`) while open, else null: `{ loading, row, draft, expiry, template, draftTemplate, dirty, busy, error, notice }`. `row` is a role, `template` or `expiry`; `draft` maps each role to an option id. |
 | `workflow` | The workflow last written: `{ active, templateName }`, `active` null before the first write. Null until main first answers. |
+| `setup` | The one-click setup window (`setup.md`) while open, else null: `{ step, available, row, items, op, files, changed, backups, errors, error }`. `step` is `loading`, `failed`, `items`, `confirm` or `busy`; `row` is an item id, `install`, `remove` or `later`; `items` is `[{ id, status, checked, installable, removable }]` in `hooks`, `statusline`, `agy` order; `op` is `install` or `remove` on the confirm step and after a write; `files` are the files the confirm step lists, `~`-folded; `changed`, `backups` and `errors` are the last write's. |
 | `cabinet` | `{ tab, selectedIndex, selectedId, viewingId, itemCount, error, scrollTop }` while the file cabinet is open, else null. `tab` is `claude_md`, `skills`, `plugins` or `manual` (12/9 第 5 點). `selectedId` and `viewingId` are opaque ids from main, or a manual chapter's id on `manual` (`walking`, `objects`, `creatures`, `find-me`, `workflow-board`, `setup`, `faq`); `viewingId` is null on the list. `scrollTop` is the first line of the open file or chapter in view, 0 on the list. |
 
 ## How to get to it (user POV)
@@ -47,7 +49,7 @@ Preconditions:
 
 - The baseline from the README holds.
 
-- **Dump to a file.** Run `D cli --name dump-state --expect-code 0 -- --dump-state --out "{evidence}/dump.json"`. It shows exit code 0. `dump.json` has `mode` `isolated`, a `dataDir` under `~\...\pixel-office-verify-*\data`, the player `{ tile: {x:9,y:11}, facing: "down", moving: false, frame: 0, route: null }`, and five creatures at the seats listed in the README, each `visit` `seated`, `idle` `none` and `speech` null. `idleThresholdMs` is null: a verify run never idles unless it passes `--idle-ms`. `notifications` is `{ tier1: 0, tier2: 0, toast: 0, sound: 0, lastSound: null }`, and `banner`, `logView` and `cabinet` are null.
+- **Dump to a file.** Run `D cli --name dump-state --expect-code 0 -- --dump-state --out "{evidence}/dump.json"`. It shows exit code 0. `dump.json` has `mode` `isolated`, a `dataDir` under `~\...\pixel-office-verify-*\data`, the player `{ tile: {x:9,y:11}, facing: "down", moving: false, frame: 0, route: null }`, and five creatures at the seats listed in the README, each `visit` `seated`, `idle` `none` and `speech` null. `idleThresholdMs` is null: a verify run never idles unless it passes `--idle-ms`. `notifications` is `{ tier1: 0, tier2: 0, toast: 0, sound: 0, lastSound: null }`, and `banner`, `logView`, `cabinet` and `setup` are null.
 - **Proof.** Use `dump.json` and `cli.json` in the evidence dir.
 
 ## Gotchas

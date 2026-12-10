@@ -85,8 +85,8 @@ test('M11 the menu’s 「使用說明」 row opens the cabinet on the manual; a
     await expect.poll(async () => (await state()).modelMenu?.selectedController).toBe('claude');
     expect(await heading('model-switch-menu')).toMatchObject({ title: '切換主控', about: ABOUT.menu, role: 'about', inside: true });
     const lines = await page.locator('#model-switch-menu > div').allTextContents();
-    // Thirteen rows, eleven shown: 「使用說明」 is one of the two below.
-    expect(lines.at(-2)).toBe('▼ 下面還有 2 個');
+    // Fourteen rows, eleven shown: 「一鍵設定」 and 「使用說明」 are two of the three below.
+    expect(lines.at(-2)).toBe('▼ 下面還有 3 個');
   });
 
   await test.step('↑ from the first model wraps to 「使用說明」, and the hint says Enter opens it', async () => {
@@ -109,7 +109,7 @@ test('M11 the menu’s 「使用說明」 row opens the cabinet on the manual; a
       '  角色和顏色 · 每隻角色代表誰、顏色和螢幕亮光',
       '  AI 找我 · 角色什麼時候會走過來找你',
       '  分工板 · 決定多模型分工裡每個席位由誰做',
-      '  第一次設定 · 接上 Claude Code 和 agy（要自己貼一次）',
+      '  第一次設定 · 一鍵設定：接上 Claude Code 和 agy',
       '  常見問題 · 角色不動、變灰、按鍵沒反應…',
     ]);
     expect(existsSync(record())).toBe(false);
@@ -167,16 +167,17 @@ test('M11 every window says what it is for under its title; the cabinet’s manu
     expect((await cabinet())?.itemCount).toBe(MANUAL_CHAPTER_IDS.length);
   });
 
-  await test.step('the manual reads 第一次設定 with both hook snippets, and Backspace goes back', async () => {
+  await test.step('the manual reads 第一次設定: the one-click setup first, then both hook snippets by hand; Backspace goes back', async () => {
     for (let i = 0; i < MANUAL_CHAPTER_IDS.indexOf('setup'); i++) await page.keyboard.press('ArrowDown');
     await expect.poll(async () => (await cabinet())?.selectedId).toBe('setup');
     await page.keyboard.press('Enter');
     await expect.poll(async () => (await cabinet())?.viewingId).toBe('setup');
     const body = (await box().locator('div.text').allTextContents()).join('\n');
-    expect(body).toContain('hook-snippet.json');
+    expect(body).toContain('一鍵設定');
     expect(body).toContain('~/.claude/settings.json');
     for (let i = 0; i < 3; i++) await page.keyboard.press('PageDown');
     await expect.poll(async () => (await box().locator('div.text').allTextContents()).join('\n')).toContain('~/.gemini/config/hooks.json');
+    expect((await box().locator('div.text').allTextContents()).join('\n')).toContain('hook-snippet.json');
     expect(await page.evaluate(() => document.body.innerText)).not.toMatch(/[A-Za-z]:[\\/]/);
     await shot('07-manual-setup');
     await page.keyboard.press('Backspace');

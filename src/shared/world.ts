@@ -22,6 +22,7 @@ import {
   type OfficeStateDump,
   type PopupDump,
   type ProjectSnapshot,
+  type SetupWindowDump,
   type Tile,
   type UpdateDump,
   type VisitState,
@@ -95,6 +96,7 @@ export interface World {
   update: UpdateDump;
   workflowBoard: WorkflowBoardDump | null;
   workflow: WorkflowStatus | null;
+  setup: SetupWindowDump | null;
 }
 
 /** Everyone at their seat, idle, quota unknown: what an empty office machine reports. */
@@ -120,6 +122,7 @@ export function createWorld(office: Office): World {
     update: { phase: 'none', bannerShown: false },
     workflowBoard: null,
     workflow: null,
+    setup: null,
   };
 }
 
@@ -383,5 +386,6 @@ export function dumpState(world: World): OfficeStateDump {
     update: { ...world.update },
     workflowBoard: world.workflowBoard && { ...world.workflowBoard, draft: world.workflowBoard.draft && { ...world.workflowBoard.draft } },
     workflow: world.workflow && structuredClone(world.workflow),
+    setup: world.setup && structuredClone(world.setup),
   };
 }

@@ -39,7 +39,8 @@ describe('scanText', () => {
 describe('the rules', () => {
   it('keeps local state, build output and local secrets out of the tracked files', () => {
     for (const p of ['.ai/STATE.md', 'test-results/x.png', 'release/a.exe', 'dist/index.html', 'dist-electron/main/index.js', 'build-resources/icon.png', '.env', 'config/.env.local', '.claude/settings.local.json', '.privacy-denylist.txt']) expect(forbiddenPath(p)).toBe('tracked:local-only');
-    for (const p of ['src/main/index.ts', 'assets/LICENSE', 'README.md', 'scripts/privacy-scan.ts']) expect(forbiddenPath(p)).toBeNull();
+    // The NSIS include is source (electron-builder.yml `nsis.include`); the rest of build-resources is generated.
+    for (const p of ['src/main/index.ts', 'assets/LICENSE', 'README.md', 'scripts/privacy-scan.ts', 'build-resources/installer.nsh']) expect(forbiddenPath(p)).toBeNull();
   });
 
   it('takes the address, its account and its domain from a work email, and nothing from a noreply one', () => {

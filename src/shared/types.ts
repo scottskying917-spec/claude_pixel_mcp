@@ -1,3 +1,4 @@
+import type { SetupItemId, SetupStatus } from './setup.ts';
 import type { WorkflowBoardDump, WorkflowStatus } from './workflow.ts';
 
 export const MODEL_IDS = ['opus', 'neon', 'hydrogen', 'grok', 'sonnet'] as const;
@@ -159,7 +160,9 @@ export interface ModelMenuDump {
   /** A switch is under way. */
   busy: boolean;
   error: string | null;
-  /** The model step's cursor is on its last row, 「使用說明」, below the models (12/9 第 5 點). */
+  /** The model step's cursor is on 「一鍵設定」, the row below the models (12/9 第 1 點). */
+  setupSelected: boolean;
+  /** The model step's cursor is on its last row, 「使用說明」, below 「一鍵設定」 (12/9 第 5 點). */
   helpSelected: boolean;
 }
 
@@ -477,4 +480,26 @@ export interface OfficeStateDump {
   workflowBoard: WorkflowBoardDump | null;
   /** The workflow last written; null until main first answers. */
   workflow: WorkflowStatus | null;
+  /** The one-click setup window (12/9 第 1 點); null while closed. */
+  setup: SetupWindowDump | null;
+}
+
+/** The setup window as a test sees it: the step, each item, the cursor, and what the last write did. */
+export interface SetupWindowDump {
+  /** `items` lists them; `confirm` shows the files a write would change; `busy` waits for the write. */
+  step: 'loading' | 'failed' | 'items' | 'confirm' | 'busy';
+  /** False in a source checkout run in default mode, which offers no setup. */
+  available: boolean;
+  /** The row under the cursor: an item id, `install`, `remove` or `later`; null with none. */
+  row: string | null;
+  items: { id: SetupItemId; status: SetupStatus; checked: boolean; installable: boolean; removable: boolean }[];
+  /** The write the confirm or busy step is for. */
+  op: 'install' | 'remove' | null;
+  /** The confirm step's files, as shown. */
+  files: string[];
+  /** The last write: the items it changed, the backups it made, what failed. */
+  changed: SetupItemId[];
+  backups: string[];
+  errors: string[];
+  error: string | null;
 }

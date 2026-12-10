@@ -170,8 +170,35 @@
       #workflow-board .error { color: #ff6b6b; }
       #workflow-board .notice { color: #8ce99a; }
       #workflow-board .hint { margin-top: 2px; }
+      /* One-click setup (12/9 第 1 點): like the board, over the middle of the office, never focused. */
+      #setup-window {
+        position: absolute;
+        top: 104px;
+        left: 50%;
+        transform: translateX(-50%);
+        width: 880px;
+        padding: 6px 12px;
+        background: rgba(20, 18, 30, 0.94);
+        border: 3px solid #ffe066;
+        box-shadow: 3px 3px 0 #000;
+        color: #f4ecd8;
+        font: 13px/1.45 Consolas, "Microsoft JhengHei", ui-monospace, monospace;
+        pointer-events: none;
+        user-select: none;
+      }
+      #setup-window[hidden] { display: none; }
+      /* An item is one screen line however long; a notice, an error or a backup path wraps inside the border. */
+      #setup-window > div { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+      #setup-window > .notice, #setup-window > .error, #setup-window > .info { white-space: pre-wrap; overflow-wrap: anywhere; }
+      #setup-window .title { color: #ffe066; }
+      #setup-window .info, #setup-window .hint { color: #b8b8c4; }
+      #setup-window .selected { background: #4ecdc4; color: #14121e; }
+      #setup-window .muted { color: #8a8a96; }
+      #setup-window .error { color: #ff6b6b; }
+      #setup-window .notice { color: #8ce99a; }
+      #setup-window .hint { margin-top: 2px; }
       /* Each window's second line says what it is for (12/9 第 5 點). */
-      #model-switch-menu .about, #find-me-log .about, #file-cabinet .about, #workflow-board .about { color: #a9d6e5; }
+      #model-switch-menu .about, #find-me-log .about, #file-cabinet .about, #workflow-board .about, #setup-window .about { color: #a9d6e5; }
       /* The bottom right corner: the update banner over the find-me banner, stacked so they never overlap. */
       #corner-banners {
         position: absolute;
@@ -274,6 +301,7 @@
     <div id="find-me-log" hidden></div>
     <div id="file-cabinet" hidden></div>
     <div id="workflow-board" hidden></div>
+    <div id="setup-window" hidden></div>
     <div id="corner-banners">
       <div id="update-banner" hidden><span class="text"></span><span class="close" title="關閉，這次不再提醒">✕</span></div>
       <div id="find-me-banner" hidden></div>

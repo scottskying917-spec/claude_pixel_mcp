@@ -1,4 +1,5 @@
 import type { CabinetListData, CabinetReadResult, ClaudeLaunch, ControllerId, ConversationMenuData, CustomSoundData, FindMeEntry, FindMeEvent, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot, OfficeStateDump, SwitchLaunchChoice, UpdateState } from '../shared/types.ts';
+import type { SetupData, SetupItemId, SetupResult } from '../shared/setup.ts';
 import type { Assignment, ExpiryChoice, WorkflowBoardData, WorkflowResult, WorkflowStatus } from '../shared/workflow.ts';
 
 declare global {
@@ -59,6 +60,14 @@ declare global {
       deleteWorkflowTemplate(id: string): Promise<WorkflowResult>;
       /** The written workflow changed. Returns the unsubscribe function. */
       onWorkflow(listener: (status: WorkflowStatus) => void): () => void;
+      /** The one-click setup (12/9 第 1 點): each item's state, and whether the window opens by itself. */
+      getSetup(): Promise<SetupData>;
+      /** Installs the items named, after the window asked; main ignores any other name. */
+      installSetup(ids: SetupItemId[]): Promise<SetupResult>;
+      /** Takes the office's hooks, status line and agy block out, after the window asked. */
+      removeSetup(): Promise<SetupResult>;
+      /** The window closed: it opens by itself again only once the state changes. */
+      dismissSetup(): Promise<void>;
       /** Main asks for the workflow board after a toast click for a workflow that ran out (M8 D6). Returns the unsubscribe function. */
       onOpenWorkflowBoard(listener: () => void): () => void;
     };

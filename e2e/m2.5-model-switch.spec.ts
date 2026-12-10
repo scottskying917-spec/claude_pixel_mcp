@@ -24,7 +24,8 @@ const FIXTURE_MODELS = [
   { key: 'agy:gemini-4-hydrogen', efforts: ['low', 'medium', 'high', 'xhigh'] },
   ...['gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator', 'gemini-pro-orchestrator-argon'].map((id) => ({ key: `agy:${id}`, efforts: [null] })),
 ];
-const HELP_INDEX = FIXTURE_MODELS.length;
+const SETUP_INDEX = FIXTURE_MODELS.length;
+const HELP_INDEX = SETUP_INDEX + 1;
 const rowOf = (key: string) => FIXTURE_MODELS.findIndex((m) => m.key === key);
 /** The time a walking key needs to finish its step, or to prove it did nothing. */
 const SETTLE_MS = 400;
@@ -184,14 +185,15 @@ test('M2.5-U3 the terminal and M open the menu; an open menu takes every key; on
       selectedRow: null,
       busy: false,
       error: null,
+      setupSelected: false,
       helpSelected: false,
     });
     await expect(menuBox()).toBeVisible();
     await expect(menuBox()).toContainText('專案 switch project; demo');
     await expect(menuBox().locator('.selected')).toHaveText(/^▶ Claude Code · Opus +◀ Medium ▶（目前）$/);
     const text = await menuBox().textContent();
-    // Eleven of the thirteen rows show; the last two (an Orchestrator and 「使用說明」) scroll in with the cursor.
-    for (const name of ['Claude Code · Fable', 'agy · Gemini 4 Hydrogen', 'agy · Orchestrator (Carbon)', '▼ 下面還有 2 個', '↑↓ 選擇 · ←→ 強度 · Enter 下一步 · Esc 關閉']) expect(text).toContain(name);
+    // Eleven of the fourteen rows show; the last three (an Orchestrator, 「一鍵設定」 and 「使用說明」) scroll in with the cursor.
+    for (const name of ['Claude Code · Fable', 'agy · Gemini 4 Hydrogen', 'agy · Orchestrator (Carbon)', '▼ 下面還有 3 個', '↑↓ 選擇 · ←→ 強度 · Enter 下一步 · Esc 關閉']) expect(text).toContain(name);
     expect(text).not.toContain('agy · Orchestrator (Argon)');
     expect(text).not.toMatch(/\((Low|Medium|High|XHigh)\)/);
     expect(text).not.toContain(dir);
@@ -258,6 +260,8 @@ test('M2.5-U3 the terminal and M open the menu; an open menu takes every key; on
     expect(await menu()).toMatchObject({ selectedIndex: 8, selectedModel: 'agy:gemini-4-hydrogen', selectedEffort: 'high', selectedController: 'agy:gemini-4-hydrogen-high' });
     for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown');
     await page.waitForTimeout(SETTLE_MS);
+    expect(await menu()).toMatchObject({ selectedIndex: SETUP_INDEX, selectedModel: null, selectedController: null, setupSelected: true }); // 「一鍵設定」 (12/9 第 1 點)
+    await press('ArrowDown');
     expect(await menu()).toMatchObject({ selectedIndex: HELP_INDEX, selectedModel: null, selectedController: null, helpSelected: true }); // 「使用說明」 (12/9 第 5 點)
     await press('ArrowDown'); // wraps to the top
     await press('ArrowDown');

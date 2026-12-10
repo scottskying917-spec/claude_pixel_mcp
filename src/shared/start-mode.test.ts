@@ -11,6 +11,13 @@ describe('startMode (M6 D3)', () => {
     expect(startMode(argv('--dump-state'), true)).toBe('dump-state');
   });
 
+  it('--unsetup takes the office out of the settings, packaged or not, before any other mode but the hook', () => {
+    expect(startMode(argv('--unsetup'), true)).toBe('unsetup');
+    expect(startMode(argv('--unsetup', '--doctor'), false)).toBe('unsetup');
+    expect(startMode(argv('--hook', '--unsetup'), true)).toBe('hook');
+    expect(startMode(argv('--out', '--unsetup'), true)).toBe('launch');
+  });
+
   it('a packaged app with no mode flag launches: a double-click picks a project and opens Claude Code', () => {
     expect(startMode(argv(), true)).toBe('launch');
     expect(startMode(argv('--project', 'C:\\work\\alpha'), true)).toBe('launch');

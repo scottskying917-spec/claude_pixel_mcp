@@ -14,6 +14,7 @@ import { BANNER_MS, countFindMe } from './find-me.ts';
 import { InspectPopup } from './inspect-popup.ts';
 import { ModelSwitchMenu, renderLines, renderMenu } from './model-switch-menu.ts';
 import { OfficeScene } from './office-scene.ts';
+import { SetupWindow, setupLines } from './setup-window.ts';
 import { projectHud } from './visuals.ts';
 import { WorkflowBoard, boardLines } from './workflow-board.ts';
 
@@ -41,7 +42,7 @@ window.pixelApi.onSnapshot(show);
 void window.pixelApi.getSnapshot().then(show);
 
 const menuEl = document.getElementById('model-switch-menu')!;
-// 「使用說明」 in the menu closes it and opens the cabinet on the manual.
+// 「使用說明」 in the menu closes it and opens the cabinet on the manual; 「一鍵設定」 closes it and opens the setup window.
 const menu: ModelSwitchMenu = new ModelSwitchMenu(
   window.pixelApi,
   (state) => {
@@ -49,6 +50,7 @@ const menu: ModelSwitchMenu = new ModelSwitchMenu(
     world.modelMenu = menu.dump();
   },
   () => cabinet.open('manual'),
+  () => setupWindow.open(),
 );
 
 const logEl = document.getElementById('find-me-log')!;
@@ -66,6 +68,12 @@ const cabinet: FileCabinet = new FileCabinet(
   },
   () => manualChapters(nameOf),
 );
+
+const setupEl = document.getElementById('setup-window')!;
+const setupWindow: SetupWindow = new SetupWindow(window.pixelApi, (state) => {
+  renderLines(setupEl, setupLines(state));
+  world.setup = setupWindow.dump();
+});
 
 const boardEl = document.getElementById('workflow-board')!;
 const board: WorkflowBoard = new WorkflowBoard(window.pixelApi, (state) => {
@@ -222,6 +230,7 @@ const scene = new OfficeScene({
   log,
   cabinet,
   board,
+  setup: setupWindow,
   visits,
   idle: idleSettings(window.pixelApi.isolated, window.pixelApi.idleArgs),
   names,
@@ -241,6 +250,13 @@ updateEl.addEventListener('click', () => {
   if (!scene.isWindowOpen()) startUpdate();
 });
 window.pixelApi.onOpenModelMenu(() => scene.openModelMenu());
+// One-click setup (12/9 第 1 點): main says when the window opens by itself, on a first start or after the install moved.
+void window.pixelApi.getSetup().then(
+  (data) => {
+    if (data.prompt) scene.openSetup();
+  },
+  () => undefined,
+);
 window.pixelApi.onOpenWorkflowBoard(() => scene.openWorkflowBoard());
 // A click on the project name switches the project: main asks for the folder and restarts there. Not while a window is
 // open, nor while an update downloads or installs, which the restart would cut short.

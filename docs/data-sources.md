@@ -26,6 +26,7 @@
   - `resets_at` 是 **Unix 秒數**，不是 ISO 字串（官方文件寫的不對）。
   - 只有 Claude Code 開著、狀態列有更新時才會寫入。用 `updated_at` 判斷資料是否過期，太舊就顯示「未知」，不要顯示舊數字。
   - 同時開好幾個 session 時，大家寫同一個檔案。額度是帳號層級的數字，所以最後一筆就是對的。
+  - 一鍵設定裝的辦公室狀態列（`pixel-statusline.js`）也寫這個檔案，多一個欄位 `"writer": "pixel-office"`。讀的時候照樣讀得懂；一鍵設定判斷「你自己的狀態列已經會記錄額度」時，不算帶這個欄位的檔案。
 - 備選：Claude Code mod 的 `session.measure` 也有 `rateLimits`（five_hour／seven_day、percentUsed、resetsAt），選架構 C 時用這個。
 
 ### Neon／Hydrogen（agy）✅ 實測，不耗 token

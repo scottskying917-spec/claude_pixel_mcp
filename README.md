@@ -74,15 +74,44 @@ node scripts/release.ts --confirm   # 真的發布到 GitHub Releases
 - **發布新版**：先把 `package.json` 的版本號加一，commit 並 push 到 `origin/main`，再執行 `node scripts/release.ts`。它會檢查工作區乾淨、`gh` 登入的帳號就是 `electron-builder.yml` 的 `publish.owner`、版本比 GitHub 上最新的大，接著跑 `npm run dist`（含隱私掃描），最後確認三個檔案都在。檢查都通過後，加 `--confirm` 才會用 `gh release create` 上傳。要用哪個 `gh` 帳號，由呼叫的人用 `GH_CONFIG_DIR` 環境變數指定。
 - **隱私掃描**：檢查要發布的檔案裡有沒有你的家目錄路徑、真實 email、金鑰樣式的字串，也檢查 commit 身分是否都是 GitHub 的 noreply 信箱。工作帳號之類不能出現的字，寫在 repo 根目錄的 `.privacy-denylist.txt`（一行一個，已被 gitignore，不會上傳），或設環境變數 `PIXEL_OFFICE_PRIVACY_DENYLIST`（逗號分隔）。全域 git 設定的 email 如果不是 noreply，會自動加進去。
 
+## 一鍵設定（安裝版）
+安裝版第一次開啟時會跳出「一鍵設定」視窗，幫你接上三樣東西；之後隨時可以按 M，選「一鍵設定」打開它：
+- **Claude Code hook**：在 `~/.claude/settings.json` 的 9 個事件各加一個執行 `Pixel Office.exe --hook` 的 hook（下面「接上 Claude Code」的片段）。
+- **Claude Code 狀態列**：辦公室靠狀態列拿到 Opus 的額度。沒有狀態列就裝辦公室的（顯示模型和兩個額度視窗，例如 `Opus 5.5 | 5h 24% | 7d 41%`）；已經有自己的狀態列，就把它包起來：照樣執行你原本的指令、原樣顯示它的輸出和結束碼，同時把額度寫到 `~/.claude/statusline-state.json`。你的狀態列寫過這個檔案的話（辦公室看到它在最近一天內更新過一次，就記在 `setup.json`），預設不改。辦公室自己的狀態列寫的檔案帶有 `"writer": "pixel-office"`，不算你的狀態列寫的。`statusLine.command` 是空字串時算沒有狀態列，裝辦公室的，`padding` 等其他欄位留著。
+- **agy hook**：在 `~/.gemini/config/hooks.json` 放進 `"pixel-office"` 區塊（下面「接上 agy」的片段）。沒有 `~/.gemini` 資料夾就不能勾。區塊已經在的話，只看裡面 hook 的 `command` 是不是指向現在的位置；重寫時只換 `command`，`"enabled"`、`timeout`、`matcher` 照留。你設了 `"enabled": false` 的話，顯示「停用」，預設不勾；勾了也只換路徑，仍然停用。
+
+規則：
+- 每次寫入都要你確認兩次：勾好之後按 Enter，視窗先列出要改的檔案，再按一次 Enter 才寫入。辦公室不會自己寫。
+- 寫入前在同一個資料夾備份原檔（`settings.json.pixel-office-backup-<日期>-<時間>`），寫入用暫存檔加改名，不會留下寫一半的檔案。寫入前會再讀一次原檔，剛好被 Claude Code 改了就重算一次，還是不一樣就放棄並告訴你。
+- 只動辦公室自己的項目：指向任何資料夾的 `Pixel Office.exe --hook`、辦公室寫的狀態列指令、`"pixel-office"` 區塊。其他 hook 和其他設定的內容都保留，但檔案會整理成標準 JSON 寫回：鍵的順序、縮排寬度、CRLF 和 BOM 照原檔，手排的對齊和空行不會留下（原檔有備份）。拿掉時，只剩空陣列的事件（例如 `"Notification": []`）會一起拿掉。重複按不會重複加。原始碼版的 `node … pixel-hook.js` hook 不算辦公室的，不會被改。
+- `settings.json` 是捷徑（symlink）的話，捷徑留著，改的是它指向的檔案；備份放在捷徑旁邊。是硬連結（同一個檔案有兩個名字）的話不寫，視窗會說明原因，請照下面的手動步驟設定。
+- 設定和現在的安裝不一致時（搬了安裝資料夾、裝了或移除 Git Bash、agy 區塊少了某個事件），那一項顯示「和現在的安裝不一致」，視窗會再跳出來一次，寫入時就地換成現在的寫法。
+- 看不懂的地方不會寫，視窗會寫出原因：整個檔案不是 JSON 時三項都不寫；`hooks` 的形狀不對時只有 hook 那一項不寫，狀態列照樣可以寫；`statusLine` 沒有 `command` 字串時只有狀態列那一項不寫。
+- 安裝資料夾的路徑有某個設定放不進去的字元時（Git Bash 的 `"`、`$`、`` ` ``、`\`，PowerShell 的 `'` 和彎引號，agy 的 `"` 和 `%`），那一項會寫出是哪些字元、哪個設定放不進去，不能勾；請把辦公室裝到別的資料夾。
+- 按「以後再說」或 Esc 關掉之後，辦公室記下當時的狀態（`%APPDATA%\claude-pixel-office\setup.json`），狀態沒變就不再自己跳出來。會讓它自己跳出來的只有：hook 沒裝或和現在的安裝不一致、沒有狀態列、辦公室的狀態列和現在的安裝不一致；你自己的狀態列不會。
+- 「全部拿掉」把辦公室的項目全部拿掉，包起來的狀態列換回原本的指令。安裝資料夾或 shell 換過、現在的路徑寫不進去時，也一樣拿得掉。
+- **從原始碼執行時不提供一鍵設定**（會把真的設定指向開發中的資料夾），請照下面的手動步驟。測試用的隔離模式（`PIXEL_OFFICE_DATA_DIR`）改寫 `<data dir>/home/.claude/settings.json` 和 `<data dir>/home/.gemini/config/hooks.json`，不碰真的檔案。
+
+狀態列指令的寫法（Claude Code 把 `statusLine.command` 交給 shell：有 Git Bash 就用 Git Bash，沒有就用 PowerShell。一鍵設定照同樣的規則挑寫法，`settings.json` 裡 `env.CLAUDE_CODE_GIT_BASH_PATH` 指定的 Git Bash 也算，確認那一步會寫出「狀態列會用 Git Bash／PowerShell 執行」）：
+- Git Bash：`ELECTRON_RUN_AS_NODE=1 "C:/…/Pixel Office.exe" "C:/…/resources/app.asar/dist-electron/hook/pixel-statusline.js"`，路徑用正斜線（Git Bash 會吃掉沒加引號的反斜線）。
+- PowerShell：`$env:ELECTRON_RUN_AS_NODE=1; & 'C:/…/Pixel Office.exe' 'C:/…/pixel-statusline.js'`。
+- 包起來時後面加 `--shell <bash|powershell> --wrap <base64>`：base64 是原本的指令，兩種 shell 都不會改到它，拿掉時就用它還原。
+- 為什麼用 `ELECTRON_RUN_AS_NODE`：用 Electron 模式啟動的 exe 在任何程式碼執行前就會先輸出一個換行（實測 Electron 45），狀態列第一行會變成空白；node 模式不會，而且比較快（實測約 40 ms）。
+- 我們的狀態列只輸出 ASCII：PowerShell 會用主控台的字碼頁重新解讀外部程式的輸出，中文可能變亂碼。
+- 包起來的狀態列超過 4.5 秒還沒結束，辦公室會結束它和它開的所有程式（`taskkill /T`）。你的狀態列自己已經結束、只是留了背景程式佔著輸出時，辦公室直接用目前收到的內容，不結束任何程式。已知限制：Claude Code 自己取消一次還在跑的更新時，只會結束辦公室的程式，你的狀態列開的程式要等它自己結束。
+- 已知限制：包起來的狀態列執行時，`Pixel Office.exe` 會跟著跑到你的狀態列結束為止（最多 5 秒）。剛好在這時候自動更新的話，安裝程式會強制結束它；最壞情況這次更新會放棄，下次開啟時再更新一次即可。
+
+解除安裝：移除程式時，安裝程式會問你要不要一起拿掉 Claude Code 和 agy 設定裡辦公室的項目（`Pixel Office.exe --unsetup`，一樣先備份）。自動更新和靜默解除安裝時不問、也不拿掉。只會清執行解除安裝的那個使用者的設定（用別的管理員帳號提權時，清的是那個帳號的）。沒拿掉時（包括設定檔讀不到，例如被別的程式鎖住）會跳訊息，請照下面的手動步驟自己拿掉。
+
 ## 接上 Claude Code（hook，手動安裝）
-**用安裝版的話**：每次開啟安裝版，都會把設定片段寫到 `%APPDATA%\claude-pixel-office\hook-snippet.json`，裡面填好安裝版 `Pixel Office.exe` 的路徑（以 `--hook` 模式執行，不需要另外裝 Node）。照下面第 2、3 步把它合併進 Claude Code 的設定即可。以下是從原始碼執行時的做法。
+**用安裝版的話**：建議用上面的一鍵設定。要手動的話，每次開啟安裝版都會把設定片段寫到 `%APPDATA%\claude-pixel-office\hook-snippet.json`，裡面填好安裝版 `Pixel Office.exe` 的路徑（以 `--hook` 模式執行，不需要另外裝 Node）。照下面第 2、3 步把它合併進 Claude Code 的設定即可。以下是從原始碼執行時的做法。
 
 像素視窗靠 Claude Code 的 hook 得知各模型在做什麼。hook 是一支很小的 Node 腳本（`dist-electron/hook/pixel-hook.js`）：
 - 每個事件把 hook 資料遮罩後（金鑰、prompt、家目錄路徑），附加一行到辦公室的 `events.jsonl`。
 - 設成 `async`，Claude Code 不會等它；視窗沒開也不會報錯，事件會在下次開視窗時重播。
 - 任何錯誤都安靜地結束，不會干擾 Claude Code。
 
-**本專案絕不自動修改 Claude Code 的設定檔。** 安裝步驟：
+從原始碼執行時，辦公室不會改 Claude Code 的設定檔。安裝步驟：
 1. 產生設定片段（會先 build，片段裡填好這台電腦上 node 和 hook 腳本的絕對路徑）：
    ```sh
    npm run -s hook-snippet
@@ -95,7 +124,7 @@ node scripts/release.ts --confirm   # 真的發布到 GitHub Releases
 - 片段用 exec 形式（`"command"` 是 node 的路徑，`"args"` 是 hook 腳本的路徑）。Claude Code 會直接執行 node，不經過任何 shell，所以 Windows 有沒有 Git Bash、會不會退回 PowerShell 都一樣能用，路徑裡有空格也不必加引號。
 - 事件檔的位置和 app 相同：有設 `PIXEL_OFFICE_DATA_DIR` 就寫到那裡（必須是已存在的資料夾），否則寫到 Electron 的 userData（Windows 是 `%APPDATA%\claude-pixel-office\events.jsonl`）。
 - 移動 repo 資料夾或換 node 之後，重新產生片段並替換。安裝版換了安裝資料夾的話，開一次新的安裝版，再用新的 `hook-snippet.json` 替換。
-- 解除安裝：從設定檔刪掉這 9 個事件裡指向 `pixel-hook.js`（原始碼版）或 `Pixel Office.exe` 加 `--hook`（安裝版）的項目。移除安裝版之前先刪，否則 Claude Code 每個事件都會找不到程式（不會擋住 Claude Code，但會一直失敗）。用過分工板的話，先在分工板選「停用」，或手動刪掉 `~/.claude/rules/pixel-office-workflow.md`；這個檔案不會隨解除安裝刪掉，留著的話 Claude Code 會繼續照它分工。
+- 解除安裝：從設定檔刪掉這 9 個事件裡指向 `pixel-hook.js`（原始碼版）或 `Pixel Office.exe` 加 `--hook`（安裝版）的項目。安裝版的解除安裝程式會問你要不要自動拿掉；手動裝的話，移除安裝版之前先刪，否則 Claude Code 每個事件都會找不到程式（不會擋住 Claude Code，但會一直失敗）。用過分工板的話，先在分工板選「停用」，或手動刪掉 `~/.claude/rules/pixel-office-workflow.md`；這個檔案不會隨解除安裝刪掉，留著的話 Claude Code 會繼續照它分工。
 
 ## 接上 agy（Gemini，hook，手動安裝）
 同一支 hook 也讀得懂 agy（Antigravity CLI，實測 1.5.27）的 hook。接上之後，agy 自己在做的那一步（例如「讀檔案」、agy 寫的指令說明）會出現在角色的卡片和桌上螢幕：
@@ -105,7 +134,7 @@ node scripts/release.ts --confirm   # 真的發布到 GitHub Releases
 - agy 的子代理在同一份事件裡：它的工具步驟算在同一隻角色身上，它自己的開始和結束不算。
 - hook 只挑需要的欄位記錄：不記 prompt、工具輸出、檔案內容、指令本身和對話紀錄的路徑。
 
-**本專案絕不自動修改 agy 的設定檔。** 安裝步驟：
+安裝版建議用上面的一鍵設定。手動安裝步驟：
 1. 取得 `hooks.json` 的內容：
    - 安裝版：每次開啟都會寫 `%APPDATA%\claude-pixel-office\agy-hook-snippet.json`，裡面填好 `Pixel Office.exe` 的路徑。
    - 原始碼版：`npm run -s hook-snippet -- --agy`。
@@ -117,7 +146,7 @@ node scripts/release.ts --confirm   # 真的發布到 GitHub Releases
 - agy 的 `"command"` 是一整行指令，agy 用 `cmd /s /c "<那一行>"` 執行（實測）。所以程式路徑和每個參數都用雙引號包起來，路徑有空格或 `&`、`(`、`)` 也能執行。cmd 沒辦法處理路徑裡的 `"` 和 `%`：安裝資料夾的路徑有這兩個字元時，安裝版不寫 `agy-hook-snippet.json`（只留一行警告），原始碼版的 `hook-snippet -- --agy` 會印出錯誤。
 - 你自己開的 agy 每次 `agy -p` 都是新的對話，結束（Stop）時就從專案列的工作階段數拿掉，下一個事件再加回來。主控的回合結束不拿掉（主控座位還在等那個對話）。
 - hook 不輸出任何東西、永遠正常結束，不會影響 agy 的權限判斷。
-- 解除安裝：刪掉 `hooks.json` 裡的 `"pixel-office"` 段落（或設 `"enabled": false`）。移除安裝版之前先刪。
+- 解除安裝：刪掉 `hooks.json` 裡的 `"pixel-office"` 段落（或設 `"enabled": false`）。安裝版的解除安裝程式會問你要不要自動拿掉；手動裝的話，移除安裝版之前先刪。
 
 ## License
 - 程式碼：[MIT](LICENSE)。

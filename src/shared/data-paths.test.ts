@@ -175,3 +175,22 @@ describe('workflow board files (M8)', () => {
     expect(DATA_SOURCE_IDS).not.toContain('workflowRules');
   });
 });
+
+describe('one-click setup files (12/9 第 1 點)', () => {
+  it("isolated: the settings it changes live under the data dir's home, never the real ~/.claude or ~/.gemini", () => {
+    const paths = resolveDataPaths({ dataDir, homeDir: home, userDataDir: userData, projectDir: project });
+    expect(paths.setupHome).toBe(join(dataDir, 'home'));
+    expect(paths.claudeSettings).toBe(join(dataDir, 'home', '.claude', 'settings.json'));
+    expect(paths.agyHooks).toBe(join(dataDir, 'home', '.gemini', 'config', 'hooks.json'));
+    expect(paths.setupFile).toBe(join(dataDir, 'setup.json'));
+    for (const file of [paths.claudeSettings, paths.agyHooks, paths.setupFile]) {
+      expect(file.startsWith(dataDir + sep)).toBe(true);
+      expect(file.startsWith(home + sep)).toBe(false);
+    }
+  });
+
+  it("default: the user's own settings, and setup.json in userData", () => {
+    const paths = resolveDataPaths({ homeDir: home, userDataDir: userData });
+    expect(paths).toMatchObject({ setupHome: home, claudeSettings: join(home, '.claude', 'settings.json'), agyHooks: join(home, '.gemini', 'config', 'hooks.json'), setupFile: join(userData, 'setup.json') });
+  });
+});

@@ -11,7 +11,7 @@ const AGY: AgyModelEntry[] = [
   { id: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)' },
 ];
 const ON_AGY_OPUS: CurrentModel = { controller: 'agy:claude-opus-5-5-high', claude: null };
-/** Main's answer from real rows: 0-3 Claude Code's Opus, Sonnet, Haiku and Fable, 4 agy Opus (Low, High; current), 5 an Orchestrator; 6 is 「使用說明」. */
+/** Main's answer from real rows: 0-3 Claude Code's Opus, Sonnet, Haiku and Fable, 4 agy Opus (Low, High; current), 5 an Orchestrator; 6 is 「一鍵設定」, 7 「使用說明」. */
 const menuData = (agy: AgyModelEntry[] = AGY, current: CurrentModel = ON_AGY_OPUS, over: Partial<ModelSwitchMenuData> = {}): ModelSwitchMenuData => ({
   rows: buildModelRows(agy, current),
   projectName: 'demo project',
@@ -22,7 +22,8 @@ const menuData = (agy: AgyModelEntry[] = AGY, current: CurrentModel = ON_AGY_OPU
   ...over,
 });
 const DATA = menuData();
-const HELP = DATA.rows.length;
+const SETUP = DATA.rows.length;
+const HELP = SETUP + 1;
 const MODEL_KEYS = ['claude:opus', 'claude:sonnet', 'claude:haiku', 'claude:fable', 'agy:claude-opus-5-5', 'agy:gemini-pro-orchestrator'];
 
 const ID = 'a0000000-0000-4000-8000-000000000004';
@@ -84,10 +85,11 @@ function setup() {
   };
   const shown: MenuState[] = [];
   const helps: number[] = [];
-  const menu = new ModelSwitchMenu(api, (state) => shown.push(state), () => helps.push(shown.length));
+  const setups: number[] = [];
+  const menu = new ModelSwitchMenu(api, (state) => shown.push(state), () => helps.push(shown.length), () => setups.push(shown.length));
   const press = (k: string, extra?: Partial<KeyInput>) => menu.handleKey(key(k, extra));
   const dump = () => menu.dump();
-  return { menu, lists, refreshes, conversations, switches, shown, helps, press, dump };
+  return { menu, lists, refreshes, conversations, switches, shown, helps, setups, press, dump };
 }
 
 /** Opens the menu and lets the list arrive. */
@@ -189,6 +191,7 @@ describe('ModelSwitchMenu: the model step', () => {
       selectedRow: null,
       busy: false,
       error: null,
+      setupSelected: false,
       helpSelected: false,
     });
     t.press('Escape');
@@ -217,16 +220,18 @@ describe('ModelSwitchMenu: the model step', () => {
     expect(t.dump()).toMatchObject({ open: true, step: 'model', models: [], selectedModel: null, selectedController: null, busy: false });
   });
 
-  it('moves the cursor with wrap-around, through 「使用說明」 below the models, and Escape closes it', async () => {
+  it('moves the cursor with wrap-around, through 「一鍵設定」 and 「使用說明」 below the models, and Escape closes it', async () => {
     const t = await opened();
     t.press('ArrowDown');
     expect(t.dump()).toMatchObject({ selectedIndex: 5, selectedModel: 'agy:gemini-pro-orchestrator', selectedEffort: null, selectedController: 'agy:gemini-pro-orchestrator' });
     t.press('ArrowDown');
-    expect(t.dump()).toMatchObject({ selectedIndex: HELP, selectedModel: null, selectedController: null, selectedClaude: null, helpSelected: true });
+    expect(t.dump()).toMatchObject({ selectedIndex: SETUP, selectedModel: null, selectedController: null, selectedClaude: null, setupSelected: true, helpSelected: false });
+    t.press('ArrowDown');
+    expect(t.dump()).toMatchObject({ selectedIndex: HELP, selectedModel: null, selectedController: null, selectedClaude: null, setupSelected: false, helpSelected: true });
     t.press('ArrowDown');
     expect(t.dump()).toMatchObject({ selectedIndex: 0, selectedModel: 'claude:opus', selectedEffort: 'medium', selectedController: 'claude', selectedClaude: { model: 'opus', effort: 'medium' }, helpSelected: false });
     times(t, 'ArrowUp', 3);
-    expect(t.dump()).toMatchObject({ selectedIndex: 4, helpSelected: false });
+    expect(t.dump()).toMatchObject({ selectedIndex: 5, setupSelected: false, helpSelected: false });
     t.press('Escape');
     expect(t.menu.isOpen).toBe(false);
     expect(t.dump()).toMatchObject({ open: false, busy: false, error: null });
@@ -263,25 +268,37 @@ describe('ModelSwitchMenu: the model step', () => {
     expect(t.dump()).toMatchObject({ open: true, step: 'conversation', selectedController: 'claude', rows: [], selectedRow: null, busy: false });
   });
 
-  it('Enter on 「使用說明」 closes the menu, then hands over to the manual once; it lists no conversation', async () => {
+  it('Enter on 「一鍵設定」 closes the menu, then hands over to the setup window once; it lists no conversation', async () => {
     const t = await opened();
     times(t, 'ArrowDown', 2);
+    t.press('Enter');
+    expect(t.menu.isOpen).toBe(false);
+    expect(t.setups).toEqual([t.shown.length]);
+    expect(t.helps).toEqual([]);
+    expect(t.conversations).toEqual([]);
+    expect(t.dump()).toMatchObject({ open: false, setupSelected: false });
+  });
+
+  it('Enter on 「使用說明」 closes the menu, then hands over to the manual once; it lists no conversation', async () => {
+    const t = await opened();
+    times(t, 'ArrowDown', 3);
     expect(t.helps).toEqual([]);
     t.press('Enter');
     expect(t.menu.isOpen).toBe(false);
     // Handed over after the closed menu was shown, so the cabinet opens with no other window open.
     expect(t.helps).toEqual([t.shown.length]);
+    expect(t.setups).toEqual([]);
     expect(t.shown.at(-1)).toEqual({ kind: 'closed' });
     expect(t.conversations).toEqual([]);
     expect(t.switches).toEqual([]);
     expect(t.dump()).toMatchObject({ open: false, helpSelected: false });
   });
 
-  it('only Enter on 「使用說明」 hands over: not Escape or M on it, nor Enter on a model', async () => {
+  it('only Enter on 「一鍵設定」 or 「使用說明」 hands over: not Escape or M on them, nor Enter on a model', async () => {
     const t = await opened();
     t.press('Enter');
     t.press('Escape');
-    times(t, 'ArrowDown', 2);
+    times(t, 'ArrowDown', 3);
     t.press('Escape');
     t.menu.open();
     t.lists[1].resolve(DATA);
@@ -290,6 +307,7 @@ describe('ModelSwitchMenu: the model step', () => {
     t.press('m');
     expect(t.menu.isOpen).toBe(false);
     expect(t.helps).toEqual([]);
+    expect(t.setups).toEqual([]);
   });
 
   it('hands every change to its view', async () => {
@@ -330,7 +348,7 @@ describe('ModelSwitchMenu: the effort (12/9 第 2 點)', () => {
     expect(t.dump()).toMatchObject({ selectedModel: 'agy:claude-opus-5-5', selectedEffort: 'low' });
   });
 
-  it('←→ does nothing on a model without efforts or on 「使用說明」', async () => {
+  it('←→ does nothing on a model without efforts or on 「一鍵設定」', async () => {
     const t = await opened();
     t.press('ArrowDown');
     const shown = t.shown.length;
@@ -340,7 +358,7 @@ describe('ModelSwitchMenu: the effort (12/9 第 2 點)', () => {
     t.press('ArrowRight');
     t.press('ArrowLeft');
     expect(t.shown).toHaveLength(shown + 1);
-    expect(t.dump()).toMatchObject({ helpSelected: true });
+    expect(t.dump()).toMatchObject({ setupSelected: true });
   });
 
   it('Claude Code starts with the row\'s model and effort; agy with the effort\'s own model id', async () => {
@@ -520,6 +538,7 @@ describe('menuLines', () => {
       { role: 'option', text: `  ${name('Claude Code · Fable')}    Medium` },
       { role: 'option', text: `  ${name('agy · Claude Opus 5.5')}    High    （目前）` },
       { role: 'option', text: '  agy · Orchestrator (Carbon)' },
+      { role: 'option', text: '  一鍵設定' },
       { role: 'option', text: '  使用說明' },
       { role: 'hint', text: '↑↓ 選擇 · ←→ 強度 · Enter 下一步 · Esc 關閉' },
     ]);
@@ -533,13 +552,18 @@ describe('menuLines', () => {
     expect(at(5, 0)).toBe('▶ agy · Orchestrator (Carbon)');
   });
 
-  it('marks 「使用說明」 under the cursor and says Enter opens it', () => {
+  it('marks 「使用說明」 or 「一鍵設定」 under the cursor and says Enter opens it', () => {
     const lines = menuLines(ready({ index: HELP }));
     expect(lines.slice(-2)).toEqual([
       { role: 'selected', text: '▶ 使用說明' },
       { role: 'hint', text: '↑↓ 選擇 · Enter 打開使用說明 · Esc 關閉' },
     ]);
     expect(lines.filter((l) => l.role === 'selected')).toHaveLength(1);
+    expect(menuLines(ready({ index: SETUP })).slice(-3)).toEqual([
+      { role: 'selected', text: '▶ 一鍵設定' },
+      { role: 'option', text: '  使用說明' },
+      { role: 'hint', text: '↑↓ 選擇 · Enter 打開一鍵設定 · Esc 關閉' },
+    ]);
   });
 
   it('says what the menu is for under the title in every state', () => {
@@ -588,13 +612,13 @@ describe('menuLines', () => {
 });
 
 describe('the model step scrolls when its rows do not fit (12/9 第 2 點 review)', () => {
-  /** Seven agy groups and an Orchestrator: with Claude Code's four and 「使用說明」, 13 rows, two more than fit. */
+  /** Seven agy groups and an Orchestrator: with Claude Code's four, 「一鍵設定」 and 「使用說明」, 14 rows, three more than fit. */
   const MANY: AgyModelEntry[] = [
     ...['claude-opus-5-5', 'claude-sonnet-5-5', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-5-neon', 'gemini-5-carbon'].map((base) => ({ id: `${base}-high`, name: `${base} (High)` })),
     { id: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)' },
   ];
   const data = menuData(MANY);
-  const count = data.rows.length + 1;
+  const count = data.rows.length + 2;
   const at = (index: number): MenuState => ({ kind: 'ready', data, index, efforts: data.rows.map((r) => r.start), error: null });
   const shown = (index: number) => menuLines(at(index)).filter((l) => l.role === 'option' || l.role === 'selected').map((l) => l.text);
   const more = (index: number) => menuLines(at(index)).filter((l) => l.text.startsWith('▲') || l.text.startsWith('▼')).map((l) => l.text);
@@ -612,15 +636,15 @@ describe('the model step scrolls when its rows do not fit (12/9 第 2 點 review
   });
 
   it('shows at most MENU_VISIBLE_ROWS rows with the cursor always among them, and says how many are above and below', () => {
-    expect(count).toBe(MENU_VISIBLE_ROWS + 2);
+    expect(count).toBe(MENU_VISIBLE_ROWS + 3);
     for (let i = 0; i < count; i++) {
       const rows = shown(i);
       expect(rows).toHaveLength(MENU_VISIBLE_ROWS);
       expect(rows.filter((t) => t.startsWith('▶'))).toHaveLength(1);
     }
-    expect(more(0)).toEqual(['▼ 下面還有 2 個']);
+    expect(more(0)).toEqual(['▼ 下面還有 3 個']);
     expect(shown(0)[0]).toMatch(/Claude Code · Opus/);
-    expect(more(count - 1)).toEqual(['▲ 上面還有 2 個']);
+    expect(more(count - 1)).toEqual(['▲ 上面還有 3 個']);
     expect(shown(count - 1).at(-1)).toBe('▶ 使用說明');
   });
 

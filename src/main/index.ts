@@ -12,6 +12,8 @@ import { redactHome } from '../shared/redact.ts';
 import { checkDataDir, formatDoctor, runDoctor, type FsReader } from '../shared/doctor.ts';
 import { launchTarget, loadLastProject, relaunchArgs, sameFolder, saveLastProject, switchLaunchPlan, writeTextAtomic, type SpawnPlan } from '../shared/launcher.ts';
 import { startMode } from '../shared/start-mode.ts';
+import type { SetupResult } from '../shared/setup.ts';
+import { STATUSLINE_SCRIPT } from '../shared/statusline.ts';
 import type { ClaudeLaunch, ControllerId, FindMeEntry, OfficeStateDump, SwitchLaunchChoice, UpdateState } from '../shared/types.ts';
 import { parseManifest } from '../shared/manifest.ts';
 import { createAgyConversationsService } from './services/agy-conversations-service.ts';
@@ -21,6 +23,7 @@ import { listCabinet, readCabinetItem } from './services/cabinet-reader.ts';
 import { loadController, saveController } from './services/controller-store.ts';
 import { createCustomSoundReader, type CustomSoundReader } from './services/custom-sound.ts';
 import { createModelSwitch, type ModelSwitch } from './services/model-switch-service.ts';
+import { createSetupService, type SetupService, type SetupTarget } from './services/setup-service.ts';
 import { bringToFront, createNotifier, findMeToast, onToastClick, type Notifier } from './services/notifier.ts';
 import { startOfficeStore, type OfficeStore } from './services/office-store.ts';
 import { UPDATE_CHECK_MS, createUpdateService, electronUpdaterBackend, fakeUpdateBackend, updaterLog, type UpdateService } from './services/update-service.ts';
@@ -29,6 +32,13 @@ import { createWorkflowService, type WorkflowService } from './services/workflow
 const APP_ROOT = resolve(import.meta.dirname, '..', '..');
 const HOME = homedir();
 const DUMP_TIMEOUT_MS = 20_000;
+/**
+ * A one-shot command's longest wait for its output to flush. Started from a GUI process (the uninstaller's ExecWait),
+ * the exe may have no stdout whose write ever completes, and the uninstaller would wait for it forever.
+ */
+const FINISH_TIMEOUT_MS = 3_000;
+/** `--unsetup`'s ceiling, whatever goes wrong: the uninstaller waits on it. */
+const UNSETUP_TIMEOUT_MS = 10_000;
 const MODE = startMode(process.argv, app.isPackaged);
 
 // An installed app's Claude Code hook (M6 D4): record the event and leave before any window, lock or setting.
@@ -50,8 +60,14 @@ const diskReader: FsReader = {
   readDir: (path) => readdirSync(path),
 };
 
-/** Prints a one-line message to stderr, with `~` for the home dir. */
-const warn = (message: string) => writeSync(2, `pixel-office: ${redactHome(message, HOME)}\n`);
+/** Prints a one-line message to stderr, with `~` for the home dir; with no stderr (a GUI parent), nothing. */
+function warn(message: string): void {
+  try {
+    writeSync(2, `pixel-office: ${redactHome(message, HOME)}\n`);
+  } catch {
+    // Nowhere to say it.
+  }
+}
 
 /** Prints a one-line error to stderr and exits right away (2: usage or config, 1: runtime). */
 function die(message: string, code: number): never {
@@ -72,6 +88,7 @@ const outFile = flagValue('--out');
 /** Prints `text` (or writes it to `--out <file>`) and exits once it is flushed, so a one-shot command never loses its output. */
 function finish(text: string, code: number): void {
   if (outFile === undefined) {
+    setTimeout(() => app.exit(code), FINISH_TIMEOUT_MS);
     process.stdout.write(`${text}\n`, () => app.exit(code));
     return;
   }
@@ -132,6 +149,27 @@ function broadcast(channel: string, payload: unknown): void {
   for (const window of BrowserWindow.getAllWindows()) {
     if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send(channel, payload);
   }
+}
+
+/**
+ * What the one-click setup (12/9 第 1 點) points Claude Code and agy at: this exe, and the status line script next to
+ * main in the app. Offered by an installed app, and by an isolated run, where a test may name the exe
+ * (`PIXEL_OFFICE_FAKE_EXE`) since node_modules' electron.exe is not one the setup recognises; never by a source
+ * checkout in default mode, which would point the user's real settings at the checkout. The service picks the status
+ * line's shell from the settings it edits.
+ */
+function setupTarget(): SetupTarget | null {
+  if (!app.isPackaged && !dataDir) return null;
+  const exe = (dataDir && process.env.PIXEL_OFFICE_FAKE_EXE) || process.execPath;
+  return { exe, script: join(APP_ROOT, 'dist-electron', 'hook', STATUSLINE_SCRIPT) };
+}
+
+let setupService: SetupService | undefined;
+/** The one setup service: the user's home in default mode, the data dir's `home` in isolated mode. */
+function setup(): SetupService {
+  const paths = dataPaths(undefined);
+  setupService ??= createSetupService({ paths: { ...paths, statusline: paths.sources.statusline! }, target: setupTarget(), readOnly: MODE === 'dump-state' });
+  return setupService;
 }
 
 /** userData files. Only after the isolated-mode `setPath` below, so a test never writes the user's real profile. */
@@ -279,6 +317,19 @@ ipcMain.handle('workflow:apply', (_event, assignment: unknown, expiry: unknown) 
 ipcMain.handle('workflow:disable', () => requireWorkflow().disable());
 ipcMain.handle('workflow:save-template', (_event, assignment: unknown) => requireWorkflow().saveTemplate(assignment));
 ipcMain.handle('workflow:delete-template', (_event, id: unknown) => requireWorkflow().deleteTemplate(id));
+
+// One-click setup (12/9 第 1 點): the window asks for the state, then for an install of the items it names or for a
+// removal; main checks the names, and every write asks first in the window. `--dump-state` never opens it by itself.
+ipcMain.handle('setup:get', () => ({ ...setup().get(), ...(MODE === 'dump-state' ? { prompt: false } : {}) }));
+ipcMain.handle('setup:install', (_event, ids: unknown): SetupResult => setup().install(ids));
+ipcMain.handle('setup:remove', (): SetupResult => setup().remove());
+ipcMain.handle('setup:dismiss', () => {
+  try {
+    setup().dismiss();
+  } catch (error) {
+    warn(`could not remember the setup window: ${(error as Error).message}`);
+  }
+});
 
 // AI 找我 (M3): the log window asks for the newest calls; new ones are pushed as 'office:find-me'.
 ipcMain.handle('find-me:list', () => {
@@ -450,6 +501,22 @@ function spawnTerminal({ file, args, cwd, env }: SpawnPlan): Promise<boolean> {
 }
 
 /**
+ * `--unsetup` (the uninstaller, 12/9 第 1 點 S5): takes the office's hooks, status line and agy block out of the settings,
+ * backing each file up first, and prints what it did. Never from a source checkout in default mode.
+ */
+function unsetup(): void {
+  if (!app.isPackaged && !dataDir) die('--unsetup runs from the installed app, or with PIXEL_OFFICE_DATA_DIR', 2);
+  // Anything thrown would leave Electron's error dialog up and the uninstaller waiting: it fails with exit 1 instead.
+  try {
+    const { changed, backups, errors } = setup().remove();
+    const lines = ['Pixel Office unsetup', `removed: ${changed.length > 0 ? changed.join(', ') : 'nothing (none of the office settings were there)'}`, ...backups.map((b) => `backup: ${b}`), ...errors.map((e) => `error: ${e}`)];
+    finish(lines.join('\n'), errors.length > 0 ? 1 : 0);
+  } catch (error) {
+    finish(`Pixel Office unsetup\nerror: ${redactHome((error as Error).message, HOME)}`, 1);
+  }
+}
+
+/**
  * `--launch`, and a double-click: opens Claude Code in a terminal in the project, then the office for it. The project is
  * `--project`, else the last one, else (the first start) a folder dialog, whose cancel quits. A restart after an update
  * (`--updated`) opens the office only.
@@ -471,7 +538,7 @@ async function launch(): Promise<void> {
 
 /**
  * An installed app keeps `hook-snippet.json` (Claude Code) and `agy-hook-snippet.json` (agy's hooks.json) next to
- * events.jsonl, rewritten each start, for the user to paste (M6 D5).
+ * events.jsonl, rewritten each start, for a user who would rather paste them than use the one-click setup (M6 D5).
  */
 function writeHookSnippet(): void {
   const folder = dataDir ?? defaultUserDataDir(process.platform, process.env, HOME);
@@ -494,6 +561,9 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 const fatal = checkDataDir(dataDir, HOME, diskReader);
 if (fatal) {
   die(fatal, 2);
+} else if (MODE === 'unsetup') {
+  setTimeout(() => app.exit(1), UNSETUP_TIMEOUT_MS);
+  unsetup();
 } else if (MODE === 'doctor') {
   finish(formatDoctor(runDoctor(app.getVersion(), dataPaths(projectArg), diskReader), HOME), 0);
 } else if (MODE !== 'dump-state' && !dataDir && !app.requestSingleInstanceLock()) {

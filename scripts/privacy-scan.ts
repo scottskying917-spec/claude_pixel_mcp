@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Paths that must never be tracked: local state, build output, and local secrets. */
-const LOCAL_ONLY = [/^\.ai\//, /^test-results\//, /^playwright-report\//, /^release\//, /^dist\//, /^dist-electron\//, /^build-resources\//, /(^|\/)\.env(\.|$)/, /\.local\./, /(^|\/)\.privacy-denylist\.txt$/];
+const LOCAL_ONLY = [/^\.ai\//, /^test-results\//, /^playwright-report\//, /^release\//, /^dist\//, /^dist-electron\//, /^build-resources\/(?!installer\.nsh$)/, /(^|\/)\.env(\.|$)/, /\.local\./, /(^|\/)\.privacy-denylist\.txt$/];
 
 /** The fake keys the tests feed the redactor; they look like keys on purpose. A hit inside one is no hit. */
 export const FAKE_KEYS: readonly string[] = [

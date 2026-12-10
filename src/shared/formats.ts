@@ -39,6 +39,8 @@ export interface StatuslineState {
   updated_at: string;
   model?: string;
   rate_limits: { five_hour?: StatuslineWindow; seven_day?: StatuslineWindow };
+  /** `pixel-office` when the office's own status line wrote the file; absent from the user's own. */
+  writer?: string;
 }
 
 export function parseStatusline(text: string): StatuslineState {

@@ -8,16 +8,18 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { basename, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { _electron, type ElectronApplication, type Page } from 'playwright';
 import { DEMO_AGY, DEMO_CLAUDE, DEMO_SNIPPETS, seedDemoConversations } from '../../../../fixtures/conversation-fixtures.ts';
 import { FAKE_KEY, KEYED_DESCRIPTION_SHOWN, permissionRequest, preToolUse, sessionEnd, subagentStart, subagentStop, type Caller } from '../../../../fixtures/hook-payloads.ts';
 import { MONITOR_SCREEN, STATE_CUE, ZZZ, popupLines, type Cue } from '../../../../src/renderer/visuals.ts';
 import { findAgyGroup, parseAgyUsage } from '../../../../src/shared/formats.ts';
+import { HOOK_EVENTS, packagedAgyHookSnippet } from '../../../../src/shared/hook-snippet.ts';
 import { HANDOFF_PROMPT } from '../../../../src/shared/model-switch.ts';
 import { MANUAL_CHAPTER_IDS } from '../../../../src/shared/manual.ts';
 import { OFFICE_ROWS, TILES, TILE_SIZE, parseOffice, tileAt } from '../../../../src/shared/office.ts';
+import { findGitBash, parseStatuslineCommand } from '../../../../src/shared/statusline.ts';
 import { TIMEOUT_MS } from '../../../../src/shared/state-machine.ts';
 import { MODEL_IDS, type AgentState, type ControllerId, type CreatureDump, type Facing, type IdleMode, type ModelId, type MonitorColor, type OfficeStateDump, type Tile, type VisitState } from '../../../../src/shared/types.ts';
 import {
@@ -54,6 +56,8 @@ const IDLE_SEED = 6;
 const MULTI_PROJECT_ARGS = '-- --project "{tmp}/data/alpha"';
 /** The `auto-update` journey's stand-in for GitHub Releases: a version on offer whose first download fails. */
 const AUTO_UPDATE_ARGS = `--set 'fake-update.json={"version":"0.2.1","failDownloads":1}'`;
+/** The `setup` journey's isolated home: Claude Code with the user's own status line, and agy installed (12/9 第 1 點). */
+const SETUP_ARGS = `--set 'home/.claude/settings.json={"model":"opus","statusLine":{"type":"command","command":"echo mine"}}' --set 'home/.gemini/config/hooks.json={}'`;
 const USAGE = `usage:
   ${SKILL} app (--journey <name> | --do "<action> ...") [setup] [-- <app args>]
   ${SKILL} cli [setup] [--expect-code N] -- <app args>
@@ -68,6 +72,7 @@ journeys: player-move  click-walk  quota-red  live-activity  inspect-card  find-
           idle           (needs --idle-ms ${IDLE_MS} --idle-seed ${IDLE_SEED})
           multi-project  (needs alpha bound: ${MULTI_PROJECT_ARGS})
           auto-update    (needs a fake update: ${AUTO_UPDATE_ARGS})
+          setup          (needs an isolated home: ${SETUP_ARGS})
 --do and --emit split their text like a shell: quotes group words, e.g. --do 'emit:"quota --model neon --remaining 5"'.
 App args may use {tmp} (this run's scratch dir) and {evidence} (its evidence dir).`;
 
@@ -132,7 +137,9 @@ function makeScratch(missingDataDir: boolean, idle: Record<string, string>): Scr
   );
   const dataDir = missingDataDir ? join(tmp, 'missing') : data;
   // The fake terminal is always set, so even a stray --launch can never open a real terminal or run claude.
-  const env = { ...Object.fromEntries(inherited), ...idle, PIXEL_OFFICE_DATA_DIR: dataDir, PIXEL_OFFICE_TERMINAL: fake, PIXEL_OFFICE_CLAUDE_CMD: 'echo verify-run-no-claude' };
+  // The one-click setup names this as the installed exe; it only writes into `<data dir>/home`, and never runs it.
+  const fakeExe = join(tmp, 'Programs', 'Pixel Office', 'Pixel Office.exe');
+  const env = { ...Object.fromEntries(inherited), ...idle, PIXEL_OFFICE_DATA_DIR: dataDir, PIXEL_OFFICE_TERMINAL: fake, PIXEL_OFFICE_CLAUDE_CMD: 'echo verify-run-no-claude', PIXEL_OFFICE_FAKE_EXE: fakeExe };
   return { tmp, dataDir, terminalRecord, terminalLaunches, env };
 }
 
@@ -155,6 +162,7 @@ function applySetup(s: Scratch, opts: { mkdir?: string[]; set?: string[]; emit?:
     const at = pair.indexOf('=');
     const file = resolve(s.dataDir, pair.slice(0, at));
     if (at < 1 || !inside(s.dataDir, file)) usage(`--set needs <file inside the data dir>=<text>: ${pair}`);
+    mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, pair.slice(at + 1));
     done.push(`set ${pair.slice(0, at)}`);
   }
@@ -833,15 +841,15 @@ async function modelSwitch(s: Session): Promise<void> {
     s,
     'Enter beside the terminal rescans agy and opens the menu: one row per model, Claude Code four ways first, every agy model after, the cursor on Claude Code Opus at Medium',
     show(opened.modelMenu) ===
-      show({ open: true, step: 'model', selectedIndex: 0, models: FIXTURE_MODELS, selectedModel: 'claude:opus', selectedEffort: 'medium', selectedController: 'claude', selectedClaude: { model: 'opus', effort: 'medium' }, rescanned: true, rows: [], selectedRow: null, busy: false, error: null, helpSelected: false }),
+      show({ open: true, step: 'model', selectedIndex: 0, models: FIXTURE_MODELS, selectedModel: 'claude:opus', selectedEffort: 'medium', selectedController: 'claude', selectedClaude: { model: 'opus', effort: 'medium' }, rescanned: true, rows: [], selectedRow: null, busy: false, error: null, setupSelected: false, helpSelected: false }),
     opened.modelMenu,
   );
   const openedLine = await selectedLine();
-  check(s, 'the menu names the project folder, not its path, marks Claude Code Opus as current with ◀ Medium ▶, and lists Hydrogen and an Orchestrator with two more rows below', text.includes(`專案 ${basename(project)}`) && /^▶ Claude Code · Opus +◀ Medium ▶（目前）$/.test(openedLine) && text.includes('agy · Gemini 4 Hydrogen') && text.includes('agy · Orchestrator (Carbon)') && text.includes('▼ 下面還有 2 個') && !text.includes(s.scratch.tmp), { line: openedLine, text });
+  check(s, 'the menu names the project folder, not its path, marks Claude Code Opus as current with ◀ Medium ▶, and lists Hydrogen and an Orchestrator with three more rows below', text.includes(`專案 ${basename(project)}`) && /^▶ Claude Code · Opus +◀ Medium ▶（目前）$/.test(openedLine) && text.includes('agy · Gemini 4 Hydrogen') && text.includes('agy · Orchestrator (Carbon)') && text.includes('▼ 下面還有 3 個') && !text.includes(s.scratch.tmp), { line: openedLine, text });
   const fits = await s.page.locator('#model-switch-menu').evaluate((box) => ({ rows: box.querySelectorAll('.option, .selected').length, bottom: box.getBoundingClientRect().bottom, height: window.innerHeight, spill: box.scrollWidth > box.clientWidth }));
-  check(s, 'eleven of its thirteen rows show at once, inside the window, with nothing spilling sideways', fits.rows === 11 && fits.bottom <= fits.height && !fits.spill, fits);
+  check(s, 'eleven of its fourteen rows show at once, inside the window, with nothing spilling sideways', fits.rows === 11 && fits.bottom <= fits.height && !fits.spill, fits);
   const menuLines = await s.page.locator('#model-switch-menu > div').allTextContents();
-  check(s, 'under its title the menu says what it is for, and the rows below the eleven shown (「使用說明」 last) are counted (12/9 第 5 點, 第 2 點)', menuLines[1] === MENU_ABOUT && menuLines.at(-2) === '▼ 下面還有 2 個', menuLines);
+  check(s, 'under its title the menu says what it is for, and the rows below the eleven shown (「一鍵設定」, then 「使用說明」 last) are counted (12/9 第 5 點, 第 2 點, 第 1 點)', menuLines[1] === MENU_ABOUT && menuLines.at(-2) === '▼ 下面還有 3 個', menuLines);
   await shot('menu-open');
 
   await perform(s, { kind: 'focus', target: 'other' });
@@ -1011,7 +1019,7 @@ async function modelSwitch(s: Session): Promise<void> {
   await waitState('modelMenu.helpSelected=true');
   const onHelp = await readState(s);
   const helpLines = await s.page.locator('#model-switch-menu > div').allTextContents();
-  check(s, 'ArrowUp from the first model wraps to 「使用說明」: no model under the cursor, and the hint says Enter opens it', onHelp.modelMenu?.selectedIndex === FIXTURE_MODELS.length && onHelp.modelMenu.selectedController === null && show(helpLines.slice(-2)) === show(['▶ 使用說明', '↑↓ 選擇 · Enter 打開使用說明 · Esc 關閉']), { menu: onHelp.modelMenu, lines: helpLines.slice(-2) });
+  check(s, 'ArrowUp from the first model wraps to 「使用說明」: no model under the cursor, and the hint says Enter opens it', onHelp.modelMenu?.selectedIndex === FIXTURE_MODELS.length + 1 && onHelp.modelMenu.setupSelected === false && onHelp.modelMenu.selectedController === null && show(helpLines.slice(-2)) === show(['▶ 使用說明', '↑↓ 選擇 · Enter 打開使用說明 · Esc 關閉']), { menu: onHelp.modelMenu, lines: helpLines.slice(-2) });
   await shot('menu-help-row');
   await press('Enter');
   await waitState('modelMenu.open=false');
@@ -1999,6 +2007,79 @@ async function workflowBoard(s: Session): Promise<void> {
   await quiet(s);
 }
 
+/**
+ * The one-click setup (12/9 第 1 點): it opens by itself, a first Enter only lists the files, the second writes the
+ * office's hooks, wraps the user's status line and adds agy's block, with backups; M opens it again, and 全部拿掉 puts
+ * the settings back byte for byte. Everything lands in the isolated home, `<data dir>/home`.
+ */
+async function setupJourney(s: Session): Promise<void> {
+  const { press, waitState, shot, tile } = stepsFor(s);
+  const home = join(s.scratch.dataDir, 'home');
+  const settingsFile = join(home, '.claude', 'settings.json');
+  const agyFile = join(home, '.gemini', 'config', 'hooks.json');
+  if (!existsSync(settingsFile) || !existsSync(agyFile)) throw new Error(`setup needs an isolated home: ${SKILL} app --journey setup ${SETUP_ARGS}`);
+  const exe = s.scratch.env.PIXEL_OFFICE_FAKE_EXE;
+  const original = readFileSync(settingsFile, 'utf8');
+  const lines = () => s.page.locator('#setup-window > div').allTextContents();
+  const setupOf = async () => (await readState(s)).setup;
+  const backups = (dir: string) => readdirSync(dir).filter((f) => f.includes('.pixel-office-backup-'));
+
+  const opened = await waitState('setup.step=items');
+  const items = opened.after.setup!.items;
+  check(s, 'a first start opens the setup by itself, every item to do checked', show(items.map((i) => [i.id, i.status, i.checked])) === show([['hooks', 'missing', true], ['statusline', 'other', true], ['agy', 'missing', true]]), items);
+  const text = await lines();
+  check(s, 'it says what it is for and what each item does, in plain words', text[1] === '讓辦公室看得到 Claude Code 和 agy 在做什麼。寫入前會先備份，只加辦公室自己的設定。' && text[3] === '  [x] Claude Code 狀態列：你的狀態列沒有記錄額度 → 包起來：照樣顯示原本的內容，並記錄額度', text);
+  const before = await tile();
+  await press('ArrowDown');
+  check(s, 'the player stands still while it is open', sameTile(await tile(), before), await tile());
+  await press('ArrowUp');
+  await shot('opens-by-itself');
+
+  await press('Enter');
+  await waitState('setup.step=confirm');
+  check(s, 'the first Enter lists the files and writes nothing', show((await setupOf())!.files) === show(['~/.claude/settings.json（Claude Code hook、Claude Code 狀態列）', '~/.gemini/config/hooks.json（agy hook）']) && readFileSync(settingsFile, 'utf8') === original && readFileSync(agyFile, 'utf8') === '{}', await setupOf());
+  const shell = findGitBash(process.env, existsSync) === null ? 'PowerShell' : 'Git Bash';
+  const confirmLines = await lines();
+  check(s, 'the confirm step names the shell Claude Code will run the status line in', confirmLines.at(-2) === `狀態列會用 ${shell} 執行（Claude Code 會用的 shell）`, confirmLines.slice(-2));
+  await shot('confirm');
+
+  await press('Enter');
+  await waitState('setup.items.2.status=installed');
+  const settings = JSON.parse(readFileSync(settingsFile, 'utf8'));
+  const officeHook = { hooks: [{ type: 'command', command: exe, args: ['--hook'], async: true, timeout: 5 }] };
+  check(s, 'the second Enter writes the office hook on all nine events, keeping the user own keys', show(Object.keys(settings)) === show(['model', 'statusLine', 'hooks']) && HOOK_EVENTS.every((e) => show(settings.hooks[e]) === show([officeHook])), settings);
+  const line = parseStatuslineCommand(settings.statusLine.command);
+  check(s, "the user's status line is wrapped, not replaced", line?.wrapped === 'echo mine' && line.exe === exe.replaceAll('\\', '/'), { command: settings.statusLine.command, parsed: line });
+  check(s, "agy's hooks.json gets the pixel-office block", show(JSON.parse(readFileSync(agyFile, 'utf8'))) === show(packagedAgyHookSnippet(exe)), readFileSync(agyFile, 'utf8'));
+  const claudeBackups = backups(join(home, '.claude'));
+  check(s, 'each file was backed up first, as it was', claudeBackups.length === 1 && readFileSync(join(home, '.claude', claudeBackups[0]), 'utf8') === original && backups(join(home, '.gemini', 'config')).length === 1, claudeBackups);
+  check(s, 'the window says what it wrote and where the backups are', (await lines()).includes('已寫入：Claude Code hook、Claude Code 狀態列、agy hook') && (await lines()).includes(`備份：~/.claude/${claudeBackups[0]}`), await lines());
+  await shot('written');
+
+  await press('Escape');
+  await waitState('setup=null');
+  check(s, 'closing remembers the state, so it will not open by itself again', readFileSync(join(s.scratch.dataDir, 'setup.json'), 'utf8').includes('hooks:installed,statusline:wrapped,agy:installed'), readFileSync(join(s.scratch.dataDir, 'setup.json'), 'utf8'));
+
+  await press('m');
+  await waitState('modelMenu.open=true');
+  await press('ArrowUp');
+  await press('ArrowUp');
+  await waitState('modelMenu.setupSelected=true');
+  await shot('menu-row');
+  await press('Enter');
+  await waitState('setup.step=items');
+  check(s, 'M then 一鍵設定 opens it again, the menu closed', (await readState(s)).modelMenu?.open === false, (await readState(s)).modelMenu);
+  for (let i = 0; i < 8 && (await setupOf())?.row !== 'remove'; i++) await press('ArrowDown');
+  await press('Enter');
+  await waitState('setup.op=remove');
+  await shot('remove-confirm');
+  await press('Enter');
+  await waitState('setup.items.0.status=missing');
+  check(s, '全部拿掉 puts the settings back byte for byte, and empties agy of the office block', readFileSync(settingsFile, 'utf8') === original && readFileSync(agyFile, 'utf8').trim() === '{}', { settings: readFileSync(settingsFile, 'utf8'), agy: readFileSync(agyFile, 'utf8') });
+  await shot('removed');
+  await press('Escape');
+}
+
 const JOURNEYS: Record<string, (s: Session) => Promise<void>> = {
   'player-move': playerMove,
   'click-walk': clickWalk,
@@ -2014,6 +2095,7 @@ const JOURNEYS: Record<string, (s: Session) => Promise<void>> = {
   'multi-project': multiProject,
   'auto-update': autoUpdate,
   'workflow-board': workflowBoard,
+  setup: setupJourney,
 };
 
 // ---- Main --------------------------------------------------------------------------------------

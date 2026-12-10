@@ -39,3 +39,6 @@ nsis:
   createDesktopShortcut: true
   shortcutName: Pixel Office
   artifactName: Pixel-Office-Setup-${version}.${ext}
+  # The uninstaller asks whether to take the office out of Claude Code's and agy's settings (`--unsetup`); never on an
+  # auto-update or a silent uninstall (12/9 第 1 點 S5).
+  include: build-resources/installer.nsh

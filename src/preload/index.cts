@@ -1,6 +1,7 @@
 // Sandboxed preloads cannot load ES modules, so this file compiles to CommonJS (index.cjs).
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import type { CabinetListData, CabinetReadResult, ClaudeLaunch, ControllerId, ConversationMenuData, CustomSoundData, FindMeEntry, FindMeEvent, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot, SwitchLaunchChoice, UpdateState } from '../shared/types.ts';
+import type { SetupData, SetupItemId, SetupResult } from '../shared/setup.ts';
 import type { Assignment, ExpiryChoice, WorkflowBoardData, WorkflowResult, WorkflowStatus } from '../shared/workflow.ts';
 
 // The native window's focus, owned by the main process. Playwright's focus emulation keeps
@@ -77,6 +78,14 @@ contextBridge.exposeInMainWorld('pixelApi', {
     ipcRenderer.on('office:workflow', relay);
     return () => ipcRenderer.removeListener('office:workflow', relay);
   },
+  /** The one-click setup's state (12/9 第 1 點): each item, and whether the window opens by itself. */
+  getSetup: (): Promise<SetupData> => ipcRenderer.invoke('setup:get'),
+  /** Installs the items named; main ignores any other name. */
+  installSetup: (ids: SetupItemId[]): Promise<SetupResult> => ipcRenderer.invoke('setup:install', ids),
+  /** Takes the office out of Claude Code's and agy's settings. */
+  removeSetup: (): Promise<SetupResult> => ipcRenderer.invoke('setup:remove'),
+  /** The setup window closed: main remembers the state it closed on. */
+  dismissSetup: (): Promise<void> => ipcRenderer.invoke('setup:dismiss'),
   /** A toast click for a workflow that ran out: open the workflow board (M8 D6). Returns the unsubscribe function. */
   onOpenWorkflowBoard(listener: () => void): () => void {
     const relay = () => listener();

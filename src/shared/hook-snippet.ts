@@ -1,6 +1,7 @@
 /**
  * The Claude Code settings fragment that installs the pixel hook, and the agy hooks.json that does the same for agy.
- * They are printed for the user to paste in by hand: nothing in this repo ever writes a Claude or agy settings file.
+ * The one-click setup (src/shared/setup.ts) merges them into the user's settings, only after the user confirms it in
+ * the office's window; they are also printed for a user who would rather paste them in by hand.
  */
 
 /** Every event the office reads (plan-m2 C1). */
