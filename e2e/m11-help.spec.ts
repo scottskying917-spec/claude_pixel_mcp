@@ -125,7 +125,7 @@ test('M11 the menu’s 「使用說明」 item opens the tutorial, whose last pa
       '  角色和顏色 · 每隻角色代表誰、顏色和螢幕亮光',
       '  AI 找我 · 角色什麼時候會走過來找你',
       '  分工板 · 決定多模型分工裡每個席位由誰做',
-      '  第一次設定 · 一鍵設定：接上 Claude Code、agy 和 Codex',
+      '  第一次設定 · 模型 hook 設定：接上 Claude Code、agy 和 Codex',
       '  登入模型 · 控制台和「新增模型」：登入 Claude、Gemini、ChatGPT、Grok',
       '  常見問題 · 角色不動、變灰、按鍵沒反應…',
     ]);
@@ -190,7 +190,7 @@ test('M11 every window says what it is for under its title; the cabinet’s manu
     await page.keyboard.press('Enter');
     await expect.poll(async () => (await cabinet())?.viewingId).toBe('setup');
     const body = (await box().locator('div.text').allTextContents()).join('\n');
-    expect(body).toContain('一鍵設定');
+    expect(body).toContain('模型 hook 設定');
     expect(body).toContain('~/.claude/settings.json');
     for (let i = 0; i < 3; i++) await page.keyboard.press('PageDown');
     await expect.poll(async () => (await box().locator('div.text').allTextContents()).join('\n')).toContain('~/.gemini/config/hooks.json');

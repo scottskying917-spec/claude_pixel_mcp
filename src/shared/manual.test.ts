@@ -48,7 +48,7 @@ describe('manualChapters', () => {
     for (const part of ['%APPDATA%\\claude-pixel-office\\hook-snippet.json', '~/.claude/settings.json', 'agy-hook-snippet.json', '~/.gemini/config/hooks.json', '"pixel-office"', 'npm run -s hook-snippet -- --agy']) {
       expect(setup).toContain(part);
     }
-    for (const part of ['一鍵設定', '寫入勾選的項目', '再按一次 Enter 才會寫入', '.pixel-office-backup-', '包起來', '以後再說', '全部拿掉', '按 M', '只留下 --model 寫的模型 id']) expect(setup).toContain(part);
+    for (const part of ['模型 hook 設定', '寫入勾選的項目', '再按一次 Enter 才會寫入', '.pixel-office-backup-', '包起來', '以後再說', '全部拿掉', '按 M', '只留下 --model 寫的模型 id']) expect(setup).toContain(part);
     const faq = byId.get('faq')!;
     expect(faq).toContain('移除時會問你要不要一起拿掉');
     expect(faq).toContain('辦公室不會自己去改');

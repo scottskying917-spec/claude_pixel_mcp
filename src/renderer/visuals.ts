@@ -90,7 +90,7 @@ export const creatureBadge = (id: ModelId, controller: ControllerId): CreatureBa
  * The card's line for Codex at the controller's desk until the room has had an event from Codex's hook (12/10 第 6 點):
  * how to get its work shown. With the hook installed, only the trust in Codex's `/hooks` is left.
  */
-export const CODEX_NO_HOOK = '看進度：一鍵設定裝 Codex hook，再 /hooks 信任';
+export const CODEX_NO_HOOK = '看進度：用模型 hook 設定裝好，再 /hooks 信任';
 export const CODEX_UNTRUSTED = '看進度：到 Codex 輸入 /hooks 信任辦公室的 hook';
 
 /** Where Codex's hook stands for the card: the setup item and the events seen in the room. */

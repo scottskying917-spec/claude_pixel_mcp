@@ -1,13 +1,13 @@
 import * as Phaser from 'phaser';
 import { clickTarget, planRoute } from '../shared/click-walk.ts';
 import { TILES, TILE_SIZE, type Office } from '../shared/office.ts';
-import { inspectPopup, isAdjacentToBoard, isAdjacentToCabinet, isAdjacentToConsole, isAdjacentToFile, isAdjacentToTerminal, isByDoor, isByUpdateBox } from '../shared/proximity.ts';
+import { inspectPopup, isAdjacentToBoard, isAdjacentToCabinet, isAdjacentToConsole, isAdjacentToFile, isAdjacentToTerminal, isByDoor, isByUpdateBox, noteSeenWaits } from '../shared/proximity.ts';
 import type { CreatureKey, Facing, ModelId, ObjectKind, Tile } from '../shared/types.ts';
 import { createIdle } from '../shared/idle.ts';
 import { idleRng, type IdleSettings } from '../shared/idle-settings.ts';
 import { facingOf, sendHome, type Visits } from '../shared/visits.ts';
 import { STEP_MS } from '../shared/motion.ts';
-import { currentDeskLabels, shownLook, stepTarget, tickCreatures, walkFrame, type World } from '../shared/world.ts';
+import { currentDeskLabels, shownBubble, shownLook, stepTarget, tickCreatures, walkFrame, type World } from '../shared/world.ts';
 import { showFrame, tileToPixel } from './actor.ts';
 import type { Dismissable } from './click-outside.ts';
 import { opensAccounts, type AccountsWindow } from './accounts-window.ts';
@@ -549,9 +549,13 @@ export class OfficeScene extends Phaser.Scene {
     }
   }
 
-  /** Draws what the world says, and opens the inspect card next to a busy creature unless a window is open. */
+  /**
+   * Draws what the world says, a wait's 「!」 gone once the player has stood by it and left, and opens the inspect card
+   * next to a busy creature unless a window is open.
+   */
   private showStatus(delta: number): void {
-    for (const c of this.world.creatures) this.overlays.get(c.key)!.sync(c, creatureBadge(c.id, this.world.controller), delta);
+    noteSeenWaits(this.office, this.world);
+    for (const c of this.world.creatures) this.overlays.get(c.key)!.sync(c, creatureBadge(c.id, this.world.controller), shownBubble(this.world, c) !== null, delta);
     const popup = this.openOne() ? null : inspectPopup(this.office, this.world, Date.now());
     // The dump and the card change in the same frame, so a test never sees one without the other.
     this.world.popup = popup;

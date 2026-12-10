@@ -15,21 +15,22 @@ M1～M6 已完成；0.2.0 加上雙擊直接開上次的專案和自動更新；
 - **角色和顏色**：角色的樣子跟著它實際用的模型，同一家的模型是同一種動物、換顏色。Claude 是貓頭鷹：Koru（Opus，橘）、Melo（Sonnet，薄荷綠）、Lumi（Haiku，萊姆綠）、Vela（Fable，寶藍）；Gemini 是蛇：Prizu（Neon，紅）、Piko（Hydrogen，冰藍）、Cinda（Carbon，近黑帶橘紅）；Grok 是紫色星星 Zixi；ChatGPT（Codex）是銀白色的貓 Tobi。桌子照模型排：主控桌換成 agy 的 Neon 時，坐在那裡的會變成蛇；Claude 叫 Carbon 做事時，Cinda 坐在 Prizu 的桌子。每張桌子下面有一行小字，寫這張桌子在目前的分工裡負責哪些席位（照分工板寫入的分工，沒寫過就照標準分工）；交給 Codex 的席位寫在 Melo 的桌子下，另起一行，例如「Codex：審查」。
 - **資訊卡**：走到忙碌的角色面前，會用白話說明它在做什麼（不顯示指令），並列出專案、已經跑多久和最近幾件事。面對閒置的角色時也會出現，寫「閒置中」。
 - **桌上的螢幕**：依角色正在用的工具類型發出不同顏色的光。
-- **AI 找我**：模型需要你的時候（等你核准、Opus 做完一整件工作、Opus 額度用完），角色會走到你旁邊說「找你！」，並跳出 Windows 通知、播放音效；點一下通知會把視窗帶到最前面，Opus 做完後頭上會留著「！」等你回覆，把 `find-me-sound.wav`、`find-me-sound.mp3` 或 `find-me-sound.ogg` 放進 `%APPDATA%\claude-pixel-office\` 即可換成自己的通知音效。委派出去的工作（`agy -p`、`grok -p`、子代理）做完時，角色會走過來說「做完了！」，這種不跳通知。走到檔案圖示 `f` 旁按 Enter，或點它，可以看紀錄。
+- **AI 找我**：模型需要你的時候（等你核准、Opus 做完一整件工作、Opus 額度用完），角色會走到你旁邊說「找你！」，並跳出 Windows 通知、播放音效；點一下通知會把視窗帶到最前面，Opus 做完後頭上會留著「！」等你回覆（走到它旁邊看過、再走開就收起來），把 `find-me-sound.wav`、`find-me-sound.mp3` 或 `find-me-sound.ogg` 放進 `%APPDATA%\claude-pixel-office\` 即可換成自己的通知音效。委派出去的工作（`agy -p`、`grok -p`、子代理）做完時，角色會走過來說「做完了！」，這種不跳通知。走到檔案圖示 `f` 旁按 Enter，或點它，可以看紀錄。
+- **頭上的「!」**：等你核准或回覆的角色頭上會有「!」。走到它旁邊看過、再走開，「!」就收起來；它下次再等你時會再出現。
 - **檔案櫃**：在檔案櫃旁按 Enter，或點它，可以瀏覽 `CLAUDE.md`、skills 和 plugin 的 skills（唯讀，不顯示完整路徑）。
-- **新手教學**：按 `M` 開的選單選「使用說明」，打開看圖的新手教學：一頁一張圖、最多兩行字，←→ 換頁，Esc 或點視窗外面關閉，最後一頁按 Enter 打開完整的使用說明。第一次啟動時會自動開一次（一鍵設定也要自動開時，等它關掉再開）；看過了記在 `settings.json`，之後不會再自動開。
+- **新手教學**：按 `M` 開的選單選「使用說明」，打開看圖的新手教學：一頁一張圖、最多兩行字，←→ 換頁，Esc 或點視窗外面關閉，最後一頁按 Enter 打開完整的使用說明。第一次啟動時會自動開一次（模型 hook 設定也要自動開時，等它關掉再開）；看過了記在 `settings.json`，之後不會再自動開。
 - **使用說明**：檔案櫃最後一個分頁「使用說明」寫著怎麼走路、每樣東西和每隻角色、AI 找我、分工板、第一次設定和常見問題，給要查細節的人看。每個視窗的標題下面都有一行說明這個視窗做什麼。
-- **選單**：按 `M` 開選單，有四項：「切換模型」「新增模型」「一鍵設定」「使用說明」，↑↓ 選、Enter 進入、Esc 或 `M` 關閉。
+- **選單**：按 `M` 開選單，有四項：「切換模型」「新增模型」「模型 hook 設定」「使用說明」，↑↓ 選、Enter 進入、Esc 或 `M` 關閉。
 - **模型切換**：在終端機旁按 Enter、點終端機，或按 `M` 選「切換模型」，切換主控是 Claude Code 還是 agy 的模型。每個模型一列：Claude Code 的 Opus、Sonnet、Haiku、Fable，接著是 `agy models` 列出的所有模型（先 Claude、再 Gemini，沒有強度的 Orchestrator 排最後）。↑↓ 選模型，←→ 選強度，到頭就停；Claude Code 從 Medium（它自己的預設）開始，agy 從 High 開始，目前的主控從它現在的強度開始。Claude Code 一律用 `claude --model <別名> --effort <強度>` 開（會蓋過你在 Claude Code 自己設定的預設模型和強度，選單上看到的就是會用的），選的模型和強度記在 `controller.json`，下次打開選單從那裡開始。每次打開模型清單，都先列出上次的清單（標著「偵測模型中…」），同時重新跑一次 `agy models`（不等 5 分鐘的快取）、重查 Codex 有沒有登入；回來之後原地換成新的清單（標著「已更新」），游標和每一列的強度留在原本那一列，新的模型插進來，消失的拿掉；偵測失敗時留著舊清單。從 `M` 選單進來的，Esc 回到選單；從終端機、通知條或 Windows 通知直接打開的，Esc 直接關閉。主控換成 Neon 或 Carbon 時，Koru 的額度改看 agy 的 Gemini 額度。選好模型按 Enter 之後，第二步選要接哪個對話：列出這個專案的對話，最新的排最上面（游標預設在這），每一列顯示你在那個對話最後說的一句話（前 20 字）和時間，接著是「開新對話」和其他較舊的對話；Claude Code 最後還有「從 Claude 的對話清單挑…」。對話是從 agy 和 Claude Code 自己存在這台電腦上的檔案讀的（唯讀，不複製、不上傳）。正在用的 Claude Code 對話即使是在別的資料夾開的也會列出，選了會回到它當初開的資料夾接上；接舊對話就不用再讀一次 STATE.md。
 - **登入模型**：走到出生點右下的控制台按 Enter 或點它，或按 `M` 選「新增模型」，打開「模型帳號」視窗。它列出 Claude（Claude Code）、Gemini（agy）、ChatGPT（Codex）、Grok 四家有沒有安裝、有沒有登入；選一家按 Enter，確認後辦公室開新的終端機跑官方指令（`claude auth login`、`agy`、`codex login`、`grok login`，登出也一樣），登入在終端機和瀏覽器完成，辦公室不碰帳號密碼、權杖或憑證檔，也不記 email 或組織名稱。Codex 沒裝時，確認後開終端機跑 `npm install -g @openai/codex`。視窗開著時每 5 秒重新檢查一次（不花額度，一次只跑一個指令）。第一次用、還沒從選單選過主控時，辦公室照 Claude Code → agy → Codex 的順序，把第一個已登入的當主控顯示（只顯示，不開終端機）。
-- **ChatGPT（Codex）當主控**：Codex 裝好後，切換選單在 Claude Code 四列之後多一列「ChatGPT · Codex（預設模型）」，←→ 選強度（Low～XHigh，用 `-c model_reasoning_effort=`），第二步選「開新對話（讀 STATE.md）」或「從 Codex 的對話清單挑…」（`codex resume`）。上次檢查是未登入時，這列先照上次的結果寫「（未登入）」，選單不用等，同時在背景再查一次，登入了就把這列改回來；仍然是未登入時按 Enter 只會提醒你先登入。主控桌會變成 Tobi，額度改看 Codex 的（讀 `~/.codex/sessions` 裡最新的紀錄，每 15 秒看一次、檔案沒變就不重讀，超過一天沒更新就顯示灰色；付費方案看 5 小時和每週兩個額度，免費方案只有每月的額度，分工板寫「Codex 每月 N%」）。用一鍵設定裝好 Codex hook（見下面「接上 Codex」）之後，主控桌會跟著 Codex 工作、等你核准或一輪做完時走過來找你；還沒收到過 Codex 的事件時，點主控桌的卡片會提醒你：還沒裝 hook 就去一鍵設定裝，裝好了就到 Codex 輸入 `/hooks` 信任它。分工板的分析、一般審查、高風險審查、大量讀檔可以選「Codex（唯讀）」（`codex exec -s read-only`），Codex 沒裝、或上次檢查是未登入時，選項會變灰並寫出原因，仍然可以選。
+- **ChatGPT（Codex）當主控**：Codex 裝好後，切換選單在 Claude Code 四列之後多一列「ChatGPT · Codex（預設模型）」，←→ 選強度（Low～XHigh，用 `-c model_reasoning_effort=`），第二步選「開新對話（讀 STATE.md）」或「從 Codex 的對話清單挑…」（`codex resume`）。上次檢查是未登入時，這列先照上次的結果寫「（未登入）」，選單不用等，同時在背景再查一次，登入了就把這列改回來；仍然是未登入時按 Enter 只會提醒你先登入。主控桌會變成 Tobi，額度改看 Codex 的（讀 `~/.codex/sessions` 裡最新的紀錄，每 15 秒看一次、檔案沒變就不重讀，超過一天沒更新就顯示灰色；付費方案看 5 小時和每週兩個額度，免費方案只有每月的額度，分工板寫「Codex 每月 N%」）。用模型 hook 設定裝好 Codex hook（見下面「接上 Codex」）之後，主控桌會跟著 Codex 工作、等你核准或一輪做完時走過來找你；還沒收到過 Codex 的事件時，點主控桌的卡片會提醒你：還沒裝 hook 就去模型 hook 設定裝，裝好了就到 Codex 輸入 `/hooks` 信任它。分工板的分析、一般審查、高風險審查、大量讀檔可以選「Codex（唯讀）」（`codex exec -s read-only`），Codex 沒裝、或上次檢查是未登入時，選項會變灰並寫出原因，仍然可以選。
 - **Opus 額度用完時改用 agy Opus**：Koru 會走過來說「額度用完了，可以改用 agy Opus」。點右下角的通知條、點 Windows 通知，或按 `M`，切換選單都會直接選好 agy Opus，選好對話再按 Enter 才會真的切換。
 - **閒置**：沒事做 20 秒後，角色會在座位上打瞌睡，或走到茶水間。有新工作時會回到座位。
 - **子代理**：每個子代理都是自己的角色，長相照它用的模型（Sonnet 是 Melo、Haiku 是 Lumi、Fable 是 Vela、Opus 是 Koru），從門口進來坐客座（滿了就在旁邊等），坐下後桌上的螢幕才會亮。做完後先來跟你說「做完了！」，再從門口離開。客座和等候位都坐滿時，門口會出現「+N」（還有 N 個沒畫出來）；點門口（會先走過去），或站在門口旁按 Enter，可以打開子代理清單，看每個子代理的名字、模型、類型、工作、專案和跑了多久（↑↓ 捲動，Esc 關閉）。
 - **一個專案一個房間**：每個專案有自己的房間，各自有 Koru、子代理和 Grok 的顏色，兩個專案的工作不會擠在同一張桌子。畫面上方的分頁一個專案一個（只寫資料夾名稱），目前的房間會亮起來；點分頁或按數字鍵 1～9 換房間（有視窗開著時不換：點分頁只會關掉視窗），換過去時你站在同一格（那格有人坐就站到最近的空格），視窗標題變成「Pixel Office: <專案>」。只有開著的專案、和你釘選的專案才有分頁；沒釘選的專案安靜 5 分鐘後分頁會自己收起來。一個 Claude Code 工作階段一直待在它第一個事件的房間，之後 `cd` 到子資料夾、或子代理在 worktree 裡工作，都還算原來的專案。雙擊開的是最後一個所在的釘選房間。
 - **加專案（＋）**：點分頁最右邊的「＋」選一個資料夾：新的專案會開一個釘選的房間、切過去，並在那裡開新的終端機。終端機只把 CLI 打開、不送接手的提示，等你自己打字才開始：這個專案自己記過主控（`controller.json` 的 `projects`），而且通過切換選單同樣的檢查（agy 的模型在 agy 的清單裡、Codex 有裝且上次檢查不是未登入）時開那個主控，否則開一般的 `claude`，什麼都不記。已經釘選的專案只會切過去；只是因為有工作才出現的房間會改成釘選在你選的資料夾，兩種都不開終端機。按取消什麼都不變。釘選的房間最多 8 個，記在 `launcher.json`，下次打開還在。分頁上的「✕」可以取消釘選（只有沒在用、也不是目前的房間才有）。
 - **別的房間找你**：別的房間的角色要找你時，Windows 通知的標題會寫專案名稱，右下角的通知條寫「<專案>：<角色> 找你 → 點這裡切過去」，那個房間的分頁出現紅色「!」。點通知條、通知或分頁就會切過去，角色再走過來，分頁上的「!」也跟著消失；之後那個房間又有角色在等你時，才會再出現。額度快用完、分工板到期、額度恢復這類不屬於專案的通知，一樣出現在目前的房間。「AI 找我」的紀錄列出所有房間的。
-- **各房間自己的設定**：主控（Claude Code、agy 或 Codex）每個專案各記一份（`controller.json` 的 `projects`），切換選單、對話清單和新終端機都用目前房間的專案；Grok 的顏色和分工板上暫停的選項看目前房間自己的 `.ai/STATE.md`。額度、更新、分工板的規則檔、模型帳號和一鍵設定則是全部房間共用。畫面上不會出現完整路徑或 STATE.md 的其他內容。
+- **各房間自己的設定**：主控（Claude Code、agy 或 Codex）每個專案各記一份（`controller.json` 的 `projects`），切換選單、對話清單和新終端機都用目前房間的專案；Grok 的顏色和分工板上暫停的選項看目前房間自己的 `.ai/STATE.md`。額度、更新、分工板的規則檔、模型帳號和模型 hook 設定則是全部房間共用。畫面上不會出現完整路徑或 STATE.md 的其他內容。
 - **已知限制**：房間用資料夾名稱分，兩個名稱一樣的資料夾（例如兩個 `app`）會算同一個房間。
 - **自動更新**：開啟時（之後每 6 小時）到 GitHub Releases 看有沒有新版本。有的話，右下角出現「有新版本 x.y.z，點這裡更新」，辦公室門口左邊會出現一個發光的「新版本」禮物箱。點通知條、點箱子（會先走過去），或走到箱子旁按 Enter，就會下載、安裝到原本的資料夾並重新開啟，不會問任何資料夾。沒網路時不打擾你；下載失敗時通知條會說原因，再點一次可以重試；按 ✕ 可以關掉通知條（箱子還在）。
 - **分工板**：從出生點往上走到牆上的白板，按 Enter 或點它，就能選多模型分工裡每個席位由誰做（階段 1 分析、一般審查、高風險審查、Google 研究、X 研究、大量讀檔），預設的選項後面寫「（推薦）」，每個選項旁邊顯示它那組的每週剩餘額度；額度用完的選項會變灰並寫出恢復時間（仍然可以選）。有三個內建模板（標準分工、只用 Claude、省額度），按 S 可以把目前的選擇存成「自訂 N」。按 Enter 寫入後，辦公室會產生 `~/.claude/rules/pixel-office-workflow.md`，之後開的 Claude Code session 都照它做（已經開著的 session 要請它重讀這個檔）。寫入時可以設期限到 Gemini 或 agy Claude 的每週額度重置，或 Codex 的額度重置（免費方案是每月）：時間到時 Koru 會走過來說「暫行分工到期，點這裡改回標準分工」，點了打開分工板、按一次 Enter 就改回來。最下面的「停用」會刪掉規則檔，之後的 session 回到照 CLAUDE.md 做。某一組的每週額度用完或低於 10% 時，辦公室會記住它的重置時間，時間到了 Prizu（Gemini）或主控桌（Claude、Codex）會走過來通知；Codex 免費方案寫「Codex 每月額度恢復了」。
@@ -83,8 +84,8 @@ node scripts/release.ts --confirm   # 真的發布到 GitHub Releases
 - **發布新版**：先把 `package.json` 的版本號加一，commit 並 push 到 `origin/main`，再執行 `node scripts/release.ts`。它會檢查工作區乾淨、`gh` 登入的帳號就是 `electron-builder.yml` 的 `publish.owner`、版本比 GitHub 上最新的大，接著跑 `npm run dist`（含隱私掃描），最後確認三個檔案都在。檢查都通過後，加 `--confirm` 才會用 `gh release create` 上傳。要用哪個 `gh` 帳號，由呼叫的人用 `GH_CONFIG_DIR` 環境變數指定。
 - **隱私掃描**：檢查要發布的檔案裡有沒有你的家目錄路徑、真實 email、金鑰樣式的字串，也檢查 commit 身分是否都是 GitHub 的 noreply 信箱。工作帳號之類不能出現的字，寫在 repo 根目錄的 `.privacy-denylist.txt`（一行一個，已被 gitignore，不會上傳），或設環境變數 `PIXEL_OFFICE_PRIVACY_DENYLIST`（逗號分隔）。全域 git 設定的 email 如果不是 noreply，會自動加進去。
 
-## 一鍵設定（安裝版）
-安裝版第一次開啟時會跳出「一鍵設定」視窗，幫你接上四樣東西；之後隨時可以按 M，選「一鍵設定」打開它：
+## 模型 hook 設定（安裝版）
+安裝版第一次開啟時會跳出「模型 hook 設定」視窗，幫你接上四樣東西；之後隨時可以按 M，選「模型 hook 設定」打開它：
 - **Claude Code hook**：在 `~/.claude/settings.json` 的 9 個事件各加一個執行 `Pixel Office.exe --hook` 的 hook（下面「接上 Claude Code」的片段）。
 - **Claude Code 狀態列**：辦公室靠狀態列拿到 Opus 的額度。沒有狀態列就裝辦公室的（顯示模型和兩個額度視窗，例如 `Opus 5.5 | 5h 24% | 7d 41%`）；已經有自己的狀態列，就把它包起來：照樣執行你原本的指令、原樣顯示它的輸出和結束碼，同時把額度寫到 `~/.claude/statusline-state.json`。你的狀態列寫過這個檔案的話（辦公室看到它在最近一天內更新過一次，就記在 `setup.json`），預設不改。辦公室自己的狀態列寫的檔案帶有 `"writer": "pixel-office"`，不算你的狀態列寫的。`statusLine.command` 是空字串時算沒有狀態列，裝辦公室的，`padding` 等其他欄位留著。
 - **agy hook**：在 `~/.gemini/config/hooks.json` 放進 `"pixel-office"` 區塊（下面「接上 agy」的片段）。沒有 `~/.gemini` 資料夾就不能勾。區塊已經在的話，只看裡面 hook 的 `command` 是不是指向現在的位置；重寫時只換 `command`，`"enabled"`、`timeout`、`matcher` 照留。你設了 `"enabled": false` 的話，顯示「停用」，預設不勾；勾了也只換路徑，仍然停用。
@@ -100,9 +101,9 @@ node scripts/release.ts --confirm   # 真的發布到 GitHub Releases
 - 安裝資料夾的路徑有某個設定放不進去的字元時（Git Bash 的 `"`、`$`、`` ` ``、`\`，PowerShell 的 `'` 和彎引號，agy 的 `"` 和 `%`），那一項會寫出是哪些字元、哪個設定放不進去，不能勾；請把辦公室裝到別的資料夾。
 - 按「以後再說」或 Esc 關掉之後，辦公室記下當時的狀態（`%APPDATA%\claude-pixel-office\setup.json`），狀態沒變就不再自己跳出來。會讓它自己跳出來的只有：hook 沒裝或和現在的安裝不一致（Codex 只在有裝 Codex 時算）、沒有狀態列、辦公室的狀態列和現在的安裝不一致；你自己的狀態列不會。更新到有 Codex 這一項的版本後，有需要設定的項目時視窗會再跳一次。
 - 「全部拿掉」把辦公室的項目全部拿掉（包括 `pixel-office-codex-hook.cmd`），包起來的狀態列換回原本的指令。安裝資料夾或 shell 換過、現在的路徑寫不進去時，也一樣拿得掉。
-- **從原始碼執行時不提供一鍵設定**（會把真的設定指向開發中的資料夾），請照下面的手動步驟。測試用的隔離模式（`PIXEL_OFFICE_DATA_DIR`）改寫 `<data dir>/home/.claude/settings.json`、`<data dir>/home/.gemini/config/hooks.json` 和 `<data dir>/home/.codex/hooks.json`（不看 `CODEX_HOME`），轉接檔寫在 `<data dir>/pixel-office-codex-hook.cmd`，不碰真的檔案。
+- **從原始碼執行時不提供模型 hook 設定**（會把真的設定指向開發中的資料夾），請照下面的手動步驟。測試用的隔離模式（`PIXEL_OFFICE_DATA_DIR`）改寫 `<data dir>/home/.claude/settings.json`、`<data dir>/home/.gemini/config/hooks.json` 和 `<data dir>/home/.codex/hooks.json`（不看 `CODEX_HOME`），轉接檔寫在 `<data dir>/pixel-office-codex-hook.cmd`，不碰真的檔案。
 
-狀態列指令的寫法（Claude Code 把 `statusLine.command` 交給 shell：有 Git Bash 就用 Git Bash，沒有就用 PowerShell。一鍵設定照同樣的規則挑寫法，`settings.json` 裡 `env.CLAUDE_CODE_GIT_BASH_PATH` 指定的 Git Bash 也算，確認那一步會寫出「狀態列會用 Git Bash／PowerShell 執行」）：
+狀態列指令的寫法（Claude Code 把 `statusLine.command` 交給 shell：有 Git Bash 就用 Git Bash，沒有就用 PowerShell。模型 hook 設定照同樣的規則挑寫法，`settings.json` 裡 `env.CLAUDE_CODE_GIT_BASH_PATH` 指定的 Git Bash 也算，確認那一步會寫出「狀態列會用 Git Bash／PowerShell 執行」）：
 - Git Bash：`ELECTRON_RUN_AS_NODE=1 "C:/…/Pixel Office.exe" "C:/…/resources/app.asar/dist-electron/hook/pixel-statusline.js"`，路徑用正斜線（Git Bash 會吃掉沒加引號的反斜線）。
 - PowerShell：`$env:ELECTRON_RUN_AS_NODE=1; & 'C:/…/Pixel Office.exe' 'C:/…/pixel-statusline.js'`。
 - 包起來時後面加 `--shell <bash|powershell> --wrap <base64>`：base64 是原本的指令，兩種 shell 都不會改到它，拿掉時就用它還原。
@@ -114,7 +115,7 @@ node scripts/release.ts --confirm   # 真的發布到 GitHub Releases
 解除安裝：移除程式時，安裝程式會問你要不要一起拿掉 Claude Code、agy 和 Codex 設定裡辦公室的項目（`Pixel Office.exe --unsetup`，一樣先備份）。自動更新和靜默解除安裝時不問、也不拿掉。只會清執行解除安裝的那個使用者的設定（用別的管理員帳號提權時，清的是那個帳號的）。沒拿掉時（包括設定檔讀不到，例如被別的程式鎖住）會跳訊息，請照下面的手動步驟自己拿掉。
 
 ## 接上 Claude Code（hook，手動安裝）
-**用安裝版的話**：建議用上面的一鍵設定。要手動的話，每次開啟安裝版都會把設定片段寫到 `%APPDATA%\claude-pixel-office\hook-snippet.json`，裡面填好安裝版 `Pixel Office.exe` 的路徑（以 `--hook` 模式執行，不需要另外裝 Node）。照下面第 2、3 步把它合併進 Claude Code 的設定即可。以下是從原始碼執行時的做法。
+**用安裝版的話**：建議用上面的模型 hook 設定。要手動的話，每次開啟安裝版都會把設定片段寫到 `%APPDATA%\claude-pixel-office\hook-snippet.json`，裡面填好安裝版 `Pixel Office.exe` 的路徑（以 `--hook` 模式執行，不需要另外裝 Node）。照下面第 2、3 步把它合併進 Claude Code 的設定即可。以下是從原始碼執行時的做法。
 
 像素視窗靠 Claude Code 的 hook 得知各模型在做什麼。hook 是一支很小的 Node 腳本（`dist-electron/hook/pixel-hook.js`）：
 - 每個事件把 hook 資料遮罩後（金鑰、prompt、家目錄路徑），附加一行到辦公室的 `events.jsonl`。Bash 指令本身不記；`agy -p` 只留下 `--model` 寫的模型 id（`delegate_model`，例如 `gemini-4-carbon-high`，只收 `gemini-…`／`claude-…` 這種形狀、48 字以內），用來決定角色的樣子。
@@ -144,7 +145,7 @@ node scripts/release.ts --confirm   # 真的發布到 GitHub Releases
 - agy 的子代理在同一份事件裡：它的工具步驟算在同一隻角色身上，它自己的開始和結束不算。
 - hook 只挑需要的欄位記錄：不記 prompt、工具輸出、檔案內容、指令本身和對話紀錄的路徑。（Claude Code 那邊的 `agy -p` 指令也一樣，只留下 `--model` 的模型 id，見上一節。）
 
-安裝版建議用上面的一鍵設定。手動安裝步驟：
+安裝版建議用上面的模型 hook 設定。手動安裝步驟：
 1. 取得 `hooks.json` 的內容：
    - 安裝版：每次開啟都會寫 `%APPDATA%\claude-pixel-office\agy-hook-snippet.json`，裡面填好 `Pixel Office.exe` 的路徑。
    - 原始碼版：`npm run -s hook-snippet -- --agy`。
@@ -158,15 +159,15 @@ node scripts/release.ts --confirm   # 真的發布到 GitHub Releases
 - hook 不輸出任何東西、永遠正常結束，不會影響 agy 的權限判斷。
 - 解除安裝：刪掉 `hooks.json` 裡的 `"pixel-office"` 段落（或設 `"enabled": false`）。安裝版的解除安裝程式會問你要不要自動拿掉；手動裝的話，移除安裝版之前先刪。
 
-## 接上 Codex（ChatGPT，hook，用一鍵設定）
-Codex 當主控時，辦公室靠 Codex 自己的 hook 知道它在做什麼。只能用一鍵設定裝（沒有手動片段）：
-- 一鍵設定在辦公室的資料夾（`%APPDATA%\claude-pixel-office`）寫一個 `pixel-office-codex-hook.cmd`，內容只有一行 `@"<安裝資料夾>\Pixel Office.exe" --hook --codex`。Codex 的 hook 指令直接寫這個檔案的路徑、不加引號：Codex 的文件沒寫在 Windows 用哪個 shell 執行，不加引號的路徑在 cmd 和 PowerShell 都能跑（安裝版的測試兩種都跑過）。所以辦公室資料夾的路徑只能有磁碟代號、`\`、英文字母、數字、`.`、`_`、`-` 和中文這類文字（命令列用 UTF-16 傳給 cmd 和 PowerShell）；有空格或其他符號（例如 `'`、`$`、`;`、`,`、`=`、`` ` ``、`{`、`}`、`(`、`)`、`%`、`!`、`&`）時裝不了，視窗會寫出原因。cmd 用系統的 OEM 字碼頁讀 `.cmd` 檔，所以安裝資料夾的路徑有非英文的字元、或有 `"`、`%` 時，轉接檔也寫不進去：請把 Pixel Office 裝到路徑只有英文字母和數字的資料夾。
+## 接上 Codex（ChatGPT，hook，用模型 hook 設定）
+Codex 當主控時，辦公室靠 Codex 自己的 hook 知道它在做什麼。只能用模型 hook 設定裝（沒有手動片段）：
+- 模型 hook 設定在辦公室的資料夾（`%APPDATA%\claude-pixel-office`）寫一個 `pixel-office-codex-hook.cmd`，內容只有一行 `@"<安裝資料夾>\Pixel Office.exe" --hook --codex`。Codex 的 hook 指令直接寫這個檔案的路徑、不加引號：Codex 的文件沒寫在 Windows 用哪個 shell 執行，不加引號的路徑在 cmd 和 PowerShell 都能跑（安裝版的測試兩種都跑過）。所以辦公室資料夾的路徑只能有磁碟代號、`\`、英文字母、數字、`.`、`_`、`-` 和中文這類文字（命令列用 UTF-16 傳給 cmd 和 PowerShell）；有空格或其他符號（例如 `'`、`$`、`;`、`,`、`=`、`` ` ``、`{`、`}`、`(`、`)`、`%`、`!`、`&`）時裝不了，視窗會寫出原因。cmd 用系統的 OEM 字碼頁讀 `.cmd` 檔，所以安裝資料夾的路徑有非英文的字元、或有 `"`、`%` 時，轉接檔也寫不進去：請把 Pixel Office 裝到路徑只有英文字母和數字的資料夾。
 - 掛 9 個事件：SessionStart、UserPromptSubmit、PreToolUse、PostToolUse、PermissionRequest（這三個加 `"matcher": ".*"`）、Stop、SubagentStart、SubagentStop 都是 `"async": true`、`"timeout": 5`；SessionEnd 不能非同步，用 `"timeout": 3`。
 - 寫好之後到 Codex 裡輸入 `/hooks`，把 Pixel Office 的 hook 設成信任。沒信任之前 Codex 不會執行它。
 - 主控桌：送出訊息時開始工作（思考中），跑指令、改檔案（`apply_patch`）時寫出在做什麼；等你核准（PermissionRequest）時走過來找你；一輪做完（Stop）時像 Opus 做完一樣走過來說「找你！」；Codex 開的子代理到門口，做完離開；SessionEnd 時結束工作階段。
 - 隱私：只挑固定的欄位記錄，不記 prompt、回覆、工具的輸入內容和輸出、對話紀錄的路徑。從 Claude Code 裡跑的 Codex（環境變數 `CLAUDECODE=1`）不記錄，免得算到主控桌上。
 - 已知限制：Codex 的子代理跑工具時，事件裡沒有子代理的 id，所以那些步驟算在主控桌上；Codex 的子代理樣子先用 Melo 的樣子。
-- 手動拿掉：刪掉 `hooks.json` 裡執行 `pixel-office-codex-hook.cmd` 的項目，再刪掉 `%APPDATA%\claude-pixel-office\pixel-office-codex-hook.cmd`。用一鍵設定的「全部拿掉」時，`hooks.json` 寫不進去或讀不懂的話，轉接檔會留著（還有 hook 會執行它），視窗會寫出原因。
+- 手動拿掉：刪掉 `hooks.json` 裡執行 `pixel-office-codex-hook.cmd` 的項目，再刪掉 `%APPDATA%\claude-pixel-office\pixel-office-codex-hook.cmd`。用模型 hook 設定的「全部拿掉」時，`hooks.json` 寫不進去或讀不懂的話，轉接檔會留著（還有 hook 會執行它），視窗會寫出原因。
 
 ## License
 - 程式碼：[MIT](LICENSE)。

@@ -81,7 +81,7 @@ test('M12 a first start opens the setup by itself; it asks twice, writes only th
       ['codex', 'not-installed', false],
     ]);
     const text = await lines();
-    expect(text.slice(0, 2)).toEqual(['一鍵設定', '讓辦公室看得到 Claude Code、agy 和 Codex 在做什麼。寫入前會先備份，只加辦公室自己的設定。']);
+    expect(text.slice(0, 2)).toEqual(['模型 hook 設定', '讓辦公室看得到 Claude Code、agy 和 Codex 在做什麼。寫入前會先備份，只加辦公室自己的設定。']);
     expect(text[2]).toBe('▶ [x] Claude Code hook：未設定 → 加入 9 個事件到 ~/.claude/settings.json');
     expect(text[3]).toBe('  [x] Claude Code 狀態列：你的狀態列沒有記錄額度 → 包起來：照樣顯示原本的內容，並記錄額度');
     expect(text.at(-1)).toBe('↑↓ 選擇 · 空白鍵 勾選 · Enter 執行 · Esc 關閉');
@@ -161,7 +161,7 @@ test('M12 the menu opens the setup; 全部拿掉 asks, then puts back the settin
   await page.waitForTimeout(1_000);
   expect(await setup()).toBeNull();
 
-  await test.step('M, then 一鍵設定 on the home step', async () => {
+  await test.step('M, then 模型 hook 設定 on the home step', async () => {
     await key('m');
     await expect.poll(async () => (await state()).modelMenu?.step).toBe('home');
     await key('ArrowUp');

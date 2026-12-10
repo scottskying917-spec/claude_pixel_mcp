@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { OFFICE_HEIGHT, OFFICE_ROWS, OFFICE_WIDTH, parseOffice, tileAt } from './office.ts';
-import { findInspectedCreature, inspectPopup, isAdjacentToBoard, isAdjacentToCabinet, isAdjacentToConsole, isAdjacentToFile, isAdjacentToTerminal, isByUpdateBox } from './proximity.ts';
+import { findInspectedCreature, inspectPopup, isAdjacentToBoard, isAdjacentToCabinet, isAdjacentToConsole, isAdjacentToFile, isAdjacentToTerminal, isByUpdateBox, noteSeenWaits } from './proximity.ts';
 import type { ActivityState, Facing, ModelId, Tile } from './types.ts';
-import { createWorld, type World } from './world.ts';
+import { createWorld, dumpState, shownBubble, type World } from './world.ts';
 
 const office = parseOffice(OFFICE_ROWS);
 
@@ -136,6 +136,124 @@ describe('inspectPopup', () => {
     sonnet.history = [{ ts: '2026-12-04T00:55:00Z', summary: 'only', outcome: 'done' }];
     inspectPopup(office, world, T0)!.history.pop();
     expect(sonnet.history).toHaveLength(1);
+  });
+});
+
+describe('noteSeenWaits (12/10 第 3 點)', () => {
+  const beside = { x: seat.neon.x + 1, y: seat.neon.y };
+  const away = { x: seat.neon.x + 3, y: seat.neon.y + 3 };
+
+  /** Room 1, the player at `tile`, Neon and Hydrogen waiting at their seats since `startedAt`. */
+  function waiting(tile: Tile, startedAt = 1_000): World {
+    const world = standAt(tile, 'down', {});
+    world.room = 1;
+    for (const c of world.creatures.filter((x) => x.id === 'neon' || x.id === 'hydrogen')) {
+      Object.assign(c, { state: 'waiting_user', activityState: 'waiting_user', bubble: '!', startedAtEpochMs: startedAt });
+    }
+    return world;
+  }
+  const bubbleOf = (world: World, id: ModelId) => shownBubble(world, world.creatures.find((c) => c.id === id)!);
+  /** One frame with the player on `tile`. */
+  const frame = (world: World, tile: Tile) => {
+    world.player.tile = tile;
+    noteSeenWaits(office, world);
+  };
+
+  it("keeps the 「!」 while the player stands by, and takes it away once the player leaves; nobody else's goes", () => {
+    const world = waiting(away);
+    frame(world, beside);
+    expect(bubbleOf(world, 'neon')).toBe('!');
+    frame(world, beside);
+    expect(bubbleOf(world, 'neon')).toBe('!');
+    frame(world, away);
+    expect(bubbleOf(world, 'neon')).toBeNull();
+    expect(bubbleOf(world, 'hydrogen')).toBe('!');
+    expect(dumpState(world).creatures.find((c) => c.id === 'neon')!.bubble).toBeNull();
+  });
+
+  it('counts the tile in front of the desk too', () => {
+    const world = waiting(away);
+    frame(world, { x: seat.neon.x, y: seat.neon.y + 2 });
+    frame(world, away);
+    expect(bubbleOf(world, 'neon')).toBeNull();
+  });
+
+  it('shows the 「!」 again for its next wait, which starts later', () => {
+    const world = waiting(away);
+    frame(world, beside);
+    frame(world, away);
+    const neon = world.creatures.find((c) => c.id === 'neon')!;
+    Object.assign(neon, { state: 'working', activityState: 'working', bubble: null, startedAtEpochMs: 2_000 });
+    frame(world, away);
+    Object.assign(neon, { state: 'waiting_user', activityState: 'waiting_user', bubble: '!', startedAtEpochMs: 3_000 });
+    frame(world, away);
+    expect(bubbleOf(world, 'neon')).toBe('!');
+  });
+
+  it('a wait that ends while the player stands by leaves the next one alone', () => {
+    const world = waiting(away);
+    frame(world, beside);
+    Object.assign(world.creatures.find((c) => c.id === 'neon')!, { startedAtEpochMs: 3_000 });
+    frame(world, beside);
+    expect(bubbleOf(world, 'neon')).toBe('!');
+  });
+
+  it('sees nothing on a visit: a creature that walked over to the player is not at its seat', () => {
+    const world = waiting(away);
+    const neon = world.creatures.find((c) => c.id === 'neon')!;
+    Object.assign(neon, { visit: 'talking', tile: { x: away.x - 1, y: away.y } });
+    frame(world, away);
+    Object.assign(neon, { visit: 'seated', tile: { ...seat.neon } });
+    frame(world, away);
+    expect(bubbleOf(world, 'neon')).toBe('!');
+  });
+
+  it('a visit that starts while the player stands by the seat sees nothing; walking off once it is back does', () => {
+    const world = waiting(away);
+    frame(world, beside);
+    const neon = world.creatures.find((c) => c.id === 'neon')!;
+    Object.assign(neon, { visit: 'going', tile: { x: beside.x, y: beside.y - 1 } });
+    frame(world, beside);
+    Object.assign(neon, { visit: 'talking' });
+    frame(world, beside);
+    Object.assign(neon, { visit: 'seated', tile: { ...seat.neon } });
+    frame(world, beside);
+    expect(bubbleOf(world, 'neon')).toBe('!');
+    frame(world, away);
+    expect(bubbleOf(world, 'neon')).toBeNull();
+  });
+
+  it('a quota running out while the player stands by hides nothing for good: back from 0, the 「!」 is up again', () => {
+    const world = waiting(away);
+    frame(world, beside);
+    const neon = world.creatures.find((c) => c.id === 'neon')!;
+    Object.assign(neon, { state: 'exhausted', bubble: null });
+    frame(world, beside);
+    Object.assign(neon, { state: 'waiting_user', bubble: '!' });
+    frame(world, beside);
+    expect(bubbleOf(world, 'neon')).toBe('!');
+  });
+
+  it("forgets the current room's seen waits that ended and those of creatures gone, never another room's", () => {
+    const world = waiting(away);
+    world.seenWaits.set('2|model:neon', 1_000);
+    frame(world, beside);
+    frame(world, away);
+    expect([...world.seenWaits.keys()].sort()).toEqual(['1|model:neon', '2|model:neon']);
+    Object.assign(world.creatures.find((c) => c.id === 'neon')!, { state: 'working', activityState: 'working', bubble: null, startedAtEpochMs: 2_000 });
+    world.seenWaits.set('1|subagent:gone', 500);
+    frame(world, away);
+    expect([...world.seenWaits.keys()]).toEqual(['2|model:neon']);
+  });
+
+  it('keeps each room apart: a room left while the player stood by is seen there only', () => {
+    const world = waiting(away);
+    frame(world, beside);
+    world.room = 2;
+    frame(world, away);
+    expect(bubbleOf(world, 'neon')).toBe('!');
+    world.room = 1;
+    expect(bubbleOf(world, 'neon')).toBeNull();
   });
 });
 

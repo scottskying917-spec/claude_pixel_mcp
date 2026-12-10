@@ -22,7 +22,7 @@ const VISIT_TIMEOUT = 15_000;
 const office = parseOffice(OFFICE_ROWS);
 const ZOOM = 3;
 const UNTRUSTED = '看進度：到 Codex 輸入 /hooks 信任辦公室的 hook';
-const NO_HOOK = '看進度：一鍵設定裝 Codex hook，再 /hooks 信任';
+const NO_HOOK = '看進度：用模型 hook 設定裝好，再 /hooks 信任';
 
 /** Shaped like a real user's file: Codex's import of a Claude Code PreToolUse hook, which must survive as it is. */
 const USERS = { hooks: { PreToolUse: [{ matcher: 'Bash|PowerShell', hooks: [{ type: 'command', command: `"C:/Python/python.exe" -I 'C:\\Users\\demo\\.codex\\hooks\\block.py'`, timeout: 10 }] }] } };
@@ -180,9 +180,11 @@ test("M16 Codex's own events, recorded with --codex, work at the controller's se
   expect((await state()).controller).toBe('codex');
   const before = readFileSync(join(dataDir, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).length;
 
-  await test.step("with no Codex hook installed, Codex's card says to install it from the one-click setup", async () => {
+  await test.step("with no Codex hook installed, Codex's card says to install it from the one-click setup, on one line with no ellipsis", async () => {
     await openControllerCard();
     await expect.poll(cardLines, { timeout: 15_000 }).toContain(NO_HOOK);
+    const line = page.locator('#inspect-popup div').filter({ hasText: NO_HOOK });
+    expect(await line.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   });
 
   await test.step("the prompt and a patch put the controller seat, in Codex's look, to work", async () => {

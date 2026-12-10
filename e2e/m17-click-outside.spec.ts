@@ -174,7 +174,7 @@ test('M17 a click outside each window closes it and walks nowhere; a click insid
     await clickOutside('accounts-window', accountsOpen);
   });
 
-  await test.step('the setup window, from the menu\'s 一鍵設定', async () => {
+  await test.step('the setup window, from the menu\'s 模型 hook 設定', async () => {
     const setupOpen = async () => (await state()).setup !== null;
     await page.keyboard.press('m');
     await page.keyboard.press('ArrowUp');

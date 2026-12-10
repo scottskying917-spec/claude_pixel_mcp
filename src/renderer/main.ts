@@ -99,7 +99,7 @@ async function goToRoom(id: number | undefined): Promise<void> {
 }
 
 const menuEl = document.getElementById('model-switch-menu')!;
-// 「使用說明」 on the menu's home step closes it and opens the tutorial (12/10 第 7 點); 「一鍵設定」 the setup window;
+// 「使用說明」 on the menu's home step closes it and opens the tutorial (12/10 第 7 點); 「模型 hook 設定」 the setup window;
 // 「新增模型」 the accounts window (12/9 第 4 點).
 const menu: ModelSwitchMenu = new ModelSwitchMenu(
   window.pixelApi,

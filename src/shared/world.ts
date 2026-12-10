@@ -79,6 +79,13 @@ export type Creature = CreatureSnapshot & {
 /** What a creature looks like on screen, on its card and in the dump. */
 export const shownLook = (c: Pick<Creature, 'look' | 'callLook'>): Look => c.callLook ?? c.look;
 
+/** Whose wait it is: `c` in the room the creatures are from, as `seenWaits` and `standingBy` key it. */
+export const waitOwner = (world: Pick<World, 'room'>, c: Pick<Creature, 'key'>): string => `${world.room}|${c.key}`;
+
+/** The 「!」 over `c`, on screen and in the dump: the snapshot's, unless the player has seen this wait (12/10 第 3 點). */
+export const shownBubble = (world: Pick<World, 'room' | 'seenWaits'>, c: Pick<Creature, 'key' | 'bubble' | 'startedAtEpochMs'>): '!' | null =>
+  c.bubble !== null && world.seenWaits.get(waitOwner(world, c)) !== c.startedAtEpochMs ? c.bubble : null;
+
 /** A live subagent with no spot (every guest seat and waiting tile is taken): kept, not drawn, until one frees up. */
 export interface Offstage {
   snapshot: CreatureSnapshot;
@@ -99,6 +106,14 @@ export interface World {
   room: number | null;
   /** The fixed creatures' idle walks (M4 D5); null until the window is ready. */
   idle: Idle | null;
+  /**
+   * The waits the player has seen (12/10 第 3 點), by `waitOwner`: when each started. The player stood by the creature
+   * while it waited at its seat, then walked off, so its 「!」 is not drawn. Its next wait starts later and shows the
+   * 「!」 again. Renderer state, not in the snapshot.
+   */
+  seenWaits: Map<string, number>;
+  /** The waits of the creatures the player stands by now, keyed like `seenWaits`: each is seen once the player leaves it. */
+  standingBy: Map<string, number>;
   popup: PopupDump | null;
   snapshotSeq: number;
   controller: ControllerId;
@@ -137,6 +152,8 @@ export function createWorld(office: Office): World {
     rooms: [],
     room: null,
     idle: null,
+    seenWaits: new Map(),
+    standingBy: new Map(),
     popup: null,
     snapshotSeq: 0,
     controller: empty.controller,
@@ -429,7 +446,7 @@ export function dumpState(world: World): OfficeStateDump {
       quotaColor: QUOTA_COLOR[c.quota.status],
       remainingPct: c.quota.remainingPct,
       countdownSec: c.countdownSec,
-      bubble: c.bubble,
+      bubble: shownBubble(world, c),
       task: c.task,
       project: c.project,
       subagent: c.subagent && { ...c.subagent },

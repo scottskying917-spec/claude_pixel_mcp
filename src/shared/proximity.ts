@@ -1,7 +1,7 @@
 import { tileAt, type Office } from './office.ts';
 import type { PopupDump, Tile } from './types.ts';
 import { stepTile } from './motion.ts';
-import { shownLook, type Creature, type World } from './world.ts';
+import { shownBubble, shownLook, waitOwner, type Creature, type World } from './world.ts';
 
 const sameTile = (a: Tile, b: Tile) => a.x === b.x && a.y === b.y;
 
@@ -37,6 +37,29 @@ export function findInspectedCreature(office: Office, world: World): Creature | 
     if (!best || rank < best.rank) best = { creature, rank };
   }
   return best?.creature ?? null;
+}
+
+/**
+ * Notes the waits the player stands by (12/10 第 3 點), open window or not. The player starts standing by a wait next
+ * to a creature that waits on its seat with its 「!」 up (as `reach` has it, so across its desk too), and stands by it
+ * while that same wait lasts and the player can still reach the seat: the creature getting up to walk over, or its
+ * quota running out, changes nothing. A wait the player stood by on the last call and no longer does is seen, so its
+ * 「!」 goes. A visitor talking next to a player away from its seat sees nothing. Then the current room forgets the seen
+ * waits that ended, and those of creatures gone. Once a frame, before the creatures are drawn.
+ */
+export function noteSeenWaits(office: Office, world: World): void {
+  const by = new Map<string, number>();
+  for (const c of world.creatures) {
+    if (c.activityState !== 'waiting_user' || c.startedAtEpochMs === null || c.seat === null || !reach(office, world.player.tile, c.seat)) continue;
+    const owner = waitOwner(world, c);
+    const stood = world.standingBy.get(owner) === c.startedAtEpochMs;
+    if (stood || (c.visit === 'seated' && shownBubble(world, c) !== null)) by.set(owner, c.startedAtEpochMs);
+  }
+  for (const [owner, startedAt] of world.standingBy) if (by.get(owner) !== startedAt) world.seenWaits.set(owner, startedAt);
+  world.standingBy = by;
+  const room = `${world.room}|`;
+  const waits = new Map(world.creatures.map((c) => [waitOwner(world, c), c.startedAtEpochMs]));
+  for (const [owner, startedAt] of world.seenWaits) if (owner.startsWith(room) && waits.get(owner) !== startedAt) world.seenWaits.delete(owner);
 }
 
 /** The card for the creature the player stands by, or null when there is none. */

@@ -193,7 +193,7 @@ describe('ModelSwitchMenu: the home step (12/10 第 9 點)', () => {
       { role: 'about', text: '選一項，Enter 進入' },
       { role: 'selected', text: '▶ 切換模型' },
       { role: 'option', text: '  新增模型（登入 Claude、Gemini、ChatGPT、Grok）' },
-      { role: 'option', text: '  一鍵設定' },
+      { role: 'option', text: '  模型 hook 設定' },
       { role: 'option', text: '  使用說明' },
       { role: 'hint', text: '↑↓ 選擇 · Enter 進入 · Esc 關閉' },
     ]);
@@ -230,7 +230,7 @@ describe('ModelSwitchMenu: the home step (12/10 第 9 點)', () => {
     }
   });
 
-  it('Enter on 「新增模型」, 「一鍵設定」 or 「使用說明」 closes the menu, then hands over to its window once; no list is asked for', () => {
+  it('Enter on 「新增模型」, 「模型 hook 設定」 or 「使用說明」 closes the menu, then hands over to its window once; no list is asked for', () => {
     for (const [down, handed] of [
       [1, 'accounts'],
       [2, 'setups'],

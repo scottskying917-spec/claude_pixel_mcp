@@ -461,6 +461,7 @@ export interface CreatureDump {
   quotaColor: QuotaColor;
   remainingPct: number | null;
   countdownSec: number | null;
+  /** The 「!」 drawn over its head: null once the player has seen this wait (12/10 第 3 點). */
   bubble: '!' | null;
   task: string | null;
   project: string | null;

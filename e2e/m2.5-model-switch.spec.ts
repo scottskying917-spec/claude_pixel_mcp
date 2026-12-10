@@ -187,7 +187,7 @@ test('M2.5-U3 the terminal and M open the menu; an open menu takes every key; on
     const text = await menuBox().textContent();
     // Eleven of the twelve rows show; the last, an Orchestrator, scrolls in with the cursor.
     for (const name of ['Claude Code · Fable', 'agy · Gemini 4 Hydrogen', 'agy · Orchestrator (Carbon)', '▼ 下面還有 1 個', '↑↓ 選擇 · ←→ 強度 · Enter 下一步 · Esc 關閉']) expect(text).toContain(name);
-    for (const name of ['新增模型', '一鍵設定', '使用說明']) expect(text).not.toContain(name);
+    for (const name of ['新增模型', '模型 hook 設定', '使用說明']) expect(text).not.toContain(name);
     expect(text).not.toContain('agy · Orchestrator (Argon)');
     expect(text).not.toMatch(/\((Low|Medium|High|XHigh)\)/);
     expect(text).not.toContain(dir);
@@ -219,7 +219,7 @@ test('M2.5-U3 the terminal and M open the menu; an open menu takes every key; on
     await walk(['ArrowLeft', 'ArrowLeft', 'ArrowLeft'], spawn);
     await press('m');
     await expect.poll(menu).toMatchObject({ open: true, step: 'home', homeItem: 'model', models: [], detect: null });
-    await expect(menuBox().locator('> div')).toHaveText(['選單', '選一項，Enter 進入', '▶ 切換模型', '  新增模型（登入 Claude、Gemini、ChatGPT、Grok）', '  一鍵設定', '  使用說明', '↑↓ 選擇 · Enter 進入 · Esc 關閉']);
+    await expect(menuBox().locator('> div')).toHaveText(['選單', '選一項，Enter 進入', '▶ 切換模型', '  新增模型（登入 Claude、Gemini、ChatGPT、Grok）', '  模型 hook 設定', '  使用說明', '↑↓ 選擇 · Enter 進入 · Esc 關閉']);
     await shot('menu-home');
     await press('Enter');
     await expect.poll(async () => (await menu())?.detect).toBe('done');

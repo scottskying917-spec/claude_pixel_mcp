@@ -30,6 +30,7 @@
 | `creatures[].visit` | `seated`, `going` (walking to the player), `talking` (next to the player for 5 s), `returning` (walking back), or `queued` (waiting on its seat for a free tile next to the player). |
 | `creatures[].idle` | What it does with nothing to do (M4 D5): `none`, `dozing` (on its seat, a `zzz` over its head), `to_pantry`, `at_pantry` (on a pantry tile, facing up to the counter), or `returning` (new work or an exhausted quota walks it back to its seat). Always `none` while it visits the player. Only a creature on its own seat (`none` or `dozing`, and `visit` `seated` or `queued`) blocks the player. |
 | `creatures[].speech` | The bubble text while it talks: `找你！` for Tier 1, `做完了！` for Tier 2. Null otherwise. |
+| `creatures[].bubble` | `!` while the creature waits on the player (a permission, a finished turn), null otherwise, and null too once the player has stood by it at its seat and walked off (12/10 第 3 點): it is what is drawn. |
 | `idleThresholdMs` | How long a creature has nothing to do before it idles: 20000 in normal mode. Null means never, which is isolated mode unless `PIXEL_OFFICE_IDLE_MS` is a positive integer; `PIXEL_OFFICE_IDLE_SEED` then fixes the doze-or-pantry rolls. Both variables are ignored in normal mode. |
 | `popup` | The open inspect card, or null. |
 | `snapshotSeq` | The last data snapshot applied, 0 before the first. |

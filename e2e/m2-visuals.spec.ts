@@ -180,4 +180,21 @@ test('M2-U4 the office shows quota, state cues and the inspect card', async () =
     expect(await cardLines()).toEqual(['Melo · claude-sonnet-5 · Explore', '工作中', AGENT_DESCRIPTION, '專案：demo-office', expect.stringMatching(/^已跑 /), '額度 ?']);
     await shot('08-melo-card');
   });
+
+  await test.step("standing by a waiting creature keeps its 「!」; walking off takes it away, and its next wait shows it again (12/10 第 3 點)", async () => {
+    emit(['activity', '--model', 'neon', '--state', 'waiting_user', '--task', '等你核准']);
+    await expectCreature('neon', { state: 'waiting_user', bubble: '!' });
+    await walkTo({ x: inFrontOf('neon').x, y: inFrontOf('neon').y + 3 });
+    await walkTo(inFrontOf('neon'));
+    await expect.poll(async () => (await state()).popup?.instanceId, { timeout: 5_000 }).toBe('model:neon');
+    expect(await creature('neon')).toMatchObject({ state: 'waiting_user', bubble: '!' });
+    await shot('09-neon-waiting-player-by');
+    await walkTo({ x: inFrontOf('neon').x, y: inFrontOf('neon').y + 3 });
+    await expectCreature('neon', { state: 'waiting_user', bubble: null });
+    await shot('10-neon-wait-seen');
+    emit(['activity', '--model', 'neon', '--state', 'working', '--task', '跑單元測試']);
+    await expectCreature('neon', { state: 'working', bubble: null });
+    emit(['activity', '--model', 'neon', '--state', 'waiting_user', '--task', '等你回覆']);
+    await expectCreature('neon', { state: 'waiting_user', bubble: '!' });
+  });
 });

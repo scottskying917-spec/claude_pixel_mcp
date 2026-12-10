@@ -56,7 +56,7 @@ export interface SetupService {
 }
 
 export const SETUP_TEXT = {
-  unavailable: '從原始碼執行時不提供一鍵設定，請用 npm run hook-snippet',
+  unavailable: '從原始碼執行時不提供模型 hook 設定，請用 npm run hook-snippet',
   conflict: (file: string) => `${file} 剛好被別的程式改了，沒有寫入：請再按一次`,
   writeFailed: (file: string, code: string) => `寫不進 ${file}（${code}），沒有寫入`,
   readFailed: (file: string, code: string) => `讀不到 ${file}（${code}），沒有改它`,

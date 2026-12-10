@@ -3,7 +3,7 @@
  * focus or the mouse, so the scene's single keydown handler feeds it every key while it is open.
  * All text goes in with `textContent`: labels, warnings and errors come from the main process.
  * Three steps since 12/10 (第 9 點): M opens the home step, which picks 「切換模型」, 「新增模型」 (the accounts window),
- * 「一鍵設定」 or 「使用說明」. The model step shows main's last list at once and asks main to detect again, then takes
+ * 「模型 hook 設定」 or 「使用說明」. The model step shows main's last list at once and asks main to detect again, then takes
  * the new list in place. Enter on a model asks for its conversations (12/8); Enter on one of those opens the terminal.
  * The terminal, the Opus banner and its toast open the model step directly, where Escape closes the menu.
  * One row per model since 12/9 (第 2 點): ←→ picks the row's effort, and each row keeps its own while the menu is open.
@@ -23,7 +23,7 @@ export const MENU_TEXT = {
   home: {
     model: '切換模型',
     accounts: '新增模型（登入 Claude、Gemini、ChatGPT、Grok）',
-    setup: '一鍵設定',
+    setup: '模型 hook 設定',
     help: '使用說明',
   } satisfies Record<MenuHomeItem, string>,
   title: '切換主控',
@@ -243,7 +243,7 @@ function onKey(state: MenuState, action: MenuAction, request: number, scan: numb
     if (action === 'back') return { kind: 'closed' };
     if (action === 'up' || action === 'down') return { ...state, item: step(state.item, action, MENU_HOME_ITEMS.length) };
     if (action !== 'confirm') return state;
-    // 「新增模型」, 「一鍵設定」 and 「使用說明」 close the menu and hand over to their window.
+    // 「新增模型」, 「模型 hook 設定」 and 「使用說明」 close the menu and hand over to their window.
     return MENU_HOME_ITEMS[state.item] === 'model' ? { kind: 'loading', scan, viaHome: true, failed: null } : { kind: 'closed' };
   }
   if (state.kind === 'loading-conversations' || state.kind === 'conversations') {
@@ -289,7 +289,7 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 
 /**
  * Runs the menu over the IPC; `show` gets every new state, and `openAccounts`, `openSetup` or `openHelp` runs once Enter
- * on 「新增模型」, 「一鍵設定」 or 「使用說明」 closed the menu.
+ * on 「新增模型」, 「模型 hook 設定」 or 「使用說明」 closed the menu.
  */
 export class ModelSwitchMenu {
   private readonly api: MenuApi;

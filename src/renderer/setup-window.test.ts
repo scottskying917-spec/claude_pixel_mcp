@@ -97,7 +97,7 @@ describe('SetupWindow', () => {
       error: null,
     });
     expect(t.text()).toEqual([
-      '一鍵設定',
+      '模型 hook 設定',
       SETUP_TEXT.about,
       '▶ [x] Claude Code hook：未設定 → 加入 9 個事件到 ~/.claude/settings.json',
       '  [x] Claude Code 狀態列：沒有狀態列 → 裝辦公室的（顯示模型和額度，並記錄 Opus 額度）',
@@ -247,7 +247,7 @@ describe('SetupWindow', () => {
   it('a source checkout in default mode: says so, writes nothing, Enter or Escape closes', async () => {
     const t = await opened({ available: false, items: [], shell: null, prompt: false, files: FILES });
     expect(t.dump()).toMatchObject({ step: 'items', available: false, row: null });
-    expect(t.text()).toEqual(['一鍵設定', SETUP_TEXT.about, SETUP_TEXT.unavailable, 'Esc 關閉']);
+    expect(t.text()).toEqual(['模型 hook 設定', SETUP_TEXT.about, SETUP_TEXT.unavailable, 'Esc 關閉']);
     t.press(' ');
     t.press('ArrowDown');
     expect(t.win.isOpen).toBe(true);

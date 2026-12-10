@@ -69,7 +69,7 @@ describe('popupLines', () => {
 
   it('tells how to get Codex\'s progress, on the controller wearing the Codex look, until the room has had a Codex hook event (12/10 第 6 點)', () => {
     const tobi = { ...neon, id: 'opus' as const, look: 'codex' as const, state: 'idle' as const, task: null, elapsedSec: null };
-    expect(CODEX_NO_HOOK).toBe('看進度：一鍵設定裝 Codex hook，再 /hooks 信任');
+    expect(CODEX_NO_HOOK).toBe('看進度：用模型 hook 設定裝好，再 /hooks 信任');
     expect(CODEX_UNTRUSTED).toBe('看進度：到 Codex 輸入 /hooks 信任辦公室的 hook');
     // Not installed: the setup first. Installed with no event yet: trust it in /hooks. An event seen: no line.
     expect(popupLines(tobi, 'Tobi', { installed: false, hooked: false })[2]).toBe(CODEX_NO_HOOK);

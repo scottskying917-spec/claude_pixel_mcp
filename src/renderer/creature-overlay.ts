@@ -184,8 +184,11 @@ export class CreatureOverlay {
     this.speech.hidden = true;
   }
 
-  /** Draws `creature` as the world has it. Cheap when nothing changed, so the scene calls it every frame. */
-  sync(creature: Creature, badge: CreatureBadge, deltaMs: number): void {
+  /**
+   * Draws `creature` as the world has it, its 「!」 only while `bubble` (`shownBubble`). Cheap when nothing changed, so
+   * the scene calls it every frame.
+   */
+  sync(creature: Creature, badge: CreatureBadge, bubble: boolean, deltaMs: number): void {
     // The look follows the model in use (12/9 第 3 點): the same sprite takes the new sheet, where it stands.
     const sheet = spriteKey(shownLook(creature));
     if (this.sprite.texture.key !== sheet && this.scene.textures.exists(sheet)) this.sprite.setTexture(sheet);
@@ -207,7 +210,7 @@ export class CreatureOverlay {
     const color = QUOTA_COLOR[creature.quota.status];
     const countdown = creature.countdownSec === null ? null : formatDuration(creature.countdownSec);
     const dozing = creature.idle === 'dozing';
-    const key = `${cue}|${color}|${creature.quota.remainingPct}|${countdown}|${badge}|${home}|${creature.speech}|${dozing}`;
+    const key = `${cue}|${bubble}|${color}|${creature.quota.remainingPct}|${countdown}|${badge}|${home}|${creature.speech}|${dozing}`;
     if (key === this.shown) return;
     this.shown = key;
 
@@ -217,7 +220,7 @@ export class CreatureOverlay {
     this.setBounce(cue === 'bounce' && home, seat?.y ?? this.sprite.y);
     // While it talks, the speech bubble says it all.
     const talking = creature.speech !== null;
-    this.bubble.setVisible(cue === 'bubble' && !talking);
+    this.bubble.setVisible(bubble && !talking);
 
     // A fixed creature's quota bar and badge, on its desk. Melo's bar stands for Sonnet's quota, so a subagent has none.
     const g = this.desk.clear();

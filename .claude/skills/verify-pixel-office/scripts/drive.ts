@@ -985,8 +985,8 @@ async function modelSwitch(s: Session): Promise<void> {
   const homeLines = await s.page.locator('#model-switch-menu > div').allTextContents();
   check(
     s,
-    'M opens the home step away from the terminal (12/10 第 9 點): 切換模型, 新增模型, 一鍵設定 and 使用說明, the cursor on 切換模型, no list asked for yet',
-    home.modelMenu?.homeItem === 'model' && home.modelMenu.models.length === 0 && show(homeLines) === show(['選單', '選一項，Enter 進入', '▶ 切換模型', '  新增模型（登入 Claude、Gemini、ChatGPT、Grok）', '  一鍵設定', '  使用說明', '↑↓ 選擇 · Enter 進入 · Esc 關閉']),
+    'M opens the home step away from the terminal (12/10 第 9 點): 切換模型, 新增模型, 模型 hook 設定 and 使用說明, the cursor on 切換模型, no list asked for yet',
+    home.modelMenu?.homeItem === 'model' && home.modelMenu.models.length === 0 && show(homeLines) === show(['選單', '選一項，Enter 進入', '▶ 切換模型', '  新增模型（登入 Claude、Gemini、ChatGPT、Grok）', '  模型 hook 設定', '  使用說明', '↑↓ 選擇 · Enter 進入 · Esc 關閉']),
     { menu: home.modelMenu, lines: homeLines },
   );
   await shot('menu-home');
@@ -1193,7 +1193,7 @@ async function findMe(s: Session): Promise<void> {
   const [talking, onScreen, counted] = [await readState(s), await screen(), await sideEffects(s)];
   const opus = creatureOf(talking, 'opus');
   check(s, 'Opus stands next to the player, faces them and says 找你！, on screen too', nextTo(opus.tile, player) && opus.facing === facingTo(opus.tile, player) && opus.speech === '找你！' && show(onScreen.speech) === show(['找你！']), { opus, speech: onScreen.speech });
-  check(s, 'the banner shows Koru：這輪做完了', show(talking.banner) === show({ model: 'opus', summary: '這輪做完了', offersSwitch: false, offersWorkflow: false }) && !onScreen.banner.hidden && onScreen.banner.text === 'Koru：這輪做完了', { banner: talking.banner, dom: onScreen.banner });
+  check(s, 'the banner shows Koru：這輪做完了', show(talking.banner) === show({ model: 'opus', summary: '這輪做完了', offersSwitch: false, offersWorkflow: false, offersRoom: null }) && !onScreen.banner.hidden && onScreen.banner.text === 'Koru：這輪做完了', { banner: talking.banner, dom: onScreen.banner });
   check(s, 'the call counts once as Tier 1 with a toast and a sound', show(talking.notifications) === show({ tier1: 1, tier2: 0, toast: 1, sound: 1, lastSound: 'default' }), talking.notifications);
   check(s, 'isolated: no real toast, and the one sound played at volume 0', counted.realToasts === 0 && counted.plays.length === 1 && counted.plays[0].volume === 0 && counted.plays[0].src.endsWith('/sfx/find-me.wav'), counted);
   await shot('opus-talking');
@@ -2363,7 +2363,7 @@ async function setupJourney(s: Session): Promise<void> {
   await shot('menu-row');
   await press('Enter');
   await waitState('setup.step=items');
-  check(s, 'M then 一鍵設定 opens it again, the menu closed', (await readState(s)).modelMenu?.open === false, (await readState(s)).modelMenu);
+  check(s, 'M then 模型 hook 設定 opens it again, the menu closed', (await readState(s)).modelMenu?.open === false, (await readState(s)).modelMenu);
   for (let i = 0; i < 8 && (await setupOf())?.row !== 'remove'; i++) await press('ArrowDown');
   await press('Enter');
   await waitState('setup.op=remove');

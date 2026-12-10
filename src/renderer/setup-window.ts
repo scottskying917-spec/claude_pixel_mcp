@@ -22,10 +22,10 @@ const ITEM_NAMES: Readonly<Record<SetupItemId, string>> = { hooks: 'Claude Code 
 const ITEM_FILE: Readonly<Record<SetupItemId, SetupFileId>> = { hooks: 'claudeSettings', statusline: 'claudeSettings', agy: 'agyHooks', codex: 'codexHooks' };
 
 export const SETUP_TEXT = {
-  title: '一鍵設定',
+  title: '模型 hook 設定',
   about: '讓辦公室看得到 Claude Code、agy 和 Codex 在做什麼。寫入前會先備份，只加辦公室自己的設定。',
   loading: '讀取設定…',
-  unavailable: '從原始碼執行時不提供一鍵設定，請用 npm run hook-snippet',
+  unavailable: '從原始碼執行時不提供模型 hook 設定，請用 npm run hook-snippet',
   actions: { install: '寫入勾選的項目', remove: '全部拿掉', later: '以後再說' } as Readonly<Record<SetupOp | 'later', string>>,
   nothingChecked: '沒有勾選要寫入的項目',
   nothingToRemove: '設定裡沒有辦公室的東西可以拿掉',
