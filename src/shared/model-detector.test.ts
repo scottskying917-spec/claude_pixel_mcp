@@ -28,17 +28,29 @@ const melo = { agent_id: 'agent-a1', agent_type: 'Explore' };
 
 describe('detectDelegate', () => {
   it.each([
-    ['agy -p "review this" --model gemini-4-neon-high --mode plan', 'neon'],
-    ['agy -p "review this"', 'neon'],
-    ['agy --print "x" --model=gemini-4-hydrogen-high', 'hydrogen'],
-    ['agy -p "x" --model gemini-4-neon-high --model gemini-4-hydrogen-high', 'neon'],
-    ['agy -p "x" -m GEMINI-4-HYDROGEN', 'hydrogen'],
-    ['cd "C:\\Users\\demo\\proj" && agy.exe -p "$(cat .ai/prompt.md)" --model gemini-4-neon-xhigh', 'neon'],
-    ['timeout 300 agy -p "x" --model gemini-4-hydrogen-high 2>&1 | tee .ai/out.json', 'hydrogen'],
-    ['grok -p "what does X say about vitest 5" --format json', 'grok'],
-    ['GROK_HOME=/tmp/g grok --print "x"', 'grok'],
-  ] as const)('%s -> %s', (command, model) => {
-    expect(detectDelegate(command)).toBe(model);
+    ['agy -p "review this" --model gemini-4-neon-high --mode plan', 'neon', 'gemini-4-neon-high'],
+    ['agy -p "review this"', 'neon', null],
+    ['agy --print "x" --model=gemini-4-hydrogen-high', 'hydrogen', 'gemini-4-hydrogen-high'],
+    ['agy -p "x" --model gemini-4-neon-high --model gemini-4-hydrogen-high', 'neon', 'gemini-4-neon-high'],
+    ['agy -p "x" -m GEMINI-4-HYDROGEN', 'hydrogen', 'GEMINI-4-HYDROGEN'],
+    ['cd "C:\\Users\\demo\\proj" && agy.exe -p "$(cat .ai/prompt.md)" --model gemini-4-neon-xhigh', 'neon', 'gemini-4-neon-xhigh'],
+    ['timeout 300 agy -p "x" --model gemini-4-hydrogen-high 2>&1 | tee .ai/out.json', 'hydrogen', 'gemini-4-hydrogen-high'],
+    // Carbon's work lands on Neon's desk, and its model gives the look (12/9 第 3 點).
+    ['agy -p "x" --model gemini-4-carbon-high', 'neon', 'gemini-4-carbon-high'],
+    ['agy -p "x" --model gemini-4-hydrogen-high', 'hydrogen', 'gemini-4-hydrogen-high'],
+    // A model without a model id's shape still counts, but the line keeps none of it.
+    ['agy -p "x" --model "gemini carbon; echo hi"', 'neon', null],
+    [`agy -p "x" --model ${FAKE_KEY}-neon`, 'neon', null],
+    ['agy -p "x" --model gemini-AIzaSyA1b2C3d4E5f6G7h8I9j0K-neon', 'neon', null],
+    ['agy -p "x" --model C:/Users/demo/gemini-4-neon', 'neon', null],
+    ['agy -p "x" --model gemini-4/../neon', 'neon', null],
+    ['agy -p "x" --model "gemini-4-neon high"', 'neon', null],
+    [`agy -p "x" --model gemini-4-neon-high-${'x'.repeat(30)}`, 'neon', null],
+    ['agy -p "x" --model gemini-4-neon-1-2-3-4-5-6', 'neon', null],
+    ['grok -p "what does X say about vitest 5" --format json', 'grok', null],
+    ['GROK_HOME=/tmp/g grok --print "x"', 'grok', null],
+  ] as const)('%s -> %s', (command, creature, model) => {
+    expect(detectDelegate(command)).toEqual({ creature, model });
   });
 
   it.each([
@@ -54,7 +66,7 @@ describe('detectDelegate', () => {
   });
 
   it('reads a grok call quoted inside an agy prompt as an agy call', () => {
-    expect(detectDelegate('agy -p "then run grok -p hello" --model gemini-4-hydrogen-high')).toBe('hydrogen');
+    expect(detectDelegate('agy -p "then run grok -p hello" --model gemini-4-hydrogen-high')?.creature).toBe('hydrogen');
   });
 });
 
@@ -124,11 +136,11 @@ describe('hookPayloadToPixelEvent', () => {
     expect(JSON.stringify(event)).not.toContain('a.ts');
   });
 
-  it('attributes a background agy call to Neon and keeps nothing of the command', () => {
+  it('attributes a background agy call to Neon and keeps nothing of the command but its model id', () => {
     const input = { command: `agy -p "use ${FAKE_KEY} on ${DEMO_HOME}\\plan.md" --model gemini-4-neon-high`, run_in_background: true };
     const event = toEvent(preToolUse('Bash', input, 'toolu_2'))!;
-    expect(event).toMatchObject({ detected_model: 'neon', run_in_background: true, summary: '執行指令' });
-    expect(JSON.stringify(event)).not.toMatch(/sk-test|agy|gemini-4|plan\.md/);
+    expect(event).toMatchObject({ detected_model: 'neon', delegate_model: 'gemini-4-neon-high', run_in_background: true, summary: '執行指令' });
+    expect(JSON.stringify({ ...event, delegate_model: null })).not.toMatch(/sk-test|agy|gemini-4|plan\.md/);
   });
 
   it('takes the background task id and output file from PostToolUse(Bash)', () => {
@@ -208,12 +220,12 @@ describe('review fixes (M2-U1)', () => {
   });
 
   it('keeps Windows path separators inside double quotes, and still unescapes \\" and \\\\', () => {
-    expect(detectDelegate('"C:\\Program Files\\agy\\agy.exe" -p "review" --model gemini-4-hydrogen-high')).toBe('hydrogen');
-    expect(detectDelegate('& "C:\\Users\\demo\\bin\\grok.ps1" -p "x"')).toBe('grok');
+    expect(detectDelegate('"C:\\Program Files\\agy\\agy.exe" -p "review" --model gemini-4-hydrogen-high')?.creature).toBe('hydrogen');
+    expect(detectDelegate('& "C:\\Users\\demo\\bin\\grok.ps1" -p "x"')?.creature).toBe('grok');
     expect(isVerifyCommand('"C:\\Users\\demo\\proj\\node_modules\\.bin\\vitest.cmd" run')).toBe(true);
     expect(isVerifyCommand('"C:\\Program Files\\nodejs\\npm.cmd" test')).toBe(true);
-    expect(detectDelegate('agy -p "say \\"grok -p\\" twice"')).toBe('neon');
-    expect(detectDelegate('"\\\\server\\share\\grok.exe" -p "x"')).toBe('grok');
+    expect(detectDelegate('agy -p "say \\"grok -p\\" twice"')?.creature).toBe('neon');
+    expect(detectDelegate('"\\\\server\\share\\grok.exe" -p "x"')?.creature).toBe('grok');
   });
 
   it('decides is_verify from the full command, however long', () => {

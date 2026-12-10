@@ -9,6 +9,7 @@ import {
   WORKFLOW_FILE_BROKEN,
   WORKFLOW_PART_DROPPED,
   WORKFLOW_ROLES,
+  deskLabels,
   expiryDue,
   formatWorkflowFile,
   groupQuotas,
@@ -361,5 +362,29 @@ describe('the rules file (D1)', () => {
   it('a mix of options or a saved template is 「自訂分工」', () => {
     const mix = { ...CLAUDE_ONLY, x: optionOf('x', 'websearch')!.id };
     expect(renderWorkflowRules({ active: active(mix), templateName: null, utcOffsetMin: 0 })).toContain('- 模板：自訂分工\n');
+  });
+});
+
+describe('desk labels (12/9 第 3 點)', () => {
+  const template = (id: string) => BUILT_IN_TEMPLATES.find((t) => t.id === id)!.assignment;
+
+  it('labels each desk with the roles its creature takes: the standard workflow puts every Gemini role on Neon', () => {
+    expect(deskLabels(STANDARD_ASSIGNMENT)).toEqual({ opus: '主控', neon: '分析、審查、高風險、Google、讀檔', hydrogen: '', grok: 'X', sonnet: '' });
+  });
+
+  it("puts the controller's own work and WebSearch on its desk, and every subagent role with its model on Sonnet's", () => {
+    expect(deskLabels(template('claude-only'))).toEqual({
+      opus: '主控：分析、Google',
+      neon: '',
+      hydrogen: '',
+      grok: 'X',
+      sonnet: '審查(Sonnet)、高風險(Fable)、讀檔(Haiku)',
+    });
+    expect(deskLabels(template('save-quota')).sonnet).toBe('審查(Sonnet)、高風險(Sonnet)、讀檔(Haiku)');
+  });
+
+  it("names an agy model that looks unlike its desk: Carbon at Neon's; Hydrogen roles go to Hydrogen's desk", () => {
+    const custom = { ...STANDARD_ASSIGNMENT, review: 'agy:gemini-4-carbon-high', risky_review: 'agy:gemini-4-neon-xhigh', google: 'agy:gemini-4-hydrogen-high', x: 'websearch', bulk_read: 'sub:haiku-medium' } as const;
+    expect(deskLabels(custom)).toEqual({ opus: '主控：X', neon: '分析、審查(Carbon)、高風險', hydrogen: 'Google', grok: '', sonnet: '讀檔(Haiku)' });
   });
 });

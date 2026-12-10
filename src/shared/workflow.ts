@@ -4,9 +4,11 @@
  * Claude Code, and the quota notices (a weekly reset, a temporary workflow running out). Pure: main and renderer share it.
  */
 import { findAgyGroup, isIsoDate, type QuotaLine } from './formats.ts';
+import { lookOfModel } from './looks.ts';
+import { geminiCreatureOf } from './model-detector.ts';
 import { agyModelOf, isValidAgyModelId } from './model-switch.ts';
 import { AGY_STALE_MS, LOW_QUOTA_PCT, STATUSLINE_STALE_MS, normalizeAgyClaudeQuota, normalizeClaudeQuota, normalizeGeminiQuota, type QuotaInputs } from './quota-normalizer.ts';
-import type { ControllerId, FindMeCall, ModelId } from './types.ts';
+import { MODEL_IDS, type ControllerId, type FindMeCall, type ModelId } from './types.ts';
 
 // ---- Roles, runners and options ----
 
@@ -173,6 +175,52 @@ export function newCustomTemplate(custom: readonly WorkflowTemplate[], assignmen
   let n = 1;
   while (used.has(`custom-${n}`)) n++;
   return { id: `custom-${n}`, name: customName(String(n)), builtIn: false, assignment, savedAt: now.toISOString() };
+}
+
+// ---- Desk labels (12/9 第 3 點) ----
+
+/** A role as a desk's label names it. */
+export const ROLE_SHORT_NAMES: Readonly<Record<WorkflowRole, string>> = { analysis: '分析', review: '審查', risky_review: '高風險', google: 'Google', x: 'X', bulk_read: '讀檔' };
+
+/**
+ * The desk a runner's work lands on, as the office routes events: the controller's for the controller and its
+ * WebSearch, Sonnet's for every Claude subagent, the Gemini creature an agy model runs as, and Grok's.
+ */
+export function deskOf(r: Runner): ModelId {
+  switch (r.kind) {
+    case 'controller':
+    case 'websearch':
+      return 'opus';
+    case 'subagent':
+      return 'sonnet';
+    case 'grok':
+      return 'grok';
+    case 'agy':
+      return geminiCreatureOf(r.model) ?? 'neon';
+  }
+}
+
+/**
+ * The line under each fixed desk: the roles it covers in `a`, in role order. The controller's desk says 主控 first;
+ * Sonnet's desk holds the subagents' roles, each with its model; a role whose agy model looks unlike its desk names it
+ * (Carbon at Neon's). Empty for a desk with no role but the controller's.
+ */
+export function deskLabels(a: Assignment): Readonly<Record<ModelId, string>> {
+  const roles = Object.fromEntries(MODEL_IDS.map((id) => [id, [] as string[]])) as Record<ModelId, string[]>;
+  for (const role of WORKFLOW_ROLES) {
+    const { runner } = optionOf(role, a[role])!;
+    const desk = deskOf(runner);
+    const model = runner.kind === 'subagent' ? MODEL_NAMES[runner.model] : runner.kind === 'agy' && lookOfModel(runner.model) !== desk ? shortName(runner) : null;
+    // Half-width brackets: the label has two short lines under the desk.
+    roles[desk].push(model === null ? ROLE_SHORT_NAMES[role] : `${ROLE_SHORT_NAMES[role]}(${model})`);
+  }
+  return Object.fromEntries(
+    MODEL_IDS.map((id) => {
+      const list = roles[id].join('、');
+      if (id !== 'opus') return [id, list];
+      return [id, list === '' ? '主控' : `主控：${list}`];
+    }),
+  ) as Record<ModelId, string>;
 }
 
 // ---- How long a workflow lasts (D6) ----
@@ -442,6 +490,7 @@ const caller = (model: ModelId, reason: FindMeCall['reason'], id: string, atMs: 
   id: `${reason}:${id}`,
   ts: new Date(atMs).toISOString(),
   model,
+  look: model,
   instanceId: `model:${model}`,
   tier: 1,
   reason,

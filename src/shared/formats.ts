@@ -201,6 +201,11 @@ export interface PixelEvent {
    * when Claude started a model with none; the state machine then decides who works, with `agy` and the controller.
    */
   detected_model: ModelId | null;
+  /**
+   * The `--model` a Claude `agy -p` names, when it is a plain model id: the look of the work (Carbon at Neon's desk,
+   * 12/9 第 3 點). Null otherwise, and on lines written before it existed.
+   */
+  delegate_model: string | null;
   /** Set only by `emit activity`; M2's state machine derives the state from hook events otherwise. */
   state: AgentState | null;
   /**
@@ -290,6 +295,7 @@ export function parsePixelEvent(line: string): PixelEvent {
     tool_use_id: text('tool_use_id'),
     run_in_background: flag('run_in_background'),
     detected_model: nullableField(raw, 'detected_model', (m): m is ModelId => MODEL_IDS.includes(m as ModelId), 'a known model'),
+    delegate_model: text('delegate_model'),
     state: nullableField(raw, 'state', (s): s is AgentState => AGENT_STATES.includes(s as AgentState), 'a known state'),
     subagent: parseSubagent(raw.subagent),
     notification_type: text('notification_type'),

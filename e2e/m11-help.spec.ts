@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { MANUAL_CHAPTER_IDS } from '../src/shared/manual.ts';
 import { parseManifest } from '../src/shared/manifest.ts';
 import { OFFICE_ROWS, TILE_SIZE, parseOffice } from '../src/shared/office.ts';
-import { MODEL_IDS, type OfficeStateDump, type Tile } from '../src/shared/types.ts';
+import { LOOKS, type OfficeStateDump, type Tile } from '../src/shared/types.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const SHOTS = join(ROOT, 'test-results', 'm11-help');
@@ -13,7 +13,8 @@ const office = parseOffice(OFFICE_ROWS);
 const ZOOM = 3;
 /** The creatures' names the scene loads, from the built manifest. */
 const SHEETS = parseManifest(JSON.parse(readFileSync(join(ROOT, 'dist', 'sprites', 'manifest.json'), 'utf8')));
-const NAMES = MODEL_IDS.map((id) => SHEETS.find((s) => s.id === `creature_${id}`)!.name);
+/** Every look's name: the chapter names each owl, snake and star with its model and colour (12/9 第 3 點). */
+const NAMES = LOOKS.map((look) => SHEETS.find((s) => s.id === `creature_${look}`)!.name);
 /** A walk across the office, however slow the machine is. */
 const WALK_TIMEOUT = 15_000;
 const READ_HINT = '↑↓ 捲動 · PgUp PgDn 翻頁 · Esc 或 Backspace 回清單';
@@ -126,7 +127,7 @@ test('M11 the menu’s 「使用說明」 row opens the cabinet on the manual; a
     expect(lines[0]).toBe('角色和顏色');
     expect(lines.at(-1)).toBe(READ_HINT);
     const body = (await box().locator('div.text').allTextContents()).join('\n');
-    for (const name of NAMES) expect(body).toContain(`・${name}：`);
+    for (const name of NAMES) expect(body).toMatch(new RegExp(`${name}（[A-Z][a-z]+，`));
     const rect = (await box().boundingBox())!;
     expect(rect.y + rect.height).toBeLessThanOrEqual(672);
     await shot('03-manual-creatures');

@@ -20,7 +20,7 @@ import {
   setQuotas,
   tickTimeouts,
 } from '../../shared/state-machine.ts';
-import type { ControllerId, FindMeCall, OfficeSnapshot } from '../../shared/types.ts';
+import type { ClaudeLaunch, ControllerId, FindMeCall, OfficeSnapshot } from '../../shared/types.ts';
 import type { WorkflowQuotaInputs } from '../../shared/workflow.ts';
 import { AGY_POLL_MS, pollAgy, runAgyUsage, type AgyRunner } from '../watchers/agy-poller.ts';
 import { createEventsTailer, type TailerOptions } from '../watchers/events-tailer.ts';
@@ -39,6 +39,8 @@ export interface OfficeStoreOptions {
   onError?(error: unknown): void;
   /** Who has taken over the work at startup (`controller.json`); Claude Code by default. */
   controller?: ControllerId;
+  /** How Claude Code last started from the menu (`controller.json`): the controller's look under Claude Code. */
+  claude?: ClaudeLaunch | null;
   /** Default mode only; isolated mode never runs agy. */
   runAgy?: AgyRunner;
   tickMs?: number;
@@ -55,8 +57,11 @@ export interface OfficeStore {
   /** The first snapshot, once events have been replayed and quotas read: its `seq` is above 0. */
   initialLoad(): Promise<OfficeSnapshot>;
   snapshot(): OfficeSnapshot;
-  /** Switches who has taken over the work: Opus's quota moves with it, and a snapshot is pushed. */
-  setController(controller: ControllerId): void;
+  /**
+   * Switches who has taken over the work, with how Claude Code last started from the menu: Opus's quota and the
+   * controller's look move with it, and a snapshot is pushed.
+   */
+  setController(controller: ControllerId, claude: ClaudeLaunch | null): void;
   /** The quota sources as last read, with the bound project's own STATE.md lines: what the workflow board reads (M8). */
   quotaInputs(): WorkflowQuotaInputs;
   /** Lines in events.jsonl skipped because they did not parse. */
@@ -104,6 +109,7 @@ export function startOfficeStore({
   onCalls = () => {},
   onError = () => {},
   controller = 'claude',
+  claude = null,
   runAgy = runAgyUsage,
   tickMs = 1000,
   minPushMs = 100,
@@ -118,7 +124,7 @@ export function startOfficeStore({
   // Every project's STATE.md feeds Grok's quota; isolated mode reads none outside the data dir (M4 D7).
   const projects = createProjectQuotas({ homeDir, bound: { name: boundProject, file: sources.state }, confineTo: paths.mode === 'isolated' ? paths.dataDir : null });
   const inputs: QuotaInputs = { statusline: null, agyUsage: null, stateQuota: null };
-  applyController(m, controller, inputs, Date.now());
+  applyController(m, controller, inputs, Date.now(), claude);
   const eventsPath = sources.events!;
   const tailer = createEventsTailer({ path: eventsPath, prevPath: join(dirname(eventsPath), 'events.prev.jsonl'), ...tailerOptions });
   let closed = false;
@@ -283,8 +289,8 @@ export function startOfficeStore({
   return {
     initialLoad: () => first,
     snapshot,
-    setController(next) {
-      applyController(m, next, inputs, Date.now());
+    setController(next, nextClaude) {
+      applyController(m, next, inputs, Date.now(), nextClaude);
       changed();
     },
     quotaInputs: () => ({ statusline: inputs.statusline, agyUsage: inputs.agyUsage, boundQuota: projects.boundLines() }),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { FindMeEntry, ModelId } from '../shared/types.ts';
+import type { FindMeEntry, Look } from '../shared/types.ts';
 import { FindMeLogView, LOG_ABOUT, LOG_ROWS, logKeyAction, logLines, opensLog, type LogApi, type LogState } from './find-me-log-view.ts';
 import { formatClock } from './visuals.ts';
 import type { KeyInput } from './model-switch-menu.ts';
@@ -14,6 +14,7 @@ const entry = (n: number, over: Partial<FindMeEntry> = {}): FindMeEntry => ({
   id: `notify:model:opus:${n}`,
   ts: localIso(9, n % 60),
   model: 'opus',
+  look: 'opus',
   instanceId: 'model:opus',
   tier: 1,
   reason: 'notify',
@@ -25,8 +26,8 @@ const entry = (n: number, over: Partial<FindMeEntry> = {}): FindMeEntry => ({
 /** Newest first, as `listFindMe` returns them. */
 const entries = (count: number) => Array.from({ length: count }, (_, i) => entry(count - i));
 
-const NAMES: Partial<Record<ModelId, string>> = { opus: 'Hachi', grok: 'Zixi' };
-const nameOf = (id: ModelId) => NAMES[id] ?? id;
+const NAMES: Partial<Record<Look, string>> = { opus: 'Hachi', grok: 'Zixi' };
+const nameOf = (look: Look) => NAMES[look] ?? look;
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -215,7 +216,7 @@ describe('logLines', () => {
   const ready = (list: FindMeEntry[], index = 0): LogState => ({ kind: 'ready', entries: list, index });
 
   it('one row per call: local time, the creature name, the project and the plain summary, the selected row marked', () => {
-    const list = [entry(2, { ts: localIso(14, 7), model: 'grok', instanceId: 'model:grok', tier: 2, summary: 'Grok：查社群反應' }), entry(1, { ts: localIso(9, 30), project: null })];
+    const list = [entry(2, { ts: localIso(14, 7), model: 'grok', look: 'grok', instanceId: 'model:grok', tier: 2, summary: 'Grok：查社群反應' }), entry(1, { ts: localIso(9, 30), project: null })];
     expect(logLines(ready(list, 1), nameOf)).toEqual([
       { role: 'title', text: 'AI 找我（2）' },
       { role: 'about', text: '角色來找你的紀錄：誰、哪個專案、發生什麼事，最新的在最上面' },

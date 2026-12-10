@@ -15,6 +15,8 @@ import {
   type FindMeCall,
   type IdleMode,
   type LogViewDump,
+  type Look,
+  type ModelId,
   type ModelMenuDump,
   type MonitorColor,
   type NotifyCounters,
@@ -23,12 +25,13 @@ import {
   type PopupDump,
   type ProjectSnapshot,
   type SetupWindowDump,
+  type SubagentListDump,
   type Tile,
   type UpdateDump,
   type VisitState,
 } from './types.ts';
 import { callVisitor, tickVisits, walkTo, type Visits } from './visits.ts';
-import type { WorkflowBoardDump, WorkflowStatus } from './workflow.ts';
+import { STANDARD_ASSIGNMENT, deskLabels, type WorkflowBoardDump, type WorkflowStatus } from './workflow.ts';
 
 export const WALK_SEQUENCE = [0, 1, 0, 2] as const;
 export const WALK_FPS = 8;
@@ -64,7 +67,15 @@ export type Creature = CreatureSnapshot & {
   leaving: 'done' | 'dropped' | null;
   /** When a leaving subagent stepped onto the door: it is removed a step's time later, once that step is drawn. */
   leftAtMs: number | null;
+  /**
+   * The look its 「AI 找我」 call named, kept while that visit lasts: the toast's name stays the one walking over, though
+   * the work that gave the look (Carbon on Prizu's desk) has ended. Null otherwise.
+   */
+  callLook: Look | null;
 };
+
+/** What a creature looks like on screen, on its card and in the dump. */
+export const shownLook = (c: Pick<Creature, 'look' | 'callLook'>): Look => c.callLook ?? c.look;
 
 /** A live subagent with no spot (every guest seat and waiting tile is taken): kept, not drawn, until one frees up. */
 export interface Offstage {
@@ -91,6 +102,7 @@ export interface World {
   notifications: NotifyCounters;
   banner: BannerDump | null;
   logView: LogViewDump | null;
+  subagentList: SubagentListDump | null;
   cabinet: CabinetViewDump | null;
   /** A new version: while there is one its box stands on `office.updateBox` and blocks the player. */
   update: UpdateDump;
@@ -106,7 +118,7 @@ export function createWorld(office: Office): World {
     player: { tile: { ...office.spawn }, facing: 'down', moving: false, walkMs: 0, route: null },
     creatures: empty.creatures.map((c) => {
       const seat = office.seats[c.id];
-      return { ...c, key: fixedInstanceId(c.id), seat: { ...seat }, tile: { ...seat }, facing: 'down', visit: 'seated', idle: 'none', speech: null, monitorColor: monitorColorOf(c.state, c.toolName), atSpot: true, leaving: null, leftAtMs: null };
+      return { ...c, key: fixedInstanceId(c.id), seat: { ...seat }, tile: { ...seat }, facing: 'down', visit: 'seated', idle: 'none', speech: null, monitorColor: monitorColorOf(c.state, c.toolName), atSpot: true, leaving: null, leftAtMs: null, callLook: null };
     }),
     offstage: [],
     projects: [],
@@ -118,6 +130,7 @@ export function createWorld(office: Office): World {
     notifications: { tier1: 0, tier2: 0, toast: 0, sound: 0, lastSound: null },
     banner: null,
     logView: null,
+    subagentList: null,
     cabinet: null,
     update: { phase: 'none', bannerShown: false },
     workflowBoard: null,
@@ -229,7 +242,7 @@ function settleSubagents(world: World, office: Office, visits: Visits, nowMs: nu
       return true;
     }
     const door = nearestDoor(office, spot, player);
-    const c: Creature = { ...o.snapshot, key: o.snapshot.instanceId as CreatureKey, seat: { ...spot }, tile: { ...(o.walksIn ? door : spot) }, facing: 'down', visit: 'seated', idle: 'none', speech: null, monitorColor: null, atSpot: !o.walksIn, leaving: null, leftAtMs: null };
+    const c: Creature = { ...o.snapshot, key: o.snapshot.instanceId as CreatureKey, seat: { ...spot }, tile: { ...(o.walksIn ? door : spot) }, facing: 'down', visit: 'seated', idle: 'none', speech: null, monitorColor: null, atSpot: !o.walksIn, leaving: null, leftAtMs: null, callLook: null };
     c.monitorColor = monitorOf(office, c);
     if (o.walksIn) walkTo(visits, c.key, door, spot, nowMs);
     world.creatures.push(c);
@@ -252,9 +265,10 @@ function settleSubagents(world: World, office: Office, visits: Visits, nowMs: nu
  * A 「AI 找我」 push: the creature it names walks over to the player from where it stands, and back to its seat. A
  * finished subagent leaves by a door instead, and its spot is free from now on. A creature not drawn stays put.
  */
-export function answerFindMe(world: World, office: Office, visits: Visits, call: Pick<FindMeCall, 'instanceId' | 'tier' | 'reason'>, nowMs: number): void {
+export function answerFindMe(world: World, office: Office, visits: Visits, call: Pick<FindMeCall, 'instanceId' | 'tier' | 'reason' | 'look'>, nowMs: number): void {
   const c = world.creatures.find((x) => x.key === call.instanceId);
   if (!c || c.leftAtMs !== null) return;
+  c.callLook = call.look;
   const leaves = call.reason === 'subagent_done';
   callVisitor(visits, { id: c.key, tier: call.tier, seat: c.seat ?? c.tile, from: c.tile, ...(leaves && { home: nearestDoor(office, c.tile, world.player.tile) }) }, nowMs);
   if (!leaves) return;
@@ -306,6 +320,7 @@ export function tickCreatures(world: World, office: Office, visits: Visits, nowM
       // On the door for its last step, a leaving subagent is still walking out: it blocks no one.
       c.visit = visit?.state ?? (c.leftAtMs !== null ? 'returning' : 'seated');
       c.idle = visit ? 'none' : (idle?.mode ?? 'none');
+      if (!visit) c.callLook = null;
       // Sat down on its spot at last: its guest desk lights up.
       if (!c.atSpot && !visit && c.seat && same(c.tile, c.seat)) {
         c.atSpot = true;
@@ -333,6 +348,9 @@ export function tickCreatures(world: World, office: Office, visits: Visits, nowM
   world.creatures = world.creatures.filter((c) => c.leftAtMs === null || nowMs < c.leftAtMs + STEP_MS);
 }
 
+/** Each fixed desk's label (12/9 第 3 點): from the workflow written last, else the standard one. */
+export const currentDeskLabels = (world: Pick<World, 'workflow'>): Readonly<Record<ModelId, string>> => deskLabels(world.workflow?.active?.assignment ?? STANDARD_ASSIGNMENT);
+
 /** Sheet column while walking. Starts on step_a so a single tap shows a step. */
 export function walkFrame(walkMs: number): number {
   const tick = Math.floor((walkMs * WALK_FPS) / 1000);
@@ -352,6 +370,7 @@ export function dumpState(world: World): OfficeStateDump {
     creatures: world.creatures.map((c) => ({
       instanceId: c.instanceId,
       id: c.id,
+      look: shownLook(c),
       tile: { ...c.tile },
       seat: c.seat && { ...c.seat },
       facing: c.facing,
@@ -369,6 +388,8 @@ export function dumpState(world: World): OfficeStateDump {
       idle: c.idle,
     })),
     offstageSubagents: world.offstage.length,
+    subagentList: world.subagentList && { ...world.subagentList },
+    deskLabels: { ...currentDeskLabels(world) },
     projects: world.projects.map((p) => ({ ...p })),
     idleThresholdMs: world.idle && Number.isFinite(world.idle.thresholdMs) ? world.idle.thresholdMs : null,
     popup: world.popup && {

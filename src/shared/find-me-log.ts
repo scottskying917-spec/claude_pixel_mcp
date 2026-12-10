@@ -5,7 +5,7 @@
  */
 import { FormatError, isIsoDate, parseJsonObject } from './formats.ts';
 import { folderName, redactText } from './redact.ts';
-import { FIND_ME_REASONS, MODEL_IDS, type FindMeCall, type FindMeEntry, type FindMeReason, type ModelId } from './types.ts';
+import { FIND_ME_REASONS, LOOKS, MODEL_IDS, type FindMeCall, type FindMeEntry, type FindMeReason, type Look, type ModelId } from './types.ts';
 
 /** Past this many lines the log is rewritten with only its newest `FIND_ME_LOG_KEEP`. */
 export const FIND_ME_LOG_MAX_LINES = 400;
@@ -19,6 +19,7 @@ const entryOf = (call: FindMeCall, homeDir: string): FindMeEntry => ({
   id: call.id,
   ts: call.ts,
   model: call.model,
+  look: call.look,
   instanceId: call.instanceId,
   tier: call.tier,
   reason: call.reason,
@@ -39,11 +40,14 @@ export function parseFindMeLine(line: string, homeDir: string): FindMeEntry {
   };
   if (!isIsoDate(raw.ts)) throw new FormatError('find-me: ts is not an ISO date');
   if (!MODEL_IDS.includes(raw.model as ModelId)) throw new FormatError('find-me: unknown model');
+  // A line from before 12/9 第 3 點 has no look: its creature looked like its own model.
+  const look = raw.look ?? raw.model;
+  if (!LOOKS.includes(look as Look)) throw new FormatError('find-me: unknown look');
   if (raw.tier !== 1 && raw.tier !== 2) throw new FormatError('find-me: tier must be 1 or 2');
   if (!FIND_ME_REASONS.includes(raw.reason as FindMeReason)) throw new FormatError('find-me: unknown reason');
   if (raw.project !== null && typeof raw.project !== 'string') throw new FormatError('find-me: project must be text or null');
   if (typeof raw.summary !== 'string') throw new FormatError('find-me: summary must be text');
-  const call = { id: text('id'), ts: raw.ts, model: raw.model, instanceId: text('instanceId'), tier: raw.tier, reason: raw.reason, project: raw.project, summary: raw.summary };
+  const call = { id: text('id'), ts: raw.ts, model: raw.model, look, instanceId: text('instanceId'), tier: raw.tier, reason: raw.reason, project: raw.project, summary: raw.summary };
   return entryOf(call as FindMeCall, homeDir);
 }
 

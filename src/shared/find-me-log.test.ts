@@ -10,6 +10,7 @@ const CALL: FindMeCall = {
   id: 'opus_stop:model:opus:demo-session-0001:2026-12-06T01:00:00.000Z',
   ts: '2026-12-06T01:00:00.000Z',
   model: 'opus',
+  look: 'opus',
   instanceId: 'model:opus',
   tier: 1,
   reason: 'opus_stop',
@@ -23,7 +24,7 @@ describe('formatFindMeLine', () => {
     const leaky = { ...CALL, command: 'grok -p "what"', cwd: `${DEMO_HOME}\\projects\\demo-office` } as FindMeCall;
     const written = JSON.parse(formatFindMeLine(leaky, DEMO_HOME));
     expect(written).toEqual({ v: 1, ...CALL });
-    expect(Object.keys(written)).toEqual(['v', 'id', 'ts', 'model', 'instanceId', 'tier', 'reason', 'project', 'summary']);
+    expect(Object.keys(written)).toEqual(['v', 'id', 'ts', 'model', 'look', 'instanceId', 'tier', 'reason', 'project', 'summary']);
   });
 
   it('writes one line', () => {
@@ -61,6 +62,12 @@ describe('parseFindMeLine', () => {
     expect(parseFindMeLine(formatFindMeLine(CALL, DEMO_HOME), DEMO_HOME)).toEqual({ v: 1, ...CALL });
   });
 
+  it('reads a line from before the looks as its creature looking like its own model', () => {
+    const old = JSON.stringify({ v: 1, ...CALL, model: 'grok', look: undefined });
+    expect(parseFindMeLine(old, DEMO_HOME)).toMatchObject({ model: 'grok', look: 'grok' });
+    expect(parseFindMeLine(line({ look: 'fable' }), DEMO_HOME)).toMatchObject({ model: 'opus', look: 'fable' });
+  });
+
   it('drops fields it does not know, and masks the summary again', () => {
     const entry = parseFindMeLine(line({ command: 'grok -p "x"', summary: `key ${FAKE_KEY}` }), DEMO_HOME);
     expect(entry).not.toHaveProperty('command');
@@ -73,6 +80,7 @@ describe('parseFindMeLine', () => {
     ['no id', { id: '' }],
     ['a bad time', { ts: 'yesterday' }],
     ['an unknown model', { model: 'gpt' }],
+    ['an unknown look', { look: 'bunny' }],
     ['an unknown tier', { tier: 3 }],
     ['an unknown reason', { reason: 'bored' }],
     ['a project that is not text', { project: 7 }],

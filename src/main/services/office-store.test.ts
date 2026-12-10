@@ -259,17 +259,17 @@ describe('controller', () => {
     writeQuotas();
     const first = await start(isolated(), { tickMs: 60_000 }).initialLoad();
     expect([first.controller, opusPct(first)]).toEqual(['claude', 60]);
-    store!.setController(AGY_OPUS);
+    store!.setController(AGY_OPUS, null);
     expect([latest().controller, opusPct(latest())]).toEqual([AGY_OPUS, 5]);
     await expect.poll(() => pushed.at(-1)?.controller).toBe(AGY_OPUS);
-    store!.setController('claude');
+    store!.setController('claude', null);
     expect([latest().controller, opusPct(latest())]).toEqual(['claude', 60]);
   });
 
   it('a quota file change after the switch keeps Opus on agy', async () => {
     writeQuotas();
     await start(isolated(), { tickMs: 60_000 }).initialLoad();
-    store!.setController(AGY_OPUS);
+    store!.setController(AGY_OPUS, null);
     writeFileSync(join(data, 'statusline-state.json'), statusline(30));
     await expect.poll(() => creature(latest(), 'sonnet').quota.remainingPct).toBe(70);
     expect(opusPct(latest())).toBe(5);
@@ -278,7 +278,7 @@ describe('controller', () => {
   it('the clock tick after the switch keeps Opus on agy', async () => {
     writeQuotas();
     await start().initialLoad();
-    store!.setController(AGY_OPUS);
+    store!.setController(AGY_OPUS, null);
     await sleep(300);
     expect(opusPct(latest())).toBe(5);
   });

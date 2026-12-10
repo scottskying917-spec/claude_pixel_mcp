@@ -8,6 +8,8 @@
  *   --src DIR / --out DIR                         override the input and output folders
  *
  * Sheet layout: rows down, left, right, up; columns idle, step_a, step_b.
+ * A sprite with `base` is a variant: another sprite's frames in the colours its own `palette` swaps (same animal,
+ * another model of the same family).
  * Exit code 1 if any sprite fails validation.
  */
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -30,7 +32,7 @@ type FrameSpec = {
   bob_end_row?: number;
   patch?: Record<string, string>;
 };
-type Sprite = {
+export type Sprite = {
   id: string;
   name: string;
   license: string;
@@ -107,13 +109,32 @@ function feetDrift(idle: string[], step: string[], palette: Map<string, Rgba>): 
   return Math.abs(stepX - idleX);
 }
 
-function loadSprite(path: string): Sprite {
-  let data: any;
-  try {
-    data = JSON.parse(readFileSync(path, "utf8"));
-  } catch (error) {
-    throw new SpriteError(`cannot read JSON: ${(error as Error).message}`);
-  }
+/** A source file's JSON: what `loadSprites` builds the sprites from. */
+export interface SpriteSource {
+  file: string;
+  data: unknown;
+}
+
+/**
+ * A variant (`base` names another sprite's id) is that sprite recoloured: its size and frames, its palette with the
+ * colours the variant lists swapped. A variant lists only colours its base has, and never frames, a size or another
+ * variant as its base.
+ */
+function expandVariant(data: any, byId: ReadonlyMap<string, any>): any {
+  if (data?.base === undefined) return data;
+  if (typeof data.base !== "string") throw new SpriteError("base must be another sprite's id");
+  const base = byId.get(data.base);
+  if (base === undefined) throw new SpriteError(`base '${data.base}' is not a sprite`);
+  if (base.base !== undefined) throw new SpriteError(`base '${data.base}' is itself a variant`);
+  if (data.frames !== undefined || data.size !== undefined) throw new SpriteError("a variant takes its frames and size from its base");
+  const swaps = data.palette ?? {};
+  if (typeof swaps !== "object") throw new SpriteError("palette must map characters to colors");
+  const unknown = Object.keys(swaps).filter((ch) => !Object.hasOwn(base.palette ?? {}, ch));
+  if (unknown.length) throw new SpriteError(`palette swaps characters its base has not: ${unknown.join("")}`);
+  return { ...base, id: data.id, name: data.name, concept: data.concept, license: data.license ?? base.license, palette: { ...base.palette, ...swaps } };
+}
+
+function parseSprite(data: any, fallbackId: string): Sprite {
   const [width, height] = Array.isArray(data?.size) ? data.size : [];
   if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) throw new SpriteError("size must be [width, height]");
   if (!data.palette || typeof data.palette !== "object" || Object.keys(data.palette).some((k) => [...k].length !== 1)) {
@@ -133,8 +154,26 @@ function loadSprite(path: string): Sprite {
       if (drift > MAX_FEET_DRIFT) throw new SpriteError(`${direction}_${step}: feet drift ${drift.toFixed(1)}px from idle (max ${MAX_FEET_DRIFT})`);
     }
   }
-  const id = typeof data.id === "string" && data.id ? data.id : path.split(/[\\/]/).pop()!.split(".")[0];
+  const id = typeof data.id === "string" && data.id ? data.id : fallbackId;
   return { id, name: data.name ?? "", license: data.license ?? "", width, height, palette, grid };
+}
+
+const fileId = (file: string) => file.split(/[\\/]/).pop()!.split(".")[0];
+
+/** Every source that validates, its variants expanded, and why each other one failed. */
+export function loadSprites(sources: readonly SpriteSource[]): { sprites: Sprite[]; errors: { file: string; message: string }[] } {
+  const byId = new Map(sources.map(({ file, data }) => [typeof (data as any)?.id === "string" && (data as any).id ? (data as any).id : fileId(file), data as any]));
+  const sprites: Sprite[] = [];
+  const errors: { file: string; message: string }[] = [];
+  for (const { file, data } of sources) {
+    try {
+      sprites.push(parseSprite(expandVariant(data, byId), fileId(file)));
+    } catch (error) {
+      if (!(error instanceof SpriteError)) throw error;
+      errors.push({ file, message: error.message });
+    }
+  }
+  return { sprites, errors };
 }
 
 function renderSheet(sprite: Sprite, scale = 1): { width: number; height: number; pixels: Buffer } {
@@ -231,19 +270,24 @@ function main(argv: string[]): number {
     console.error(`no *.sprite.json in ${srcDir}`);
     return 1;
   }
-  const sprites: Sprite[] = [];
+  const read: SpriteSource[] = [];
   let failed = false;
   for (const path of sources) {
-    const file = path.split(/[\\/]/).pop();
+    const file = path.split(/[\\/]/).pop()!;
     try {
-      sprites.push(loadSprite(path));
-      console.log(`ok    ${file}`);
+      read.push({ file, data: JSON.parse(readFileSync(path, "utf8")) });
     } catch (error) {
-      if (!(error instanceof SpriteError)) throw error;
       failed = true;
-      console.error(`FAIL  ${file}: ${error.message}`);
+      console.error(`FAIL  ${file}: cannot read JSON: ${(error as Error).message}`);
     }
   }
+  const { sprites, errors } = loadSprites(read);
+  for (const { file } of read) {
+    const error = errors.find((e) => e.file === file);
+    if (error) console.error(`FAIL  ${file}: ${error.message}`);
+    else console.log(`ok    ${file}`);
+  }
+  failed ||= errors.length > 0;
   if (failed || check) return failed ? 1 : 0;
 
   mkdirSync(outDir, { recursive: true });

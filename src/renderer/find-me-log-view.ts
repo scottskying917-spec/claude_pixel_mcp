@@ -3,7 +3,7 @@
  * never takes focus or the mouse, so the scene's single keydown handler feeds it every key while it is open.
  * Summaries are plain already (D3); the view still sets every line with `textContent`.
  */
-import type { FindMeEntry, LogViewDump, ModelId } from '../shared/types.ts';
+import type { FindMeEntry, Look, LogViewDump } from '../shared/types.ts';
 import { hasModifier, isConfirm, type KeyInput } from './model-switch-menu.ts';
 import { formatClock } from './visuals.ts';
 
@@ -139,7 +139,7 @@ export interface LogLine {
 export const LOG_ABOUT: LogLine = { role: 'about', text: '角色來找你的紀錄：誰、哪個專案、發生什麼事，最新的在最上面' };
 
 /** The window's text, one entry per line: newest first, at most `LOG_ROWS` rows around the selected one. */
-export function logLines(state: LogState, nameOf: (id: ModelId) => string): LogLine[] {
+export function logLines(state: LogState, nameOf: (look: Look) => string): LogLine[] {
   if (state.kind === 'closed') return [];
   if (state.kind === 'loading') return [{ role: 'title', text: 'AI 找我' }, LOG_ABOUT, { role: 'info', text: '讀取紀錄…' }];
   if (state.kind === 'failed') return [{ role: 'title', text: 'AI 找我' }, LOG_ABOUT, { role: 'error', text: state.error }, { role: 'hint', text: 'Esc 關閉' }];
@@ -149,7 +149,7 @@ export function logLines(state: LogState, nameOf: (id: ModelId) => string): LogL
   const top = Math.max(0, Math.min(index - Math.floor(LOG_ROWS / 2), entries.length - LOG_ROWS));
   const rows = entries.slice(top, top + LOG_ROWS).map((e, i): LogLine => {
     const selected = top + i === index;
-    const text = [`${formatClock(e.ts)} ${nameOf(e.model)}`, e.project, e.summary].filter((part) => part !== null).join(' · ');
+    const text = [`${formatClock(e.ts)} ${nameOf(e.look)}`, e.project, e.summary].filter((part) => part !== null).join(' · ');
     return { role: selected ? 'selected' : 'row', text: `${selected ? '▶' : ' '} ${text}` };
   });
   return [title, LOG_ABOUT, ...rows, { role: 'hint', text: '↑↓ 捲動 · Esc 關閉' }];

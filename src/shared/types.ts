@@ -4,6 +4,14 @@ import type { WorkflowBoardDump, WorkflowStatus } from './workflow.ts';
 export const MODEL_IDS = ['opus', 'neon', 'hydrogen', 'grok', 'sonnet'] as const;
 export type ModelId = (typeof MODEL_IDS)[number];
 
+/**
+ * What a creature looks like (12/9 第 3 點): the model it runs now, whatever desk it sits at. One vendor is one animal
+ * in its own colours: Claude's owls, Gemini's snakes, Grok. Each fixed creature's own model is a look too, and every
+ * look's sprite is `creature_<look>`.
+ */
+export const LOOKS = ['opus', 'sonnet', 'haiku', 'fable', 'neon', 'hydrogen', 'carbon', 'grok'] as const;
+export type Look = (typeof LOOKS)[number];
+
 /** The creatures that take work through a Bash command (`agy -p`, `grok -p`). */
 export const DELEGATE_MODELS = ['neon', 'hydrogen', 'grok'] as const;
 export type DelegateModel = (typeof DELEGATE_MODELS)[number];
@@ -225,6 +233,8 @@ export interface FindMeCall {
   /** ISO 8601, the event's own time. */
   ts: string;
   model: ModelId;
+  /** What the creature that walks over looks like: its name in the toast and the log. */
+  look: Look;
   /** The creature that walks over. */
   instanceId: string;
   tier: FindMeTier;
@@ -300,8 +310,10 @@ export interface SubagentInfo {
 export interface CreatureSnapshot {
   /** `model:<id>` for the five fixed creatures, `subagent:<agent_id>` for each live subagent (correction 10). */
   instanceId: string;
-  /** The sprite and seat. Every Claude subagent is drawn as `sonnet` (correction 6). */
+  /** The seat, and the quota it shows. Every Claude subagent counts as `sonnet` (correction 6). */
   id: ModelId;
+  /** What it looks like, apart from its seat: the model it runs now (12/9 第 3 點). */
+  look: Look;
   state: AgentState;
   activityState: ActivityState;
   quota: NormalizedQuota;
@@ -349,6 +361,8 @@ export interface OfficeSnapshot {
 export interface PopupDump {
   instanceId: string;
   id: ModelId;
+  /** Names the creature on the card. */
+  look: Look;
   state: AgentState;
   task: string | null;
   elapsedSec: number | null;
@@ -363,6 +377,7 @@ export interface PopupDump {
 export interface CreatureDump {
   instanceId: string;
   id: ModelId;
+  look: Look;
   tile: Tile;
   /**
    * Where it sits: a fixed creature's own seat; a subagent's guest seat or waiting tile (M4 D6), null once it got up to
@@ -416,6 +431,12 @@ export interface LogViewDump {
   error: string | null;
 }
 
+/** The subagent list (12/9 第 3 點) while it shows: how many live subagents it lists, and the selected row. */
+export interface SubagentListDump {
+  count: number;
+  selectedIndex: number;
+}
+
 export interface CabinetViewDump {
   tab: CabinetTab;
   selectedIndex: number;
@@ -439,8 +460,11 @@ export type UpdateState =
 /** The update as the office shows it: the box stands while there is one, the banner until the player closes it. */
 export type UpdateDump = UpdateState & { bannerShown: boolean };
 
-/** A thing on the map the player can use by standing next to it. The control panel (第 4 點) joins this list. */
-export type ObjectKind = 'terminal' | 'file' | 'cabinet' | 'board' | 'update_box';
+/**
+ * A thing on the map the player can use by standing next to it. `door`: the doors while 「+N」 shows over them, which
+ * open the subagent list (12/9 第 3 點). The control panel (第 4 點) joins this list.
+ */
+export type ObjectKind = 'terminal' | 'file' | 'cabinet' | 'board' | 'update_box' | 'door';
 
 /** What a left click on the office picked: the player walks there, then uses it (an object) or faces it (a creature). */
 export type ClickTarget = { kind: ObjectKind } | { kind: 'creature'; key: CreatureKey } | { kind: 'floor'; tile: Tile };
@@ -456,8 +480,12 @@ export interface OfficeStateDump {
   player: { tile: Tile; facing: Facing; moving: boolean; frame: number; route: RouteDump | null };
   /** The five fixed creatures, then the subagents drawn, in arrival order. */
   creatures: CreatureDump[];
-  /** Live subagents not drawn: every guest seat and waiting tile is taken (M4 D6). */
+  /** Live subagents not drawn: every guest seat and waiting tile is taken (M4 D6). 「+N」 shows it at the doors. */
   offstageSubagents: number;
+  /** The subagent list 「+N」 opens (12/9 第 3 點); null while closed. */
+  subagentList: SubagentListDump | null;
+  /** The line under each fixed desk: the workflow roles it covers (12/9 第 3 點); empty for none. */
+  deskLabels: Readonly<Record<ModelId, string>>;
   /** What the HUD lists (M4 D7): the bound project first, then each active session's, once per name. */
   projects: ProjectSnapshot[];
   /** How long a creature has nothing to do before it dozes or heads for the pantry; null: never (isolated by default). */

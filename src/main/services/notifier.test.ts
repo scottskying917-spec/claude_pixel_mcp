@@ -39,6 +39,7 @@ const call = (fields: Partial<FindMeCall> = {}): FindMeCall => ({
   id: `opus_stop:model:opus:s1:${seq++}`,
   ts: '2026-12-06T01:00:00.000Z',
   model: 'opus',
+  look: 'opus',
   instanceId: 'model:opus',
   tier: 1,
   reason: 'opus_stop',
@@ -55,7 +56,7 @@ describe('notify', () => {
   it('logs, toasts and sends a Tier 1 call; the entry keeps only the allowed fields, project as its folder name', () => {
     const stop = call();
     notifier().notify([stop]);
-    const entry: FindMeEntry = { v: 1, id: stop.id, ts: stop.ts, model: 'opus', instanceId: 'model:opus', tier: 1, reason: 'opus_stop', project: 'demo-office', summary: '這輪做完了' };
+    const entry: FindMeEntry = { v: 1, id: stop.id, ts: stop.ts, model: 'opus', look: 'opus', instanceId: 'model:opus', tier: 1, reason: 'opus_stop', project: 'demo-office', summary: '這輪做完了' };
     expect(logLines().map((line) => JSON.parse(line))).toEqual([entry]);
     expect(toasts).toEqual([entry]);
     expect(sent).toEqual([{ ...entry, toast: true }]);
@@ -178,14 +179,16 @@ describe('the log file', () => {
 
 describe('findMeToast', () => {
   const names = new Map([['creature_opus', 'Koru']]);
-  const entry = (model: FindMeEntry['model']): FindMeEntry => ({ v: 1, ...call({ model }) });
+  const entry = (look: FindMeEntry['look']): FindMeEntry => ({ v: 1, ...call({ look }) });
 
-  it('titles the toast Pixel Office and names the creature as the inspect card does', () => {
+  it('titles the toast Pixel Office and names the creature by its look, as the inspect card does', () => {
     expect(findMeToast(entry('opus'), names)).toEqual({ title: 'Pixel Office', body: 'Koru：這輪做完了' });
+    // Koru's desk under agy's Gemini looks like Neon, and the toast names what walks over.
+    expect(findMeToast(entry('neon'), new Map([...names, ['creature_neon', 'Prizu']])).body).toBe('Prizu：這輪做完了');
   });
 
-  it('falls back to the model id when the name table has no entry', () => {
-    expect(findMeToast(entry('neon'), names).body).toBe('neon：這輪做完了');
+  it('falls back to the look when the name table has no entry', () => {
+    expect(findMeToast(entry('carbon'), names).body).toBe('carbon：這輪做完了');
   });
 });
 

@@ -4,7 +4,8 @@ import { manualChapters } from '../shared/manual.ts';
 import { opensModelMenu } from '../shared/model-switch.ts';
 import { opensWorkflowBoard } from '../shared/workflow.ts';
 import { OFFICE_ROWS, TILE_SIZE, parseOffice } from '../shared/office.ts';
-import type { FindMeEvent, ModelId, OfficeSnapshot, UpdateState } from '../shared/types.ts';
+import { spriteKey } from '../shared/looks.ts';
+import { MODEL_IDS, type FindMeEvent, type Look, type OfficeSnapshot, type UpdateState } from '../shared/types.ts';
 import { bannerShown, updateBannerText, updateStartable } from '../shared/update.ts';
 import type { Visits } from '../shared/visits.ts';
 import { answerFindMe, applySnapshot, createWorld, dumpState } from '../shared/world.ts';
@@ -15,6 +16,7 @@ import { InspectPopup } from './inspect-popup.ts';
 import { ModelSwitchMenu, renderLines, renderMenu } from './model-switch-menu.ts';
 import { OfficeScene } from './office-scene.ts';
 import { SetupWindow, setupLines } from './setup-window.ts';
+import { SubagentList } from './subagent-list.ts';
 import { projectHud } from './visuals.ts';
 import { WorkflowBoard, boardLines } from './workflow-board.ts';
 
@@ -25,7 +27,7 @@ const office = parseOffice(OFFICE_ROWS);
 const world = createWorld(office);
 const visits: Visits = new Map();
 const names = new Map<string, string>();
-const nameOf = (id: ModelId) => names.get(`creature_${id}`) ?? id;
+const nameOf = (look: Look) => names.get(spriteKey(look)) ?? look;
 
 const hudEl = document.getElementById('project-hud')!;
 
@@ -74,6 +76,33 @@ const setupWindow: SetupWindow = new SetupWindow(window.pixelApi, (state) => {
   renderLines(setupEl, setupLines(state));
   world.setup = setupWindow.dump();
 });
+
+const subagentsEl = document.getElementById('subagent-list')!;
+const subagents: SubagentList = new SubagentList(world, nameOf, (lines) => {
+  renderLines(subagentsEl, lines);
+  world.subagentList = subagents.dump();
+});
+
+// Under each fixed desk, on the floor row below it, the workflow roles it covers (12/9 第 3 點); the scene fills them.
+const deskLabelsEl = document.getElementById('desk-labels')!;
+const deskLabels = new Map(
+  MODEL_IDS.map((id) => {
+    const el = deskLabelsEl.appendChild(document.createElement('div'));
+    el.className = 'desk-label';
+    el.dataset.desk = id;
+    el.hidden = true;
+    const seat = office.seats[id];
+    el.style.left = `${(seat.x + 0.5) * TILE_SIZE * ZOOM}px`;
+    el.style.top = `${(seat.y + 2) * TILE_SIZE * ZOOM + 3}px`;
+    return [id, el];
+  }),
+);
+
+// 「+N」 centred over the doors, a little below their top edge.
+const overflowEl = document.getElementById('subagent-overflow')!;
+const doorXs = office.doors.map((d) => d.x);
+overflowEl.style.left = `${((Math.min(...doorXs) + Math.max(...doorXs) + 1) / 2) * TILE_SIZE * ZOOM}px`;
+overflowEl.style.top = `${office.doors[0].y * TILE_SIZE * ZOOM + 6}px`;
 
 const boardEl = document.getElementById('workflow-board')!;
 const board: WorkflowBoard = new WorkflowBoard(window.pixelApi, (state) => {
@@ -147,10 +176,10 @@ let bannerTimer: number | undefined;
  * a click that opens the workflow board (M8 D6); every other banner ignores the mouse.
  */
 function showBanner(event: FindMeEvent): void {
-  const { model, summary } = event;
+  const { model, look, summary } = event;
   const offersSwitch = opensModelMenu(event);
   const offersWorkflow = opensWorkflowBoard(event);
-  const text = document.createTextNode(`${nameOf(model)}：${summary}`);
+  const text = document.createTextNode(`${nameOf(look)}：${summary}`);
   if (offersSwitch) {
     const hint = document.createElement('div');
     hint.className = 'hint';
@@ -228,6 +257,9 @@ const scene = new OfficeScene({
   popup: new InspectPopup(document.getElementById('inspect-popup')!, ZOOM),
   menu,
   log,
+  subagents,
+  overflowLabel: overflowEl,
+  deskLabels,
   cabinet,
   board,
   setup: setupWindow,

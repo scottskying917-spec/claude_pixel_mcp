@@ -115,7 +115,7 @@ const result = (entry: TaskHistoryEntry) => `${OUTCOME_LABEL[entry.outcome]} · 
  * nothing is escaped here.
  */
 export function popupLines(popup: PopupDump, name: string): string[] {
-  const who = popup.subagent ? [popup.subagent.actualModel ?? 'model pending', popup.subagent.agentType ?? 'subagent'] : [popup.id];
+  const who = popup.subagent ? [popup.subagent.actualModel ?? 'model pending', popup.subagent.agentType ?? 'subagent'] : [popup.look];
   const [newest, ...older] = popup.history;
   const earlier = older.slice(0, EARLIER_SHOWN);
   const lines = [

@@ -1,0 +1,18 @@
+{
+  "id": "creature_carbon",
+  "name": "Cinda",
+  "concept": "Prizu's snake in near-black charcoal with an ember-orange belly and a glowing ember tail tip: Gemini Carbon",
+  "license": "CC-BY-4.0",
+  "base": "creature_neon",
+  "palette": {
+    "K": "#0E0C10",
+    "O": "#141218",
+    "B": "#26232B",
+    "A": "#3A3640",
+    "H": "#5C5666",
+    "C": "#FFB547",
+    "S": "#E07B28",
+    "P": "#FF8A5C",
+    "N": "#FFD23F"
+  }
+}

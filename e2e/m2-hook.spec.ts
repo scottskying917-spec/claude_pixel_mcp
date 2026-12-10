@@ -85,7 +85,9 @@ test('M2-U3 the compiled hook feeds the running office, redacted', async () => {
     const text = readFileSync(join(dataDir, 'events.jsonl'), 'utf8');
     expect(text).not.toContain(FAKE_KEY);
     expect(text).not.toContain('secret-plan');
-    expect(text).not.toMatch(/agy -p|gemini-4-neon-high|rm -rf|command_preview/);
+    // The model id is kept only as `delegate_model`, which gives Neon's desk its look (12/9 第 3 點).
+    expect(written[0].delegate_model).toBe('gemini-4-neon-high');
+    expect(text.replaceAll('"delegate_model":"gemini-4-neon-high"', '')).not.toMatch(/agy -p|gemini-4-neon-high|rm -rf|command_preview/);
     // cwd stays a real local path (plan correction 5) so the office can find the project; nothing else may.
     for (const e of written) expect(JSON.stringify({ ...e, cwd: null })).not.toContain(JSON.stringify(DEMO_HOME).slice(1, -1));
   });

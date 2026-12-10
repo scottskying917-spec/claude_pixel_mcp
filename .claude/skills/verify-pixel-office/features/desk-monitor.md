@@ -11,7 +11,7 @@ Every desk carries a small monitor that glows by what its creature does (M4 D2).
 
 ## How to get to it (user POV)
 
-- Work in Claude Code with the hook installed. Koru's monitor changes colour with each tool, and a Melo subagent lights its guest desk.
+- Work in Claude Code with the hook installed. Koru's monitor changes colour with each tool, and a subagent lights its guest desk.
 - Walk up to a busy creature to read its card.
 
 ## Driving it with drive.ts
@@ -24,7 +24,7 @@ Preconditions:
 - **Whole feature.** Run `D app --journey desk-monitor`. It prints a `PASS` line per check and `RESULT PASS` in about 40 s. Each colour check waits for `monitorColor` in the dump, then reads one screen pixel, the middle of the monitor on that creature's desk, and compares it with `MONITOR_SCREEN` in `src/renderer/visuals.ts`. The journey takes these steps:
   1. It checks that all five monitors are `off` in the dump and on screen. See `NN-all-off.png`.
   2. It writes five finished tasks for Hydrogen, A to E, each a `working` then an `idle` activity line.
-  3. Three subagent starts bring three Melos to the guest seats `{2,7}`, `{14,7}` and `{17,7}`. Each then runs a tool of its own (a `PreToolUse` with its `agent_id`): Bash lights `{2,7}`'s desk orange, Edit `{14,7}`'s blue, and Read `{17,7}`'s cyan.
+  3. Three subagent starts bring three subagents (Melo's look until their model is known) to the guest seats `{2,7}`, `{14,7}` and `{17,7}`. Each then runs a tool of its own (a `PreToolUse` with its `agent_id`): Bash lights `{2,7}`'s desk orange, Edit `{14,7}`'s blue, and Read `{17,7}`'s cyan.
   4. Opus runs `mcp__demo__lookup`, a tool in no group: white. Then Opus runs `npx vitest run` through Bash: green, because verifying wins over Bash's orange. Neon's activity line says `verifying`: green.
   5. Opus runs `agy -p ... --model gemini-4-hydrogen-high` through Bash with a plain description. Opus turns `delegating` and purple; Hydrogen works on the call with no tool of its own: white.
   6. It checks all eight monitors in one read: purple, green, white, off and off on the five desks, and orange, blue and cyan on the guest desks. See `NN-desks-glowing.png` and the close-up `NN-desks-closeup.png`.

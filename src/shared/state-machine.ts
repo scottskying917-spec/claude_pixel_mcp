@@ -6,6 +6,7 @@
  * meanwhile: opening the window never shows a zombie.
  */
 import type { PixelAgy, PixelEvent, PixelSubagent } from './formats.ts';
+import { controllerLook, lookOfModel } from './looks.ts';
 import { AGENT_TOOLS, BASH_TOOLS } from './model-detector.ts';
 import { QUOTA_OUT, QUOTA_OUT_SWITCH, REPLY, SUBAGENT_FINISHED, SUBAGENT_STARTED, TURN_DONE, plainPhrase } from './plain-text.ts';
 import { UNKNOWN_QUOTA, countdownSec, normalizeAllQuotas, type QuotaInputs } from './quota-normalizer.ts';
@@ -13,6 +14,7 @@ import {
   DELEGATE_MODELS,
   MODEL_IDS,
   type ActivityState,
+  type ClaudeLaunch,
   type ControllerId,
   type CreatureKey,
   type CreatureSnapshot,
@@ -20,6 +22,7 @@ import {
   type FindMeCall,
   type FindMeReason,
   type FindMeTier,
+  type Look,
   type ModelId,
   type NormalizedQuota,
   type OfficeSnapshot,
@@ -66,6 +69,8 @@ export interface Activity {
   toolName: string | null;
   /** Raised by an agy hook event rather than a Claude Code one: a wait holds only against the same tool. */
   fromAgy: boolean;
+  /** The model the work runs on, when an event names it (agy's model, an `agy -p --model`): a delegate's look. */
+  model: string | null;
 }
 
 export interface CreatureRuntime {
@@ -116,6 +121,8 @@ export interface OfficeMachine {
   quotas: Readonly<Record<ModelId, NormalizedQuota>>;
   /** Decides where Opus's quota comes from; change it only through `setController`. */
   controller: ControllerId;
+  /** How Claude Code last started from the menu: the controller's look while it is in control. Null: none chosen. */
+  claude: ClaudeLaunch | null;
   /** Grows with every change, so a listener can skip a snapshot it already has. */
   seq: number;
   /** Calls raised and not yet drained (M3 D2). Pure data: the caller decides what reaches the player. */
@@ -161,6 +168,7 @@ export function createOfficeMachine({ boundProject = null }: { boundProject?: st
     stoppedSubagents: new Map(),
     quotas: Object.fromEntries(MODEL_IDS.map((id) => [id, UNKNOWN_QUOTA])) as Record<ModelId, NormalizedQuota>,
     controller: 'claude',
+    claude: null,
     seq: 0,
     calls: [],
     stoppedSessions: new Set(),
@@ -224,11 +232,19 @@ function descriptionOf(e: PixelEvent): string | null {
 
 /**
  * `c` is busy from `e` on. `e`'s tool is `c`'s only when `c` made the call: a delegate or a subagent that another
- * caller's event puts to work keeps its own tool. An event that names no tool keeps the last one.
+ * caller's event puts to work keeps its own tool. An event that names no tool keeps the last one. The work runs on
+ * `model`: agy's own, unless the caller says (a delegated `agy -p --model`).
  */
-function busy(c: CreatureRuntime, state: BusyState, e: PixelEvent, atMs: number, timeoutMs: number, { task = taskOf(e), calledTool = true } = {}): void {
+function busy(
+  c: CreatureRuntime,
+  state: BusyState,
+  e: PixelEvent,
+  atMs: number,
+  timeoutMs: number,
+  { task = taskOf(e), calledTool = true, model = e.antigravity?.model ?? null }: { task?: string; calledTool?: boolean; model?: string | null } = {},
+): void {
   const toolName = (calledTool ? e.tool_name : null) ?? c.activity?.toolName ?? null;
-  c.activity = { state, startedAtMs: atMs, deadlineMs: atMs + timeoutMs, sessionId: e.session_id, task, step: null, toolName, fromAgy: e.antigravity !== null };
+  c.activity = { state, startedAtMs: atMs, deadlineMs: atMs + timeoutMs, sessionId: e.session_id, task, step: null, toolName, fromAgy: e.antigravity !== null, model };
   c.project = e.project ?? c.project;
 }
 
@@ -296,7 +312,7 @@ const REASON_TIER: Readonly<Record<FindMeReason, FindMeTier | null>> = {
  */
 function call(m: OfficeMachine, c: CreatureRuntime, reason: FindMeReason, key: string, atMs: number, summary: string, project = c.project): void {
   const tier = REASON_TIER[reason] ?? (c.id === 'opus' ? 1 : 2);
-  m.calls.push({ id: `${reason}:${c.instanceId}:${key}`, ts: iso(atMs), model: c.id, instanceId: c.instanceId, tier, reason, project, summary });
+  m.calls.push({ id: `${reason}:${c.instanceId}:${key}`, ts: iso(atMs), model: c.id, look: lookOf(m, c), instanceId: c.instanceId, tier, reason, project, summary });
 }
 
 /** Takes the calls raised so far. The office store hands them on once loaded, and drops the ones a replay raised. */
@@ -368,7 +384,7 @@ function onPreToolUse(m: OfficeMachine, e: PixelEvent, atMs: number): void {
   let state: BusyState;
   let timeoutMs: number;
   if (delegate) {
-    busy(fixed(m, delegate), 'working', e, atMs, TIMEOUT_MS.work[delegate], { calledTool: false });
+    busy(fixed(m, delegate), 'working', e, atMs, TIMEOUT_MS.work[delegate], { calledTool: false, model: e.delegate_model });
     state = 'delegating';
     timeoutMs = e.run_in_background ? TIMEOUT_MS.backgroundDelegating : TIMEOUT_MS.work[delegate];
   } else if (AGENT_TOOLS.has(tool)) {
@@ -395,7 +411,7 @@ function onPostToolUse(m: OfficeMachine, e: PixelEvent, atMs: number): void {
       outputPath: e.background_output_path,
     });
     const target = fixed(m, delegate);
-    if (!target.activity) busy(target, 'working', e, atMs, TIMEOUT_MS.work[delegate], { calledTool: false });
+    if (!target.activity) busy(target, 'working', e, atMs, TIMEOUT_MS.work[delegate], { calledTool: false, model: e.delegate_model });
     target.activity!.deadlineMs = Math.max(target.activity!.deadlineMs, deadlineMs);
     return; // The caller keeps delegating until its next tool or its short timeout.
   }
@@ -513,6 +529,7 @@ function showAgyStep(m: OfficeMachine, e: PixelEvent): void {
   if (activity === null || e.event === 'Stop') return;
   activity.step = taskOf(e);
   activity.toolName = e.tool_name ?? activity.toolName;
+  activity.model = e.antigravity?.model ?? activity.model;
 }
 
 /** agy working on its own: its first model call of a turn and each tool call keep `c` busy on that step. */
@@ -643,20 +660,34 @@ export function setGrokOutProjects(m: OfficeMachine, names: ReadonlySet<string>)
 
 /**
  * Switches the controller and recomputes every quota from `inputs` with it, so Opus's source moves in the same step.
- * Koru's wait from agy goes with a switch to Claude Code (releaseStaleWait).
+ * Koru's wait from agy goes with a switch to Claude Code (releaseStaleWait). `claude` is how Claude Code last started
+ * from the menu; left out, it stays as it was.
  */
-export function setController(m: OfficeMachine, controller: ControllerId, inputs: QuotaInputs, nowMs: number): void {
+export function setController(m: OfficeMachine, controller: ControllerId, inputs: QuotaInputs, nowMs: number, claude = m.claude): void {
   m.controller = controller;
+  m.claude = claude;
   releaseStaleWait(m);
   setQuotas(m, normalizeAllQuotas(inputs, nowMs, controller), nowMs);
 }
 
-function snapshotOf(c: CreatureRuntime, quota: NormalizedQuota, nowMs: number): CreatureSnapshot {
+/**
+ * What `c` looks like (12/9 第 3 點): a subagent its own model, Sonnet until that is known; the controller's desk the
+ * controller's model; any other desk the model its work runs on, else its own.
+ */
+function lookOf(m: OfficeMachine, c: CreatureRuntime): Look {
+  if (c.subagent) return lookOfModel(c.subagent.actualModel ?? '') ?? 'sonnet';
+  if (c.id === 'opus') return controllerLook(m.controller, m.claude);
+  return lookOfModel(c.activity?.model ?? '') ?? c.id;
+}
+
+function snapshotOf(m: OfficeMachine, c: CreatureRuntime, nowMs: number): CreatureSnapshot {
+  const quota = m.quotas[c.id];
   const activityState: ActivityState = c.activity?.state ?? 'idle';
   const state = quota.status === 'exhausted' ? 'exhausted' : activityState;
   return {
     instanceId: c.instanceId,
     id: c.id,
+    look: lookOf(m, c),
     state,
     activityState,
     quota,
@@ -685,7 +716,7 @@ export function buildOfficeSnapshot(m: OfficeMachine, nowMs: number): OfficeSnap
     seq: m.seq,
     generatedAtMs: nowMs,
     controller: m.controller,
-    creatures: [...m.creatures.values()].map((c) => snapshotOf(c, m.quotas[c.id], nowMs)),
+    creatures: [...m.creatures.values()].map((c) => snapshotOf(m, c, nowMs)),
     projects: projectsOf(m),
   };
 }

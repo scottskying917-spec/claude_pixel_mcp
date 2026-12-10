@@ -70,6 +70,7 @@ const EVENT_KEYS = [
   'background_task_id',
   'background_task_ids',
   'cwd',
+  'delegate_model',
   'detected_model',
   'event',
   'is_verify',

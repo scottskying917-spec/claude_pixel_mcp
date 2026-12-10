@@ -3,7 +3,7 @@
  * name: the prompt, tool output, file contents, transcripts and commands never reach the line.
  */
 import type { PixelAgy, PixelEvent } from './formats.ts';
-import { geminiCreatureOf, hasRateLimit429, isVerifyCommand } from './model-detector.ts';
+import { geminiCreatureOf, hasRateLimit429, isPlainModelId, isVerifyCommand } from './model-detector.ts';
 import { plainPhrase } from './plain-text.ts';
 import { folderName, redactText } from './redact.ts';
 
@@ -23,9 +23,6 @@ export interface AgyOrigin {
   fromClaude: boolean;
   controller: boolean;
 }
-
-/** A model id the line may keep: short, with no spaces or control characters. */
-const MODEL_ID = /^[\w.:-]{1,64}$/;
 
 /**
  * Whether the office keeps this event. A turn calls the model many times, so only its first call (invocation 0) starts
@@ -88,6 +85,7 @@ export function agyPayloadToPixelEvent(raw: unknown, now: Date, homeDir: string,
     tool_use_id: call && str(call.id),
     run_in_background: null,
     detected_model: fromClaude ? creature : (creature ?? 'neon'),
+    delegate_model: null,
     state: null,
     subagent: null,
     notification_type: null,
@@ -99,6 +97,6 @@ export function agyPayloadToPixelEvent(raw: unknown, now: Date, homeDir: string,
     background_task_ids: null,
     rate_limited: null,
     is_verify: isVerify,
-    antigravity: { model: MODEL_ID.test(model) ? model : null, from_claude: fromClaude, controller, outcome: event === 'Stop' ? stopOutcome(raw) : null },
+    antigravity: { model: isPlainModelId(model) ? model : null, from_claude: fromClaude, controller, outcome: event === 'Stop' ? stopOutcome(raw) : null },
   };
 }

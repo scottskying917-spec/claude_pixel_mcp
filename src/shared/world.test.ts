@@ -9,6 +9,7 @@ import { createIdle } from './idle.ts';
 import { STEP_MS } from './motion.ts';
 import { MODEL_IDS, type ModelId, type ModelMenuDump, type Tile } from './types.ts';
 import { callVisitor, type Visits } from './visits.ts';
+import { BUILT_IN_TEMPLATES } from './workflow.ts';
 import { answerFindMe, applySnapshot, assignSpots, createWorld, dumpState, isWalkable, stepTarget, tickCreatures, walkFrame, type World } from './world.ts';
 
 const office = parseOffice(OFFICE_ROWS);
@@ -46,7 +47,7 @@ describe('createWorld', () => {
     expect(state.player).toEqual({ tile: find('@'), facing: 'down', moving: false, frame: 0, route: null });
     const idle = { state: 'idle', quotaColor: 'gray', remainingPct: null, countdownSec: null, bubble: null, task: null, project: null, subagent: null, visit: 'seated', speech: null, monitorColor: 'off', idle: 'none' };
     expect(state.creatures).toEqual(
-      (['opus', 'neon', 'hydrogen', 'grok', 'sonnet'] as const).map((id, i) => ({ instanceId: `model:${id}`, id, tile: find('onhgs'[i]), seat: find('onhgs'[i]), facing: 'down', ...idle })),
+      (['opus', 'neon', 'hydrogen', 'grok', 'sonnet'] as const).map((id, i) => ({ instanceId: `model:${id}`, id, look: id, tile: find('onhgs'[i]), seat: find('onhgs'[i]), facing: 'down', ...idle })),
     );
     expect(state.offstageSubagents).toBe(0);
     expect(state.popup).toBeNull();
@@ -81,6 +82,7 @@ describe('applySnapshot', () => {
     world.popup = {
       instanceId: 'subagent:agent-1',
       id: 'sonnet',
+      look: 'sonnet',
       state: 'working',
       task: '審查解析器',
       elapsedSec: null,
@@ -428,7 +430,7 @@ describe('subagents come in at a door, sit on their own spot, and leave by a doo
   const hookAt = (ms: number, payload: Record<string, unknown>) => hookPayloadToPixelEvent(payload, new Date(ms), DEMO_HOME)!;
   const key = (agentId: string) => `subagent:${agentId}`;
   const sub = (world: World, agentId: string) => world.creatures.find((c) => c.key === key(agentId));
-  const done = (agentId: string) => ({ instanceId: key(agentId), tier: 2 as const, reason: 'subagent_done' as const });
+  const done = (agentId: string) => ({ instanceId: key(agentId), tier: 2 as const, reason: 'subagent_done' as const, look: 'sonnet' as const });
 
   /** An office with these subagents started at `ms`, the first snapshot applied, and one tick. */
   function office0(agentIds: string[], ms = T0) {
@@ -553,14 +555,14 @@ describe('subagents come in at a door, sit on their own spot, and leave by a doo
 
   it('a Tier 1 call walks the subagent itself, which goes back to its own spot; finishing while out sends it out by a door', () => {
     const back = office0(['a1', 'a2']);
-    answerFindMe(back.world, office, back.visits, { instanceId: key('a2'), tier: 1, reason: 'waiting_user' }, T0);
+    answerFindMe(back.world, office, back.visits, { instanceId: key('a2'), tier: 1, reason: 'waiting_user', look: 'sonnet' }, T0);
     expect([...back.visits.keys()]).toEqual([key('a2')]);
     const round = pathOf(run(back, T0, T0 + 120 * STEP_MS), 'a2');
     expect(round.some((p) => p.startsWith('talking@'))).toBe(true);
     expect(round.at(-1)).toBe(`seated@${g2.x},${g2.y}`);
 
     const out = office0(['a1', 'a2']);
-    answerFindMe(out.world, office, out.visits, { instanceId: key('a2'), tier: 1, reason: 'waiting_user' }, T0);
+    answerFindMe(out.world, office, out.visits, { instanceId: key('a2'), tier: 1, reason: 'waiting_user', look: 'sonnet' }, T0);
     const trace = run(out, T0, T0 + 4 * STEP_MS);
     stopped(out, 'a2', T0 + 5 * STEP_MS);
     answerFindMe(out.world, office, out.visits, done('a2'), T0 + 5 * STEP_MS);
@@ -721,7 +723,7 @@ describe('subagents come in at a door, sit on their own spot, and leave by a doo
 });
 
 describe('answerFindMe for the fixed creatures', () => {
-  const call = (instanceId: string, tier: 1 | 2 = 1) => ({ instanceId, tier, reason: 'notify' as const });
+  const call = (instanceId: string, tier: 1 | 2 = 1) => ({ instanceId, tier, reason: 'notify' as const, look: 'opus' as const });
 
   it('walks the creature the call names, keyed by its instanceId, from its own seat and back to it', () => {
     const world = createWorld(office);
@@ -742,10 +744,29 @@ describe('answerFindMe for the fixed creatures', () => {
     expect(visits.get('model:opus')).toMatchObject({ state: 'going', tile: pantry, seat: office.seats.opus, home: office.seats.opus });
   });
 
+  it('walks over in the look its call names and takes its own look again once back at its seat', () => {
+    // Carbon's work on Prizu's desk has ended, so the snapshot already says Neon; the call (and its toast) says Cinda.
+    const world = createWorld(office);
+    const visits: Visits = new Map();
+    answerFindMe(world, office, visits, { instanceId: 'model:neon', tier: 2, reason: 'delegate_done', look: 'carbon' }, 0);
+    const prizu = () => dumpState(world).creatures.find((c) => c.instanceId === 'model:neon')!;
+    let t = 0;
+    const looks: string[] = [];
+    while (visits.has('model:neon') && t < 400 * STEP_MS) {
+      tickCreatures(world, office, visits, t, () => 0.99);
+      looks.push(`${prizu().visit}:${prizu().look}`);
+      t += STEP_MS;
+    }
+    expect(looks).toContain('talking:carbon');
+    expect(looks.filter((l) => !l.startsWith('seated')).every((l) => l.endsWith(':carbon')), looks.join(' ')).toBe(true);
+    tickCreatures(world, office, visits, t, () => 0.99);
+    expect(prizu()).toMatchObject({ visit: 'seated', look: 'neon' });
+  });
+
   it("a subagent's call walks that subagent, never Melo", () => {
     const world = createWorld(office);
     const visits: Visits = new Map();
-    answerFindMe(world, office, visits, { instanceId: 'subagent:not-here', tier: 2, reason: 'subagent_done' }, 0);
+    answerFindMe(world, office, visits, { instanceId: 'subagent:not-here', tier: 2, reason: 'subagent_done', look: 'sonnet' }, 0);
     expect(visits.size).toBe(0);
   });
 });
@@ -783,5 +804,18 @@ describe('the update box blocks the player only while an update shows it', () =>
     const dump = dumpState(world);
     expect(dump.update).toEqual({ phase: 'failed', version: '0.2.1', message: '網路連不上', bannerShown: false });
     expect(dump.update).not.toBe(world.update);
+  });
+});
+
+describe('desk labels in the dump (12/9 第 3 點)', () => {
+  it('labels the desks from the workflow written last, and from the standard one while none is written or it is turned off', () => {
+    const world = createWorld(office);
+    const standard = { opus: '主控', neon: '分析、審查、高風險、Google、讀檔', hydrogen: '', grok: 'X', sonnet: '' };
+    expect(dumpState(world).deskLabels).toEqual(standard);
+    const claudeOnly = BUILT_IN_TEMPLATES.find((t) => t.id === 'claude-only')!;
+    world.workflow = { active: { assignment: claudeOnly.assignment, templateId: 'claude-only', expiry: { kind: 'none' }, appliedAtMs: 0 }, templateName: claudeOnly.name };
+    expect(dumpState(world).deskLabels).toMatchObject({ opus: '主控：分析、Google', neon: '', sonnet: '審查(Sonnet)、高風險(Fable)、讀檔(Haiku)' });
+    world.workflow = { active: null, templateName: null };
+    expect(dumpState(world).deskLabels).toEqual(standard);
   });
 });

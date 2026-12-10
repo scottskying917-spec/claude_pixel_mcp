@@ -43,6 +43,45 @@
         user-select: none;
       }
       #label-layer .project-label[hidden] { display: none; }
+      /*
+       * Under each fixed desk, the workflow roles it covers (12/9 第 3 點): on the floor row below it, at most two lines,
+       * the rest cut with an ellipsis. Hidden while a window is open, which they would show through; never focused or clicked.
+       */
+      #desk-labels .desk-label {
+        position: absolute;
+        transform: translateX(-50%);
+        max-width: 138px;
+        padding: 0 2px;
+        background: rgba(20, 18, 30, 0.72);
+        color: #f4ecd8;
+        font: 11px/1.3 "Microsoft JhengHei", Consolas, ui-monospace, monospace;
+        text-align: center;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        overflow: hidden;
+        pointer-events: none;
+        user-select: none;
+      }
+      /* Someone on the guest seat below: one line, clear of the cues over that one's head. */
+      #desk-labels .desk-label.crowded { -webkit-line-clamp: 1; line-height: 1.1; margin-top: -3px; }
+      #desk-labels .desk-label[hidden] { display: none; }
+      /*
+       * 「+N」 over the doors (main places it): live subagents with no seat to draw them on. A click on the doors under it
+       * opens the list.
+       */
+      #subagent-overflow {
+        position: absolute;
+        transform: translateX(-50%);
+        padding: 0 6px;
+        background: rgba(20, 18, 30, 0.86);
+        border: 2px solid #4ecdc4;
+        color: #4ecdc4;
+        font: bold 14px/1.3 Consolas, "Microsoft JhengHei", ui-monospace, monospace;
+        pointer-events: none;
+        user-select: none;
+      }
+      #subagent-overflow[hidden] { display: none; }
       /* The inspect card: see-through, never focused or clicked, so arrow keys keep walking the player. */
       #inspect-popup {
         position: absolute;
@@ -89,7 +128,7 @@
       #model-switch-menu .warning { color: #ffa94d; }
       #model-switch-menu .error { color: #ff6b6b; }
       /* The AI 找我 log: where the menu opens (only one is ever open), see-through, never focused or clicked. */
-      #find-me-log {
+      #find-me-log, #subagent-list {
         position: absolute;
         top: 298px;
         left: 50%;
@@ -107,12 +146,14 @@
         pointer-events: none;
         user-select: none;
       }
-      #find-me-log[hidden] { display: none; }
-      #find-me-log > div { overflow: hidden; text-overflow: ellipsis; }
-      #find-me-log .title { color: #ffe066; }
-      #find-me-log .info, #find-me-log .hint { color: #b8b8c4; }
-      #find-me-log .selected { background: #4ecdc4; color: #14121e; }
-      #find-me-log .error { color: #ff6b6b; }
+      /* The subagent list's rows say more than the log's, so it is wider. */
+      #subagent-list { width: 800px; }
+      #find-me-log[hidden], #subagent-list[hidden] { display: none; }
+      #find-me-log > div, #subagent-list > div { overflow: hidden; text-overflow: ellipsis; }
+      #find-me-log .title, #subagent-list .title { color: #ffe066; }
+      #find-me-log .info, #find-me-log .hint, #subagent-list .info, #subagent-list .hint { color: #b8b8c4; }
+      #find-me-log .selected, #subagent-list .selected { background: #4ecdc4; color: #14121e; }
+      #find-me-log .error, #subagent-list .error { color: #ff6b6b; }
       /* The file cabinet: over the middle of the office (only one window is ever open), see-through, never focused or clicked. */
       #file-cabinet {
         position: absolute;
@@ -198,7 +239,7 @@
       #setup-window .notice { color: #8ce99a; }
       #setup-window .hint { margin-top: 2px; }
       /* Each window's second line says what it is for (12/9 第 5 點). */
-      #model-switch-menu .about, #find-me-log .about, #file-cabinet .about, #workflow-board .about, #setup-window .about { color: #a9d6e5; }
+      #model-switch-menu .about, #find-me-log .about, #subagent-list .about, #file-cabinet .about, #workflow-board .about, #setup-window .about { color: #a9d6e5; }
       /* The bottom right corner: the update banner over the find-me banner, stacked so they never overlap. */
       #corner-banners {
         position: absolute;
@@ -293,12 +334,15 @@
   <body>
     <div id="game"></div>
     <div id="project-hud" title="點這裡換專案資料夾" hidden></div>
+    <div id="desk-labels"></div>
+    <div id="subagent-overflow" hidden></div>
     <div id="label-layer"></div>
     <div id="update-box-label" hidden>新版本</div>
     <div id="speech-layer"></div>
     <div id="inspect-popup" hidden></div>
     <div id="model-switch-menu" hidden></div>
     <div id="find-me-log" hidden></div>
+    <div id="subagent-list" hidden></div>
     <div id="file-cabinet" hidden></div>
     <div id="workflow-board" hidden></div>
     <div id="setup-window" hidden></div>

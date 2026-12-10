@@ -53,6 +53,7 @@ describe('popupLines', () => {
   const neon: PopupDump = {
     instanceId: 'model:neon',
     id: 'neon',
+    look: 'neon',
     state: 'working',
     task: 'Neon：審查卡片白話計畫',
     elapsedSec: 65,

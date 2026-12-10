@@ -10,7 +10,8 @@ import * as Phaser from 'phaser';
 import { TILE_SIZE } from '../shared/office.ts';
 import { QUOTA_COLOR, type MonitorColor, type Tile } from '../shared/types.ts';
 import { STEP_MS } from '../shared/motion.ts';
-import { walkFrame, type Creature } from '../shared/world.ts';
+import { spriteKey } from '../shared/looks.ts';
+import { shownLook, walkFrame, type Creature } from '../shared/world.ts';
 import { showFrame, tileToPixel } from './actor.ts';
 import { MONITOR_SCREEN, QUOTA_TINT, STATE_CUE, ZZZ, formatDuration, labelLeft, quotaBar, type CreatureBadge, type Cue } from './visuals.ts';
 
@@ -192,6 +193,9 @@ export class CreatureOverlay {
    * scene calls it every frame.
    */
   sync(creature: Creature, badge: CreatureBadge, label: string | null, deltaMs: number): void {
+    // The look follows the model in use (12/9 第 3 點): the same sprite takes the new sheet, where it stands.
+    const sheet = spriteKey(shownLook(creature));
+    if (this.sprite.texture.key !== sheet && this.scene.textures.exists(sheet)) this.sprite.setTexture(sheet);
     this.walk(creature, deltaMs);
     const seat = creature.seat && tileToPixel(creature.seat);
     // Seated and still: the bounce may run, and the head layer stays put while the sprite bobs.

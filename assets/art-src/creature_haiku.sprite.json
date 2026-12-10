@@ -1,0 +1,17 @@
+{
+  "id": "creature_haiku",
+  "name": "Lumi",
+  "concept": "Koru's owl in light lime: Haiku, the lightest of the Claude family, with white ear tufts and an orange beak",
+  "license": "CC-BY-4.0",
+  "base": "creature_opus",
+  "palette": {
+    "O": "#46560F",
+    "A": "#9AB82A",
+    "B": "#CDE85A",
+    "H": "#F1FFB8",
+    "C": "#FFFDF2",
+    "S": "#E2E0B0",
+    "D": "#E08A1E",
+    "G": "#FFFFFF"
+  }
+}

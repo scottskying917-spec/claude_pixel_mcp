@@ -4,7 +4,7 @@
  * (a visitor, an idle walker) is still caught.
  */
 import { tileAt, OFFICE_HEIGHT, OFFICE_WIDTH, type Office } from './office.ts';
-import { isAdjacentToBoard, isAdjacentToCabinet, isAdjacentToFile, isAdjacentToTerminal, isByUpdateBox, reach } from './proximity.ts';
+import { isAdjacentToBoard, isAdjacentToCabinet, isAdjacentToFile, isAdjacentToTerminal, isByDoor, isByUpdateBox, reach } from './proximity.ts';
 import type { ClickTarget, Facing, ObjectKind, Tile } from './types.ts';
 import { facingOf, findPathToAny } from './visits.ts';
 import { playerBlockers, type World } from './world.ts';
@@ -12,24 +12,33 @@ import { playerBlockers, type World } from './world.ts';
 const same = (a: Tile, b: Tile) => a.x === b.x && a.y === b.y;
 const distance = (a: Tile, b: Tile) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
 
+interface MapObject {
+  tiles: (office: Office) => readonly Tile[];
+  standsBy: (office: Office, tile: Tile) => boolean;
+  /** Whether it is there to use now; always, when left out. */
+  shown?: (world: World) => boolean;
+}
+
 /**
- * Each object: the tiles it covers, and where the player stands to use it (the same tiles Enter works from). The update
- * box's own tile is left out: it blocks the way while it stands. The control panel (第 4 點) gets a row here.
+ * Each object: the tiles it covers, where the player stands to use it (the same tiles Enter works from), and when it is
+ * there. The update box's own tile is left out, as it blocks the way while it stands, and so are the doors, where
+ * subagents walk out. The control panel (第 4 點) gets a row here.
  */
-const OBJECTS: Readonly<Record<ObjectKind, { tiles: (office: Office) => readonly Tile[]; standsBy: (office: Office, tile: Tile) => boolean }>> = {
+const OBJECTS: Readonly<Record<ObjectKind, MapObject>> = {
   terminal: { tiles: (o) => [o.terminal], standsBy: isAdjacentToTerminal },
   file: { tiles: (o) => [o.file], standsBy: isAdjacentToFile },
   cabinet: { tiles: (o) => o.cabinet, standsBy: isAdjacentToCabinet },
   board: { tiles: (o) => o.board, standsBy: isAdjacentToBoard },
-  update_box: { tiles: (o) => [o.updateBox], standsBy: (o, t) => isByUpdateBox(o, t) && !same(t, o.updateBox) },
+  update_box: { tiles: (o) => [o.updateBox], standsBy: (o, t) => isByUpdateBox(o, t) && !same(t, o.updateBox), shown: (w) => w.update.phase !== 'none' },
+  door: { tiles: (o) => o.doors, standsBy: (o, t) => isByDoor(o, t) && !o.doors.some((d) => same(d, t)), shown: (w) => w.offstage.length > 0 },
 };
 const OBJECT_KINDS = Object.keys(OBJECTS) as ObjectKind[];
 
-const updateBoxStands = (world: World) => world.update.phase !== 'none';
+const isShown = (world: World, kind: ObjectKind) => OBJECTS[kind].shown?.(world) ?? true;
 
 /**
  * What a left click on `tile` picks, or null for nothing: a creature on it (a click on a desk picks the one sitting
- * behind it), then an object (the update box only while it stands), then the floor. The tile the player stands on, a
+ * behind it), then an object while it is there (the update box while it stands, the doors while 「+N」 shows), then the floor. The tile the player stands on, a
  * wall, the pantry counter and a desk with nobody behind it pick nothing. Mid-step the player has already left its tile
  * (`player.tile` turns to the next one only when the step lands), so that tile is floor to walk back to.
  */
@@ -40,7 +49,7 @@ export function clickTarget(office: Office, world: World, tile: Tile): ClickTarg
   const at = def.kind === 'desk' ? { x: tile.x, y: tile.y - 1 } : tile;
   const creature = world.creatures.find((c) => same(c.tile, at));
   if (creature) return { kind: 'creature', key: creature.key };
-  const object = OBJECT_KINDS.find((kind) => (kind !== 'update_box' || updateBoxStands(world)) && OBJECTS[kind].tiles(office).some((t) => same(t, tile)));
+  const object = OBJECT_KINDS.find((kind) => isShown(world, kind) && OBJECTS[kind].tiles(office).some((t) => same(t, tile)));
   if (object) return { kind: object };
   return def.solid ? null : { kind: 'floor', tile: { ...tile } };
 }
@@ -52,14 +61,14 @@ function coveredTiles(office: Office, world: World, target: ClickTarget): readon
     const creature = world.creatures.find((c) => c.key === target.key);
     return creature ? [creature.tile] : null;
   }
-  if (target.kind === 'update_box' && !updateBoxStands(world)) return null;
+  if (!isShown(world, target.kind)) return null;
   return OBJECTS[target.kind].tiles(office);
 }
 
 /**
  * Where the player can stand to use `target`, in map order: next to an object, where Enter opens it; next to a
  * creature or across its desk, where its card shows; the clicked floor tile itself. Null once the target is gone (a
- * subagent that left, an update box that went away).
+ * subagent that left, an update box that went away, a 「+N」 that cleared).
  */
 export function standTiles(office: Office, world: World, target: ClickTarget): Tile[] | null {
   const covered = coveredTiles(office, world, target);

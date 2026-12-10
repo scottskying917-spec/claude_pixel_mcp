@@ -3,7 +3,7 @@
  * here and nowhere else. It reads no file and asks main for nothing. The creatures' names come from the sprite manifest
  * through `nameOf`, so renaming a creature there renames it here too.
  */
-import type { ModelId } from './types.ts';
+import type { Look } from './types.ts';
 
 export const MANUAL_CHAPTER_IDS = ['walking', 'objects', 'creatures', 'find-me', 'workflow-board', 'setup', 'faq'] as const;
 export type ManualChapterId = (typeof MANUAL_CHAPTER_IDS)[number];
@@ -20,9 +20,9 @@ export interface ManualChapter {
 type Text = Omit<ManualChapter, 'id'>;
 const text = (title: string, summary: string, ...body: string[]): Text => ({ title, summary, body: body.join('\n') });
 
-/** Every chapter in reading order. `nameOf` gives a creature's name from the manifest. */
-export function manualChapters(nameOf: (id: ModelId) => string): ManualChapter[] {
-  const [opus, neon, hydrogen, grok, sonnet] = (['opus', 'neon', 'hydrogen', 'grok', 'sonnet'] as const).map(nameOf);
+/** Every chapter in reading order. `nameOf` gives a look's creature name from the manifest. */
+export function manualChapters(nameOf: (look: Look) => string): ManualChapter[] {
+  const [opus, neon, hydrogen, grok, sonnet, haiku, fable, carbon] = (['opus', 'neon', 'hydrogen', 'grok', 'sonnet', 'haiku', 'fable', 'carbon'] as const).map(nameOf);
   const chapters: Record<ManualChapterId, Text> = {
     walking: text(
       '怎麼走路',
@@ -50,6 +50,8 @@ export function manualChapters(nameOf: (id: ModelId) => string): ManualChapter[]
       '',
       '・白板（上方牆上）：打開分工板，決定多模型分工裡每個席位由誰做。',
       '',
+      '・下方的門：子代理從這裡進出。同時跑的子代理多到客座和等候位坐不下（超過 8 個）時，門上會出現「+N」（N 是沒畫出來的數量）。點門，或站在門旁按 Enter，打開「子代理清單」：列出所有正在跑的子代理，各自的名字、模型、類型、在做什麼、哪個專案、做了多久。↑↓ 捲動，Esc 關閉。',
+      '',
       '・禮物箱（下方門口左邊）：有新版本時才會出現，而且會發光。點它，或在旁邊按 Enter，就會下載、安裝並重新開啟。右下角也會出現通知條，點通知條一樣會更新。',
       '',
       '・上方的專案名稱：列出目前有工作的專案。點它可以選另一個資料夾，辦公室會換到那個專案重新開啟；按取消就什麼都不變。',
@@ -59,12 +61,19 @@ export function manualChapters(nameOf: (id: ModelId) => string): ManualChapter[]
     creatures: text(
       '角色和顏色',
       '每隻角色代表誰、顏色和螢幕亮光',
-      '桌子從左到右：',
-      `・${opus}：Opus，Claude Code 的主控。主控換成 agy 的模型時，${opus} 改看 agy 的額度，額度條左邊會出現 AGY 小標。`,
-      `・${neon}：Gemini 4 Neon。Claude 用 agy -p 交辦的工作算在它身上；接上 agy 的 hook（見「第一次設定」）之後，你自己開的 agy 也算在它身上（用 Hydrogen 模型的算在 ${hydrogen}）。從切換主控選單開的 agy 是主控，算在 ${opus}。`,
-      `・${hydrogen}：Gemini Hydrogen（agy）。它和 ${neon} 共用 agy 的額度，所以顏色會一起變。`,
-      `・${grok}：Grok。Claude 用 grok -p 交辦的工作算在它身上。`,
-      `・${sonnet}：Sonnet。每個子代理也是一隻長得像 ${sonnet} 的角色：從門口進來坐客座，做完會來跟你說「做完了！」，再從門口離開。`,
+      '角色的樣子跟著它現在用的模型：同一家的模型是同一種動物、不同顏色。',
+      `・Claude 是貓頭鷹：${opus}（Opus，橘色）、${sonnet}（Sonnet，薄荷綠）、${haiku}（Haiku，萊姆綠）、${fable}（Fable，寶藍）。`,
+      `・Gemini 是蛇：${neon}（Neon，紅色）、${hydrogen}（Hydrogen，冰藍）、${carbon}（Carbon，黑色帶橘色的肚子和尾巴）。`,
+      `・Grok 是 ${grok}（Grok，紫色）。`,
+      '',
+      '桌子從左到右，每張桌子算一個模型的工作和額度：',
+      `・主控桌（一開始是 ${opus}）：Claude Code 的主控。它的樣子是你從切換選單最後選的 Claude Code 模型（沒選過就是 ${opus}）；主控換成 agy 的模型時，換成那個模型的樣子（Gemini 是蛇），額度也改看 agy 的，額度條左邊會出現 AGY 小標。`,
+      `・${neon} 的桌子：Gemini 4 Neon。Claude 用 agy -p 交辦的工作算在它身上；接上 agy 的 hook（見「第一次設定」）之後，你自己開的 agy 也算在它身上（用 Hydrogen 模型的算在 ${hydrogen}）。用 Carbon 模型的工作也坐這張桌子，做的時候變成 ${carbon} 的樣子，做完變回 ${neon}。從切換主控選單開的 agy 是主控，算在主控桌。`,
+      `・${hydrogen} 的桌子：Gemini Hydrogen（agy）。它和 ${neon} 共用 agy 的額度，所以顏色會一起變。`,
+      `・${grok} 的桌子：Grok。Claude 用 grok -p 交辦的工作算在它身上。`,
+      `・${sonnet} 的桌子：Sonnet。每個子代理也是一隻自己的角色，樣子照它真正用的模型（Fable 的子代理是 ${fable}、Haiku 的是 ${haiku}，還不知道模型時先當 ${sonnet}）：從門口進來坐客座，做完會來跟你說「做完了！」，再從門口離開。子代理都算 Sonnet 的額度。`,
+      '',
+      `桌子下面的小字：這張桌子在目前的分工裡負責哪些席位（分析、審查、高風險、Google、X、讀檔），照分工板寫入的分工；沒寫過或停用時照標準分工。主控桌開頭寫「主控」；子代理的席位寫在 ${sonnet} 的桌子下，括號裡是用的模型，例如「審查(Sonnet)」。寫不下時最多兩行，後面用「…」。分工板一寫入、停用或改回標準分工，小字就跟著變。`,
       '',
       '額度：每張桌子上有一條額度條，顯示還剩多少。',
       '・綠色：額度還夠。',
@@ -131,7 +140,7 @@ export function manualChapters(nameOf: (id: ModelId) => string): ManualChapter[]
       '',
       '從原始碼執行時不提供一鍵設定：用 npm run -s hook-snippet 產生 Claude Code 的片段，用 npm run -s hook-snippet -- --agy 產生 agy 的片段。',
       '',
-      'hook 記錄前會先遮掉金鑰、prompt 和你的家目錄路徑；辦公室沒開的時候，也不會擋住 Claude Code 或 agy。',
+      'hook 記錄前會先遮掉金鑰、prompt 和你的家目錄路徑，也不記指令本身：agy -p 只留下 --model 寫的模型 id（例如 gemini-4-carbon-high），用來決定角色的樣子。辦公室沒開的時候，也不會擋住 Claude Code 或 agy。',
     ),
     faq: text(
       '常見問題',

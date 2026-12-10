@@ -31,7 +31,7 @@ export interface ModelSwitchDeps {
   savedClaude: ClaudeLaunch | null;
   /** Saves the controller and Claude Code's last launch for the next start (`controller.json`). */
   persist(saved: CurrentModel): void;
-  store: { snapshot(): QuotaView; setController(controller: ControllerId): void };
+  store: { snapshot(): QuotaView; setController(controller: ControllerId, claude: ClaudeLaunch | null): void };
 }
 
 export interface ModelSwitch {
@@ -101,7 +101,7 @@ export function createModelSwitch(deps: ModelSwitchDeps): ModelSwitch {
     } catch {
       return failed('the terminal opened, but the choice could not be saved');
     }
-    deps.store.setController(controller);
+    deps.store.setController(controller, claude);
     return { ok: true, controller };
   }
 

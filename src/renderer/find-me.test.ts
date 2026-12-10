@@ -11,6 +11,7 @@ const event = (over: Partial<FindMeEvent>): FindMeEvent => ({
   id: 'opus_stop:model:opus:s1:2026-12-06T00:00:00.000Z',
   ts: '2026-12-06T00:00:00.000Z',
   model: 'opus',
+  look: 'opus',
   instanceId: 'model:opus',
   tier: 1,
   reason: 'opus_stop',

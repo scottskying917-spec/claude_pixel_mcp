@@ -98,6 +98,7 @@ describe('inspectPopup', () => {
     expect(inspectPopup(office, world, T0 + 65_400)).toEqual({
       instanceId: 'subagent:agent-1',
       id: 'sonnet',
+      look: 'sonnet',
       state: 'verifying',
       task: '審查解析器',
       elapsedSec: 65,

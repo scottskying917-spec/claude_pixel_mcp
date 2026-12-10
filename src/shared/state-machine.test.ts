@@ -415,6 +415,7 @@ describe('emit activity', () => {
     tool_use_id: null,
     run_in_background: null,
     detected_model: null,
+    delegate_model: null,
     state: null,
     subagent: null,
     notification_type: null,
@@ -1586,5 +1587,94 @@ describe("agy's own hook (plan G3)", () => {
     o.feed(2 * SEC, stop());
     expect(o.creature(2 * SEC, 'opus')).toMatchObject({ state: 'waiting_user', task: '等你回覆' });
     expect(o.creature(2 * SEC, 'neon')).toMatchObject({ state: 'idle', history: [{ summary: 'Neon：審查計畫', outcome: 'done' }] });
+  });
+});
+
+describe('looks: each creature looks like the model it runs (12/9 第 3 點)', () => {
+  const NO_INPUTS = { statusline: null, agyUsage: null, stateQuota: null };
+  const looks = (o: ReturnType<typeof office>, offsetMs: number) => Object.fromEntries(o.snapshot(offsetMs).creatures.map((c) => [c.instanceId, c.look]));
+
+  it('starts every fixed creature in its own look', () => {
+    expect(looks(office(), 0)).toEqual({ 'model:opus': 'opus', 'model:neon': 'neon', 'model:hydrogen': 'hydrogen', 'model:grok': 'grok', 'model:sonnet': 'sonnet' });
+  });
+
+  it("dresses the controller's desk as the model Claude Code last started with, Opus with none, and as agy's model", () => {
+    const o = office();
+    for (const model of ['sonnet', 'haiku', 'fable', 'opus'] as const) {
+      setController(o.m, 'claude', NO_INPUTS, T0, { model, effort: 'high' });
+      expect(o.creature(0, 'opus')!.look).toBe(model);
+    }
+    setController(o.m, 'claude', NO_INPUTS, T0, null);
+    expect(o.creature(0, 'opus')!.look).toBe('opus');
+    const agy: [ControllerId, string][] = [
+      ['agy:claude-opus-5-5-high', 'opus'],
+      ['agy:claude-sonnet-5-5-medium', 'sonnet'],
+      ['agy:gemini-4-neon-high', 'neon'],
+      ['agy:gemini-4-hydrogen-low', 'hydrogen'],
+      ['agy:gemini-4-carbon-high', 'carbon'],
+      ['agy:gemini-pro-orchestrator', 'neon'],
+    ];
+    for (const [controller, look] of agy) {
+      setController(o.m, controller, NO_INPUTS, T0);
+      expect([controller, o.creature(0, 'opus')!.look]).toEqual([controller, look]);
+    }
+    // A switch to agy keeps Claude Code's launch: back on Claude Code without a new one, it looks as before.
+    setController(o.m, 'claude', NO_INPUTS, T0, { model: 'fable', effort: 'medium' });
+    setController(o.m, 'agy:gemini-4-neon-high', NO_INPUTS, T0);
+    setController(o.m, 'claude', NO_INPUTS, T0);
+    expect(o.creature(0, 'opus')!.look).toBe('fable');
+    // Only the look moves: the desk, its quota and its instance stay Opus's.
+    expect(o.creature(0, 'opus')).toMatchObject({ instanceId: 'model:opus', id: 'opus' });
+  });
+
+  it('draws each subagent as its own model, Sonnet until that is known', () => {
+    const o = office();
+    const launched: [string, string, string][] = [
+      ['agent-f', 'claude-fable-5-2', 'fable'],
+      ['agent-h', 'claude-haiku-5-5', 'haiku'],
+      ['agent-o', 'claude-opus-5-5', 'opus'],
+      ['agent-s', 'claude-sonnet-5', 'sonnet'],
+      ['agent-x', 'some-future-model', 'sonnet'],
+    ];
+    o.feed(0, subagentStart('agent-new', 'Explore'));
+    expect(o.creature(0, 'subagent:agent-new')!.look).toBe('sonnet');
+    launched.forEach(([id, model], i) => {
+      o.feed(i * SEC, subagentStart(id, 'Explore'));
+      o.feed(i * SEC, postToolUse('Agent', agentInput('Explore'), `t${i}`, agentLaunched(id, model)));
+    });
+    for (const [id, , look] of launched) expect([id, o.creature(5 * SEC, `subagent:${id}`)!.look]).toEqual([id, look]);
+    // Every subagent still sits as Sonnet's: its quota and its history entry are Sonnet's.
+    expect(new Set(o.snapshot(5 * SEC).creatures.filter((c) => c.subagent).map((c) => c.id))).toEqual(new Set(['sonnet']));
+  });
+
+  it("puts Claude's agy -p on Carbon at Neon's desk in Carbon's look, and Neon's look comes back when it ends", () => {
+    const o = office();
+    const carbon = { command: 'agy -p "review" --model gemini-4-carbon-high', description: 'Carbon：審查計畫' };
+    o.feed(0, preToolUse('Bash', carbon, 'toolu_c1'));
+    expect(o.creature(SEC, 'neon')).toMatchObject({ state: 'working', look: 'carbon', task: 'Carbon：審查計畫' });
+    o.feed(2 * SEC, postToolUse('Bash', carbon, 'toolu_c1', bashOutput('ok')));
+    expect(o.creature(3 * SEC, 'neon')).toMatchObject({ state: 'idle', look: 'neon' });
+    // The call that brings it over names it as it looked.
+    expect(drainCalls(o.m).filter((c) => c.reason === 'delegate_done').map((c) => [c.instanceId, c.look])).toEqual([['model:neon', 'carbon']]);
+    o.feed(4 * SEC, preToolUse('Bash', neonBg, 'toolu_n1'));
+    expect(o.creature(5 * SEC, 'neon')!.look).toBe('neon');
+    o.feed(6 * SEC, preToolUse('Bash', hydrogenBg, 'toolu_h1'));
+    expect(o.creature(7 * SEC, 'hydrogen')!.look).toBe('hydrogen');
+  });
+
+  it("takes the look from agy's own hook: the user's Carbon at Neon's desk, and the model agy reports under Claude's agy -p", () => {
+    const o = office();
+    const carbon = { model: 'gemini-4-carbon-high' };
+    const own = (offsetMs: number, payload: Record<string, unknown>, origin: AgyOrigin = { fromClaude: false, controller: false }) =>
+      applyPixelEvent(o.m, agyPayloadToPixelEvent(payload, new Date(T0 + offsetMs), DEMO_HOME, origin)!);
+    own(SEC, agyPreInvocation(0, 1, carbon));
+    expect(o.creature(SEC, 'neon')).toMatchObject({ state: 'working', look: 'carbon' });
+    own(2 * SEC, agyStop({}, carbon));
+    expect(o.creature(2 * SEC, 'neon')).toMatchObject({ state: 'idle', look: 'neon' });
+    // Claude's agy -p named no model; agy's own line says it runs on Carbon.
+    o.feed(3 * SEC, preToolUse('Bash', { command: 'agy -p "review"' }, 'toolu_n2'));
+    expect(o.creature(3 * SEC, 'neon')!.look).toBe('neon');
+    own(4 * SEC, agyPreInvocation(0, 1, carbon), { fromClaude: true, controller: false });
+    expect(o.creature(4 * SEC, 'neon')).toMatchObject({ state: 'working', look: 'carbon' });
   });
 });

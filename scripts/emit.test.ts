@@ -207,9 +207,10 @@ describe('emit for M2 replay and staleness', () => {
     expect(emit(['hook'], undefined, JSON.stringify(preToolUse('Bash', command, 'toolu_1'))).code).toBe(0);
     expect(emit(['hook', '--ts', '2026-12-01T00:00:00Z'], undefined, JSON.stringify(postToolUse('Agent', agentInput('Explore'), 'toolu_2', agentLaunched('agent-9', 'claude-sonnet-5')))).code).toBe(0);
     const [pre, post] = events().slice(-2).map(parsePixelEvent);
-    expect(pre).toMatchObject({ v: 2, source: 'hook', event: 'PreToolUse', tool_name: 'Bash', detected_model: 'neon', summary: '執行指令' });
+    // Of the command, only the model id it names stays: the look of the work (12/9 第 3 點).
+    expect(pre).toMatchObject({ v: 2, source: 'hook', event: 'PreToolUse', tool_name: 'Bash', detected_model: 'neon', delegate_model: 'gemini-4-neon-high', summary: '執行指令' });
     expect(post.summary).toBe('審查解析器');
-    expect(read('events.jsonl')).not.toMatch(/agy -p|gemini-4-neon-high/);
+    expect(read('events.jsonl').replaceAll('"delegate_model":"gemini-4-neon-high"', '')).not.toMatch(/agy -p|"use |gemini-4-neon-high/);
     expect(post).toMatchObject({ ts: '2026-12-01T00:00:00.000Z', launched_agent_id: 'agent-9', resolved_model: 'claude-sonnet-5' });
     expect(read('events.jsonl')).not.toContain(FAKE_KEY);
   });

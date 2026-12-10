@@ -6,6 +6,7 @@ import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { formatFindMeLine, listFindMeLog, trimFindMeLog } from '../../shared/find-me-log.ts';
 import { writeTextAtomic } from '../../shared/launcher.ts';
+import { spriteKey } from '../../shared/looks.ts';
 import { opensModelMenu } from '../../shared/model-switch.ts';
 import { opensWorkflowBoard } from '../../shared/workflow.ts';
 import type { FindMeCall, FindMeEntry, FindMeEvent } from '../../shared/types.ts';
@@ -80,10 +81,10 @@ export function createNotifier({ logPath, homeDir, isolated, showToast, send, on
   };
 }
 
-/** A Tier 1 toast's text (D6): the creature's name as the inspect card shows it (`creature_<model>`), then the summary. */
+/** A Tier 1 toast's text (D6): the creature's name as the inspect card shows it (by its look), then the summary. */
 export const findMeToast = (entry: FindMeEntry, names: ReadonlyMap<string, string>): { title: string; body: string } => ({
   title: 'Pixel Office',
-  body: `${names.get(`creature_${entry.model}`) ?? entry.model}：${entry.summary}`,
+  body: `${names.get(spriteKey(entry.look)) ?? entry.look}：${entry.summary}`,
 });
 
 export interface FrontableWindow {

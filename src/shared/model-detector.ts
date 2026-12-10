@@ -31,27 +31,47 @@ function optionValue(args: readonly string[], ...names: string[]): string | null
   return null;
 }
 
-/** The Gemini creature an agy model runs as: Hydrogen for `*hydrogen*`, Neon for `*neon*`, none for any other model. */
+/**
+ * The Gemini creature an agy model runs as: Hydrogen for `*hydrogen*`; Neon for `*neon*`, and for `*carbon*`, whose work
+ * lands on Neon's desk in Carbon's look (12/9 第 3 點); none for any other model.
+ */
 export function geminiCreatureOf(model: string): 'neon' | 'hydrogen' | null {
   const id = model.toLowerCase();
   if (id.includes('hydrogen')) return 'hydrogen';
-  if (id.includes('neon')) return 'neon';
+  if (id.includes('neon') || id.includes('carbon')) return 'neon';
   return null;
 }
 
+/** A model id an events.jsonl line may keep: short, with no spaces or control characters. */
+export const isPlainModelId = (model: string): boolean => /^[\w.:-]{1,64}$/.test(model);
+
+const DELEGATE_MODEL_ID = /^(?:gemini|claude)-[a-z0-9]+(?:[.-][a-z0-9]+){0,6}$/i;
+const DELEGATE_MODEL_MAX_CHARS = 48;
+
 /**
- * The creature a Bash command hands work to: `agy -p` is Neon unless its `--model` names Hydrogen
- * (another `--model` is not Gemini work), and `grok -p` is Grok. `agy usage` and `grok usage` are not work.
+ * The `--model` of a delegate command as events.jsonl keeps it, or null: only a model id's shape (`gemini-4-neon-high`)
+ * passes, never a path, a key or other text the user typed there.
  */
-export function detectDelegate(command: string): DelegateModel | null {
+export function delegateModelId(model: string): string | null {
+  if (model.length > DELEGATE_MODEL_MAX_CHARS || !DELEGATE_MODEL_ID.test(model)) return null;
+  return redactText(model, '', DELEGATE_MODEL_MAX_CHARS) === model ? model : null;
+}
+
+/**
+ * The creature a Bash command hands work to, and the model it names when that has a model id's shape: `agy -p` is Neon unless
+ * its `--model` names Hydrogen or Carbon (another `--model` is not Gemini work), and `grok -p` is Grok. `agy usage`
+ * and `grok usage` are not work.
+ */
+export function detectDelegate(command: string): { creature: DelegateModel; model: string | null } | null {
   for (const words of simpleCommands(command)) {
     const { name, args: argWords } = program(words);
     const args = texts(argWords);
     if (!args.some(isPrintFlag)) continue;
-    if (name === 'grok') return 'grok';
+    if (name === 'grok') return { creature: 'grok', model: null };
     if (name !== 'agy') continue;
-    const creature = geminiCreatureOf(optionValue(args, '--model', '-m') ?? 'gemini-4-neon');
-    if (creature) return creature;
+    const model = optionValue(args, '--model', '-m');
+    const creature = geminiCreatureOf(model ?? 'gemini-4-neon');
+    if (creature) return { creature, model: model === null ? null : delegateModelId(model) };
   }
   return null;
 }
@@ -121,7 +141,8 @@ export function hookPayloadToPixelEvent(raw: unknown, now: Date, homeDir: string
   const isBash = toolName !== null && BASH_TOOLS.has(toolName);
   const isAgent = toolName !== null && AGENT_TOOLS.has(toolName);
   const command = isBash ? str(input.command) : null;
-  const delegate = command === null ? null : detectDelegate(command);
+  const delegated = command === null ? null : detectDelegate(command);
+  const delegate = delegated?.creature ?? null;
   const agentId = str(raw.agent_id);
   const caller: ModelId = agentId ? 'sonnet' : 'opus';
   const lifecycle = event === 'SubagentStart' || event === 'SubagentStop';
@@ -147,6 +168,7 @@ export function hookPayloadToPixelEvent(raw: unknown, now: Date, homeDir: string
     tool_use_id: str(raw.tool_use_id),
     run_in_background: isBash ? input.run_in_background === true : null,
     detected_model: delegate ?? (isAgent || lifecycle ? 'sonnet' : caller),
+    delegate_model: delegated?.model ?? null,
     state: null,
     subagent: agentId ? { agent_id: agentId, agent_type: str(raw.agent_type), model: null } : null,
     notification_type: notificationType,

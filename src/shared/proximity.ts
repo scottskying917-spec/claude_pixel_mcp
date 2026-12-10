@@ -1,7 +1,7 @@
 import { tileAt, type Office } from './office.ts';
 import type { PopupDump, Tile } from './types.ts';
 import { stepTile } from './motion.ts';
-import type { Creature, World } from './world.ts';
+import { shownLook, type Creature, type World } from './world.ts';
 
 const sameTile = (a: Tile, b: Tile) => a.x === b.x && a.y === b.y;
 
@@ -46,6 +46,7 @@ export function inspectPopup(office: Office, world: World, nowMs: number): Popup
   return {
     instanceId: c.instanceId,
     id: c.id,
+    look: shownLook(c),
     state: c.state,
     task: c.task,
     elapsedSec: c.startedAtEpochMs === null ? null : Math.max(0, Math.floor((nowMs - c.startedAtEpochMs) / 1000)),
@@ -69,6 +70,9 @@ export const isAdjacentToFile = (office: Office, player: Tile): boolean => nextT
 
 /** Next to a cabinet tile, where Enter or Space opens the file cabinet. The map keeps these apart from the file icon's. */
 export const isAdjacentToCabinet = (office: Office, player: Tile): boolean => office.cabinet.some((tile) => nextTo(player, tile));
+
+/** On a door or next to one, where Enter or Space opens the subagent list while 「+N」 shows (12/9 第 3 點). */
+export const isByDoor = (office: Office, player: Tile): boolean => office.doors.some((door) => Math.abs(player.x - door.x) + Math.abs(player.y - door.y) <= 1);
 
 /** Next to a tile of the workflow board (M8 D9), where Enter or Space opens it. */
 export const isAdjacentToBoard = (office: Office, player: Tile): boolean => office.board.some((tile) => nextTo(player, tile));

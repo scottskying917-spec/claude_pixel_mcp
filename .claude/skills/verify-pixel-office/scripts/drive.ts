@@ -12,7 +12,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { _electron, type ElectronApplication, type Page } from 'playwright';
 import { DEMO_AGY, DEMO_CLAUDE, DEMO_SNIPPETS, seedDemoConversations } from '../../../../fixtures/conversation-fixtures.ts';
-import { FAKE_KEY, KEYED_DESCRIPTION_SHOWN, permissionRequest, preToolUse, sessionEnd, subagentStart, subagentStop, type Caller } from '../../../../fixtures/hook-payloads.ts';
+import { FAKE_KEY, KEYED_DESCRIPTION_SHOWN, agentInput, agentLaunched, permissionRequest, postToolUse, preToolUse, sessionEnd, subagentStart, subagentStop, type Caller } from '../../../../fixtures/hook-payloads.ts';
 import { MONITOR_SCREEN, STATE_CUE, ZZZ, popupLines, type Cue } from '../../../../src/renderer/visuals.ts';
 import { findAgyGroup, parseAgyUsage } from '../../../../src/shared/formats.ts';
 import { HOOK_EVENTS, packagedAgyHookSnippet } from '../../../../src/shared/hook-snippet.ts';
@@ -1690,7 +1690,71 @@ async function subagents(s: Session): Promise<void> {
   const trace = await readTrace(s);
   const melo = trace.filter((t) => show(t.creatures['model:sonnet']) !== show({ visit: 'seated', idle: 'none', facing: 'down', tile: office.seats.sonnet }));
   check(s, 'through the whole run Melo sat at desk 5, and no creature stood on the player', melo.length === 0 && onThePlayer(trace).length === 0, { meloElsewhere: melo.slice(0, 3), onThePlayer: onThePlayer(trace) });
+  await overflow(s, [ids[0], ids[2], ids[3]]);
   await quiet(s);
+}
+
+/** The models the overflow's subagents run, and the look each gets: one vendor, one animal (12/9 第 3 點). */
+const OVERFLOW_MODELS: [string, string][] = [
+  ['claude-fable-5-2', 'fable'],
+  ['claude-haiku-5-5', 'haiku'],
+  ['claude-opus-5-5', 'opus'],
+  ['claude-sonnet-5', 'sonnet'],
+  ['claude-fable-5-2', 'fable'],
+  ['claude-haiku-5-5', 'haiku'],
+  ['claude-sonnet-5', 'sonnet'],
+];
+
+/**
+ * Seven more subagents join the three still running: each wears its model's look, the eight spots fill, and the two
+ * left over show as 「+2」 at the doors. A click on a door walks beside it and opens the list of all ten; ↓ scrolls
+ * the two never drawn into view; Esc closes it.
+ */
+async function overflow(s: Session, running: string[]): Promise<void> {
+  const { hook, waitState, shot, click, press } = stepsFor(s);
+  const office = parseOffice(OFFICE_ROWS);
+  const spots = office.guestSeats.length + office.waitingTiles.length;
+  const more = OVERFLOW_MODELS.map(([model, look], i) => ({ id: `agent-more-${i + 1}`, model, look }));
+  for (const [i, m] of more.entries()) {
+    await hook(`${m.id} SubagentStart`, subagentStart(m.id, 'Explore'));
+    await hook(`${m.id} launched on ${m.model}`, postToolUse('Agent', agentInput('Explore'), `toolu_more_${i + 1}`, agentLaunched(m.id, m.model)));
+  }
+  await waitState('offstageSubagents=2', 15_000);
+  const full = await until(s, () => readState(s), (st) => st.creatures.filter((c) => c.subagent !== null && c.visit === 'seated').length === spots, 20_000);
+  const drawn = more.filter((m) => creatureIn(full, `subagent:${m.id}`) !== undefined);
+  check(
+    s,
+    'ten subagents: eight drawn on the guest seats and waiting tiles, each new one in its model’s look, two offstage',
+    full.offstageSubagents === 2 && drawn.length === more.length - 2 && drawn.every((m) => creatureIn(full, `subagent:${m.id}`)!.look === m.look) && running.every((id) => creatureIn(full, `subagent:${id}`)?.look === 'sonnet'),
+    full.creatures.map((c) => ({ instanceId: c.instanceId, look: c.look, visit: c.visit })),
+  );
+  const plus = await s.page.locator('#subagent-overflow').evaluate((el) => ({ hidden: (el as HTMLElement).hidden, text: el.textContent }));
+  check(s, '「+2」 shows at the doors', !plus.hidden && plus.text === '+2', plus);
+  await shot('overflow-plus-two');
+
+  const doorXs = office.doors.map((d) => d.x);
+  const plusBox = (await s.page.locator('#subagent-overflow').boundingBox())!;
+  const doorsMid = ((Math.min(...doorXs) + Math.max(...doorXs) + 1) / 2) * ROW;
+  check(s, '「+2」 sits centred over the doors, on their top edge', Math.abs(plusBox.x + plusBox.width / 2 - doorsMid) <= 1 && plusBox.y >= office.doors[0].y * ROW && plusBox.y < (office.doors[0].y + 0.5) * ROW, { plusBox, doorsMid });
+
+  await click(office.doors[0]);
+  await waitState(`subagentList.count=${spots + 2}`);
+  const at = (await readState(s)).player.tile;
+  check(s, 'a click on a door walks the player beside it and opens the subagent list', office.doors.some((d) => d.x === at.x && d.y === at.y + 1), at);
+  const overCanvas = () =>
+    s.page.evaluate(() => [...document.querySelectorAll<HTMLElement>('#desk-labels .desk-label, #subagent-overflow')].filter((el) => !el.hidden).map((el) => el.id || el.dataset.desk));
+  const coveredWhileOpen = await until(s, overCanvas, (shown) => shown.length === 0, 3_000);
+  check(s, 'with the list open, no desk label and no 「+N」 shows through it', coveredWhileOpen.length === 0, coveredWhileOpen);
+  await shot('subagent-list');
+  for (let i = 0; i < spots + 2; i++) await press('ArrowDown');
+  await waitState(`subagentList.selectedIndex=${spots + 1}`);
+  const rows = await s.page.locator('#subagent-list').textContent();
+  check(s, 'scrolled to the end, the list shows the two subagents the office could not draw', rows !== null && more.slice(-2).every((m) => rows.includes(m.model)), rows);
+  await shot('subagent-list-scrolled');
+  await press('Escape');
+  await waitState('subagentList=null');
+  const backAfterClose = await until(s, overCanvas, (shown) => shown.includes('subagent-overflow') && shown.includes('opus'), 3_000);
+  check(s, 'the list closed, the desk labels and 「+2」 show again', backAfterClose.includes('subagent-overflow') && backAfterClose.includes('opus'), backAfterClose);
 }
 
 /** What each project's STATE.md says besides its 額度 block: it must never reach the screen or the dump. */
@@ -1908,6 +1972,40 @@ async function autoUpdate(s: Session): Promise<void> {
  * file inside the data dir (never `~/.claude`), S saves a mix as 自訂 1, and a Gemini week that comes back brings Neon
  * over with the news. Quota goes in through `emit.ts quota --window week`, as agy's poll would write it.
  */
+/** The desk labels (12/9 第 3 點) under the standard workflow, and under 只用 Claude. */
+const STANDARD_LABELS = { opus: '主控', neon: '分析、審查、高風險、Google、讀檔', hydrogen: '', grok: 'X', sonnet: '' };
+const CLAUDE_ONLY_LABELS = { opus: '主控：分析、Google', neon: '', hydrogen: '', grok: 'X', sonnet: '審查(Sonnet)、高風險(Fable)、讀檔(Haiku)' };
+
+/**
+ * The labels in the dump read `want`. With no window open, the screen reads the same, and each shown one sits on the
+ * floor row under its desk, inside its three-tile column, at most two lines: clear of the desk, its monitor, the quota
+ * bar and the next label. With a window open, none shows: they would show through it.
+ */
+async function checkDeskLabels(s: Session, why: string, want: Record<ModelId, string>): Promise<void> {
+  const office = parseOffice(OFFICE_ROWS);
+  const read = () =>
+    s.page.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>('#desk-labels .desk-label')].map((el) => {
+        const r = el.getBoundingClientRect();
+        return { desk: el.dataset.desk as ModelId, text: el.hidden ? '' : (el.textContent ?? ''), box: { x: r.x, y: r.y, width: r.width, height: r.height } };
+      }),
+    );
+  const state = await readState(s);
+  const windowOpen = [state.modelMenu, state.logView, state.subagentList, state.cabinet, state.workflowBoard, state.setup].some((w) => w !== null);
+  const dump = state.deskLabels;
+  if (windowOpen) {
+    const hidden = await until(s, read, (ls) => ls.every((l) => l.text === ''), 3_000);
+    check(s, `${why} (in the dump; on screen none shows over the open window)`, show(dump) === show(want) && hidden.every((l) => l.text === ''), { dump, hidden });
+    return;
+  }
+  const shown = await until(s, read, (ls) => ls.every((l) => l.text === want[l.desk]), 3_000);
+  const placed = shown.filter((l) => l.text !== '').every(({ desk, box }) => {
+    const seat = office.seats[desk];
+    return box.y >= (seat.y + 2) * ROW && box.y + box.height <= (seat.y + 3) * ROW && box.x >= (seat.x - 1) * ROW && box.x + box.width <= (seat.x + 2) * ROW && box.height < 2 * 11 * 1.3 + 4;
+  });
+  check(s, why, show(dump) === show(want) && shown.every((l) => l.text === want[l.desk]) && placed, { dump, shown });
+}
+
 async function workflowBoard(s: Session): Promise<void> {
   const { press, waitState, shot, emit, walkTo, tile } = stepsFor(s);
   const office = parseOffice(OFFICE_ROWS);
@@ -1924,6 +2022,7 @@ async function workflowBoard(s: Session): Promise<void> {
   await emit('quota', '--model', 'neon', '--remaining', '0', '--window', 'week', '--resets-at', nextWeek);
   await waitState('creature:neon.quotaColor=red');
 
+  await checkDeskLabels(s, 'with nothing written, each desk is labelled with its roles in the standard workflow', STANDARD_LABELS);
   await walkTo('ArrowUp', 'y', below.y);
   const blocked = await press('ArrowUp');
   check(s, 'the board stands on the wall above the spawn: the player stops below it, facing it', sameTile(blocked.after.player.tile, below) && blocked.after.player.facing === 'up', blocked.after.player);
@@ -1968,6 +2067,7 @@ async function workflowBoard(s: Session): Promise<void> {
   );
   const saved = workflowJson();
   check(s, 'workflow.json in the data dir holds the written workflow and its expiry', saved.active?.templateId === 'claude-only' && saved.active.expiry.kind === 'until-reset', saved.active);
+  await checkDeskLabels(s, 'the desk labels follow the write: the controller takes analysis and Google, Melo the subagent roles with their models, Prizu none', CLAUDE_ONLY_LABELS);
   const notice = (await lines()).find((l) => l.startsWith('已寫入。'));
   check(s, 'the board says a new session follows it, and how to make this one reread it', notice?.includes('新的 session 才會照新分工；目前的 session 請它重讀') === true, notice);
   await shot('written');
@@ -1990,9 +2090,12 @@ async function workflowBoard(s: Session): Promise<void> {
   await waitState('workflowBoard.notice=已停用：規則檔刪掉了，新的 session 會照 CLAUDE.md 的分工');
   const offTitle = (await lines())[0];
   check(s, 'Enter on 停用 deletes the rules file, records nothing written, and the title says CLAUDE.md is in effect', !existsSync(rules) && workflowJson().active === null && offTitle === '分工板 · 目前：還沒寫入過（照 CLAUDE.md 的分工） · 草稿未寫入', { rulesWritten: existsSync(rules), active: workflowJson().active, offTitle });
+  await checkDeskLabels(s, 'turned off, the desk labels go back to the standard workflow: every Gemini role on Prizu', STANDARD_LABELS);
   await shot('disabled');
   await press('Escape');
   await waitState('workflowBoard=null');
+  await checkDeskLabels(s, 'the board closed, the standard labels show under their desks again', STANDARD_LABELS);
+  await shot('labels-after-board');
 
   // The Gemini week comes back: its reset time passes.
   const soon = Date.now() + 2_000;

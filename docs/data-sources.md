@@ -71,7 +71,7 @@
 | 角色 | 偵測方式 | 狀態 |
 |---|---|---|
 | Opus | Claude Code hooks：`PreToolUse`／`PostToolUse`（工具名稱和參數）、`Stop`（回合結束）、`Notification`、`PermissionRequest`（等你核准） | ✅ 事件名稱已在 2.1.335 的設定結構描述確認；設 `"async": true` 就不會拖慢 Claude |
-| Neon／Hydrogen | `PreToolUse` 看到 Bash 指令含 `agy -p` 就標成「工作中」，從 `--model` 判斷是哪一隻 | ✅ 指令格式固定（gemini-neon skill） |
+| Neon／Hydrogen | `PreToolUse` 看到 Bash 指令含 `agy -p` 就標成「工作中」，從 `--model` 判斷是哪一隻（Carbon 坐 Neon 的桌子）；`--model` 有模型 id 的形狀（`gemini-…`／`claude-…`，48 字以內，遮罩後不變）時記在事件的 `delegate_model`，角色的樣子照它（Carbon 是 Cinda）；指令的其他部分都不記 | ✅ 指令格式固定（gemini-neon skill） |
 | Grok | 同上，指令含 `grok -p` | ✅ |
 | Sonnet 子代理 | `SubagentStart`／`SubagentStop` | ✅ 事件存在；payload 欄位還沒實測 |
 | 背景執行的完成時間 | 背景 Bash 的 `PostToolUse` 在**啟動當下**就觸發，不代表完成。另外監看輸出檔或程序，或者試試 `TaskCreated`／`TaskCompleted` 事件 | ⚠️ `TaskCompleted` 是否涵蓋背景 Bash，實作前要實測 |

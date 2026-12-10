@@ -151,3 +151,23 @@ describe('planRoute', () => {
     expect(plan({ kind: 'update_box' })).toBeNull();
   });
 });
+
+describe('the doors while 「+N」 shows (12/9 第 3 點)', () => {
+  /** A world with one live subagent waiting offstage: every guest seat and waiting tile is taken. */
+  const crowded = () => {
+    const world = createWorld(office);
+    const [melo] = world.creatures.filter((c) => c.id === 'sonnet');
+    world.offstage = [{ snapshot: { ...melo, instanceId: 'subagent:agent-9', subagent: { agentId: 'agent-9', agentType: null, actualModel: null } }, walksIn: true }];
+    return world;
+  };
+
+  it('picks the doors only while some subagent is not drawn, and stands beside them, never on them', () => {
+    for (const door of office.doors) {
+      expect(clickTarget(office, crowded(), door)).toEqual({ kind: 'door' });
+      expect(clickTarget(office, createWorld(office), door)).toEqual({ kind: 'floor', tile: door });
+    }
+    expect(standTiles(office, crowded(), { kind: 'door' })).toEqual(office.doors.map((d) => t(d.x, d.y - 1)));
+    expect(standTiles(office, createWorld(office), { kind: 'door' })).toBeNull();
+    expect(planRoute(office, crowded(), { kind: 'door' })).toMatchObject({ facing: 'down' });
+  });
+});

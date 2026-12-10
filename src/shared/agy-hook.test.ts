@@ -42,6 +42,7 @@ describe('agyPayloadToPixelEvent', () => {
         tool_use_id: 'call-read-1',
         run_in_background: null,
         detected_model: 'neon',
+        delegate_model: null,
         state: null,
         subagent: null,
         notification_type: null,

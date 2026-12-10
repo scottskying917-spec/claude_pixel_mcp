@@ -1,0 +1,13 @@
+{
+  "id": "creature_fable",
+  "name": "Vela",
+  "concept": "Koru's owl in royal blue: Fable, of the Claude family, keeping the gold ear tufts like storybook stars",
+  "license": "CC-BY-4.0",
+  "base": "creature_opus",
+  "palette": {
+    "O": "#1A2766",
+    "A": "#2E4BB0",
+    "B": "#4C76E6",
+    "H": "#9DB9FF"
+  }
+}

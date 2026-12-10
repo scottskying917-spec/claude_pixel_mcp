@@ -2,12 +2,12 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { MANUAL_CHAPTER_IDS, manualChapters } from './manual.ts';
 import { parseManifest } from './manifest.ts';
-import { MODEL_IDS, type ModelId } from './types.ts';
+import { LOOKS, type Look } from './types.ts';
 
 /** The names the office shows, read from the same manifest the scene loads. */
 const manifest = parseManifest(JSON.parse(readFileSync(new URL('../../assets/sprites/manifest.json', import.meta.url), 'utf8')));
-const realName = (id: ModelId) => manifest.find((s) => s.id === `creature_${id}`)!.name;
-const all = (nameOf: (id: ModelId) => string) =>
+const realName = (id: Look) => manifest.find((s) => s.id === `creature_${id}`)!.name;
+const all = (nameOf: (id: Look) => string) =>
   manualChapters(nameOf)
     .map((c) => `${c.title}\n${c.summary}\n${c.body}`)
     .join('\n');
@@ -24,15 +24,15 @@ describe('manualChapters', () => {
     }
   });
 
-  it("names every creature by the manifest's name, in the creatures chapter", () => {
+  it("names every look by the manifest's name with its model, in the creatures chapter", () => {
     const creatures = manualChapters(realName).find((c) => c.id === 'creatures')!.body;
-    for (const id of MODEL_IDS) expect(creatures).toContain(`・${realName(id)}：`);
+    for (const look of LOOKS) expect(creatures).toMatch(new RegExp(`${realName(look)}（[A-Z][a-z]+，`));
   });
 
   it('writes no creature name of its own: other names in the manifest show instead', () => {
     const text = all((id) => `Test${id}`);
-    for (const id of MODEL_IDS) expect(text).not.toContain(realName(id));
-    for (const id of MODEL_IDS) expect(text).toContain(`Test${id}`);
+    for (const look of LOOKS) expect(text).not.toContain(realName(look));
+    for (const look of LOOKS) expect(text).toContain(`Test${look}`);
   });
 
   it('covers the keys, the mouse, the one-click setup, both hook snippets and where they go', () => {
@@ -43,7 +43,7 @@ describe('manualChapters', () => {
     for (const part of ['%APPDATA%\\claude-pixel-office\\hook-snippet.json', '~/.claude/settings.json', 'agy-hook-snippet.json', '~/.gemini/config/hooks.json', '"pixel-office"', 'npm run -s hook-snippet -- --agy']) {
       expect(setup).toContain(part);
     }
-    for (const part of ['一鍵設定', '寫入勾選的項目', '再按一次 Enter 才會寫入', '.pixel-office-backup-', '包起來', '以後再說', '全部拿掉', '按 M']) expect(setup).toContain(part);
+    for (const part of ['一鍵設定', '寫入勾選的項目', '再按一次 Enter 才會寫入', '.pixel-office-backup-', '包起來', '以後再說', '全部拿掉', '按 M', '只留下 --model 寫的模型 id']) expect(setup).toContain(part);
     const faq = byId.get('faq')!;
     expect(faq).toContain('移除時會問你要不要一起拿掉');
     expect(faq).toContain('辦公室不會自己去改');

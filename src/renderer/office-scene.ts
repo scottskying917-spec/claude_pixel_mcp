@@ -1,22 +1,24 @@
 import * as Phaser from 'phaser';
 import { clickTarget, planRoute } from '../shared/click-walk.ts';
 import { TILES, TILE_SIZE, type Office } from '../shared/office.ts';
-import { inspectPopup, isAdjacentToBoard, isAdjacentToCabinet, isAdjacentToFile, isAdjacentToTerminal, isByUpdateBox } from '../shared/proximity.ts';
-import type { CreatureKey, Facing, ObjectKind, Tile } from '../shared/types.ts';
+import { inspectPopup, isAdjacentToBoard, isAdjacentToCabinet, isAdjacentToFile, isAdjacentToTerminal, isByDoor, isByUpdateBox } from '../shared/proximity.ts';
+import type { CreatureKey, Facing, ModelId, ObjectKind, Tile } from '../shared/types.ts';
 import { createIdle } from '../shared/idle.ts';
 import { idleRng, type IdleSettings } from '../shared/idle-settings.ts';
 import { facingOf, sendHome, type Visits } from '../shared/visits.ts';
 import { STEP_MS } from '../shared/motion.ts';
-import { stepTarget, tickCreatures, walkFrame, type World } from '../shared/world.ts';
+import { currentDeskLabels, shownLook, stepTarget, tickCreatures, walkFrame, type World } from '../shared/world.ts';
 import { showFrame, tileToPixel } from './actor.ts';
 import { CreatureOverlay, drawMonitor } from './creature-overlay.ts';
 import { opensCabinet, type FileCabinet } from './file-cabinet.ts';
 import { opensLog, type FindMeLogView } from './find-me-log-view.ts';
 import { headsBackForNewWork, speechOf, type SeenActivity } from './find-me.ts';
 import type { InspectPopup } from './inspect-popup.ts';
+import { spriteKey } from '../shared/looks.ts';
 import { parseManifest } from '../shared/manifest.ts';
 import { hasModifier, isConfirm, opensMenu, type KeyInput, type ModelSwitchMenu } from './model-switch-menu.ts';
 import type { SetupWindow } from './setup-window.ts';
+import { opensSubagentList, type SubagentList } from './subagent-list.ts';
 import { creatureBadge, projectLabel } from './visuals.ts';
 import { opensBoard, type WorkflowBoard } from './workflow-board.ts';
 
@@ -25,7 +27,7 @@ const KEY_FACING: Readonly<Record<string, Facing>> = { ArrowDown: 'down', ArrowL
 
 const cssColor = (color: number) => `#${color.toString(16).padStart(6, '0')}`;
 
-/** The model switch menu, the log, the file cabinet, the workflow board and the setup window: only one is ever open, and an open one takes every key. */
+/** The model switch menu, the log, the subagent list, the file cabinet, the workflow board and the setup window: only one is ever open, and an open one takes every key. */
 interface SceneWindow {
   readonly isOpen: boolean;
   open(): void;
@@ -101,6 +103,12 @@ export interface OfficeSceneParts {
   popup: InspectPopup;
   menu: ModelSwitchMenu;
   log: FindMeLogView;
+  /** Every live subagent, opened from 「+N」 at the doors (12/9 第 3 點). */
+  subagents: SubagentList;
+  /** 「+N」 over the doors: how many live subagents are not drawn; hidden with none. */
+  overflowLabel: HTMLElement;
+  /** Under each fixed desk, the workflow roles it covers (12/9 第 3 點): placed by main, filled by the scene. */
+  deskLabels: ReadonlyMap<ModelId, HTMLElement>;
   cabinet: FileCabinet;
   board: WorkflowBoard;
   /** One-click setup (12/9 第 1 點): opened by main's say-so at start, or from the model menu. */
@@ -129,6 +137,9 @@ export class OfficeScene extends Phaser.Scene {
   private readonly popup: InspectPopup;
   private readonly menu: ModelSwitchMenu;
   private readonly log: FindMeLogView;
+  private readonly subagents: SubagentList;
+  private readonly overflowLabel: HTMLElement;
+  private readonly deskLabels: ReadonlyMap<ModelId, HTMLElement>;
   private readonly cabinet: FileCabinet;
   private readonly board: WorkflowBoard;
   private readonly setup: SetupWindow;
@@ -157,17 +168,20 @@ export class OfficeScene extends Phaser.Scene {
    */
   private readonly seenKeys = new WeakSet<KeyboardEvent>();
 
-  constructor({ office, world, popup, menu, log, cabinet, board, setup, visits, idle, names, labelLayer, speechLayer, onReady, onUpdateBox }: OfficeSceneParts) {
+  constructor({ office, world, popup, menu, log, subagents, overflowLabel, deskLabels, cabinet, board, setup, visits, idle, names, labelLayer, speechLayer, onReady, onUpdateBox }: OfficeSceneParts) {
     super('office');
     this.office = office;
     this.world = world;
     this.popup = popup;
     this.menu = menu;
     this.log = log;
+    this.subagents = subagents;
+    this.overflowLabel = overflowLabel;
+    this.deskLabels = deskLabels;
     this.cabinet = cabinet;
     this.board = board;
     this.setup = setup;
-    this.windows = [menu, log, cabinet, board, setup];
+    this.windows = [menu, log, subagents, cabinet, board, setup];
     this.visits = visits;
     this.idle = idle;
     this.rng = idleRng(idle);
@@ -217,6 +231,7 @@ export class OfficeScene extends Phaser.Scene {
       if (opensLog(event, !player.moving && isAdjacentToFile(this.office, player.tile))) return this.openWindow(this.log);
       if (opensCabinet(event, !player.moving && isAdjacentToCabinet(this.office, player.tile))) return this.openWindow(this.cabinet);
       if (opensBoard(event, !player.moving && isAdjacentToBoard(this.office, player.tile))) return this.openWindow(this.board);
+      if (opensSubagentList(event, !player.moving && this.overflow() > 0 && isByDoor(this.office, player.tile))) return this.openWindow(this.subagents);
       if (isConfirm(event) && !event.repeat && !hasModifier(event) && !player.moving && this.updateBoxStands() && isByUpdateBox(this.office, player.tile)) return this.onUpdateBox();
       const facing = KEY_FACING[event.key];
       // Ctrl/Alt/Win + arrow belong to the OS (window snapping, etc.), and their keyup may never reach us.
@@ -256,6 +271,9 @@ export class OfficeScene extends Phaser.Scene {
     this.updateGlow.setVisible(stands);
     this.moveCreatures();
     this.showStatus(delta);
+    this.showOverflow();
+    this.showDeskLabels();
+    this.subagents.refresh(Date.now());
     const player = this.world.player;
     if (player.moving) {
       player.walkMs += delta;
@@ -263,6 +281,39 @@ export class OfficeScene extends Phaser.Scene {
       return;
     }
     this.walkOn();
+  }
+
+  /** Live subagents not drawn: every guest seat and waiting tile is taken. */
+  private overflow(): number {
+    return this.world.offstage.length;
+  }
+
+  /**
+   * 「+N」 over the doors while some live subagents are not drawn; a click on it or Enter beside a door opens the list.
+   * Hidden while a window is open: it sits over the canvas, so it would sit over the window too.
+   */
+  private showOverflow(): void {
+    const n = this.overflow();
+    this.overflowLabel.hidden = n === 0 || this.isWindowOpen();
+    const text = `+${n}`;
+    if (n > 0 && this.overflowLabel.textContent !== text) this.overflowLabel.textContent = text;
+  }
+
+  /**
+   * Each fixed desk's roles in the workflow written last, hidden while a window is open, as 「+N」 is. One line while
+   * someone is on the guest seat below the desk: a second would cover the cues over that one's head.
+   */
+  private showDeskLabels(): void {
+    const labels = currentDeskLabels(this.world);
+    const open = this.isWindowOpen();
+    for (const [id, el] of this.deskLabels) {
+      el.hidden = open || labels[id] === '';
+      if (el.textContent !== labels[id]) el.textContent = labels[id];
+      const seat = this.office.seats[id];
+      const below = { x: seat.x, y: seat.y + 3 };
+      const taken = this.office.guestSeats.some((g) => g.x === below.x && g.y === below.y) && this.world.creatures.some((c) => c.tile.x === below.x && c.tile.y === below.y);
+      el.classList.toggle('crowded', taken);
+    }
   }
 
   /** The window that is open, if any. */
@@ -356,7 +407,7 @@ export class OfficeScene extends Phaser.Scene {
   private use(kind: ObjectKind): void {
     if (kind === 'update_box') return this.onUpdateBox();
     if (kind === 'terminal') return this.openMenu(true);
-    this.openWindow({ file: this.log, cabinet: this.cabinet, board: this.board }[kind]);
+    this.openWindow({ file: this.log, door: this.subagents, cabinet: this.cabinet, board: this.board }[kind]);
   }
 
   /**
@@ -367,7 +418,11 @@ export class OfficeScene extends Phaser.Scene {
     const { world, visits } = this;
     for (const c of world.creatures) {
       const now: SeenActivity = { state: c.activityState, startedAtEpochMs: c.startedAtEpochMs };
-      if (headsBackForNewWork(this.activity.get(c.key), now, c.leaving === null)) sendHome(visits, c.key);
+      if (headsBackForNewWork(this.activity.get(c.key), now, c.leaving === null)) {
+        sendHome(visits, c.key);
+        // Back to work: it looks like the new work, not the call.
+        c.callLook = null;
+      }
       this.activity.set(c.key, now);
     }
     tickCreatures(world, this.office, visits, Date.now(), this.rng);
@@ -376,7 +431,7 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   /**
-   * A subagent that came in gets its sprite where the world put it, Sonnet's look; one that walked out of the door is
+   * A subagent that came in gets its sprite where the world put it, in its own look; one that walked out of the door is
    * taken off the screen, its last step already drawn, and the scene forgets what it saw of it.
    */
   private matchOverlays(): void {
@@ -388,7 +443,7 @@ export class OfficeScene extends Phaser.Scene {
       this.activity.delete(key);
     }
     for (const c of this.world.creatures) {
-      if (!this.overlays.has(c.key)) this.overlays.set(c.key, new CreatureOverlay(this, this.addActor(`creature_${c.id}`, c.tile, c.facing), c.tile, this.labelLayer, this.speechLayer));
+      if (!this.overlays.has(c.key)) this.overlays.set(c.key, new CreatureOverlay(this, this.addActor(spriteKey(shownLook(c)), c.tile, c.facing), c.tile, this.labelLayer, this.speechLayer));
     }
   }
 
@@ -401,7 +456,7 @@ export class OfficeScene extends Phaser.Scene {
     if (!popup) return this.popup.hide();
     // Anchored where the creature stands now, so a visitor's card opens next to the player.
     const at = this.world.creatures.find((c) => c.instanceId === popup.instanceId)!.tile;
-    this.popup.show(popup, this.names.get(`creature_${popup.id}`) ?? popup.id, at);
+    this.popup.show(popup, this.names.get(spriteKey(popup.look)) ?? popup.look, at);
   }
 
   private takeDirection(): Facing | undefined {

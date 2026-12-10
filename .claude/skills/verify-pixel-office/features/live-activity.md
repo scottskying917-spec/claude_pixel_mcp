@@ -13,7 +13,7 @@ The creatures act out what Claude Code is doing. The hook script appends one lin
 
 ## How to get to it (user POV)
 
-- Install the hook with the installed office's one-click setup (or the snippet from `npm run hook-snippet` in Claude Code's settings by hand), then work in Claude Code. Koru (Opus) bounces while tools run, Prizu (Neon) and Zixi (Grok) work when Claude calls `agy -p` or `grok -p`, and a Melo walks in for each subagent.
+- Install the hook with the installed office's one-click setup (or the snippet from `npm run hook-snippet` in Claude Code's settings by hand), then work in Claude Code. Koru (Opus) bounces while tools run, Prizu (Neon) and Zixi (Grok) work when Claude calls `agy -p` or `grok -p`, and an owl walks in for each subagent, wearing the model it runs. A Claude `agy -p --model gemini-4-carbon-…` works at Prizu's desk in Cinda's look (`look` `carbon`).
 
 ## Driving it with drive.ts
 

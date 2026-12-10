@@ -206,6 +206,7 @@ function startStore(projectDir: string | undefined, { notify }: { notify: boolea
     homeDir: HOME,
     projectDir,
     controller: saved.controller,
+    claude: saved.claude,
     onSnapshot: (snapshot) => broadcast('office:snapshot', snapshot),
     onCalls: notify ? (calls) => findMe.notify(calls) : undefined,
     onError: (error) => warn(`office data: ${(error as Error).message}`),
@@ -230,7 +231,7 @@ function startStore(projectDir: string | undefined, { notify }: { notify: boolea
       spawnTerminal(switchLaunchPlan({ projectDir: dir, controller, launch, claude, env: process.env, execPath: process.execPath, exists: linkExists })),
     savedClaude: saved.claude,
     persist: (next) => saveController(controllerFile, next),
-    store: { snapshot: () => office.snapshot(), setController: (controller) => office.setController(controller) },
+    store: { snapshot: () => office.snapshot(), setController: (controller, claude) => office.setController(controller, claude) },
   });
   // The workflow board (M8): the only writer of workflow.json and the rules file. `--dump-state` only reads.
   const board = createWorkflowService({

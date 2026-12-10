@@ -175,6 +175,7 @@ function pixelEvent(now: Date, fields: Pick<PixelEvent, 'event' | 'detected_mode
     tool_name: null,
     tool_use_id: null,
     run_in_background: null,
+    delegate_model: null,
     state: null,
     subagent: null,
     notification_type: null,
@@ -207,7 +208,7 @@ const EVENTS: Readonly<Record<'activity' | 'subagent' | 'notify' | 'hook', (valu
     const event = v.start ? 'SubagentStart' : 'SubagentStop';
     return pixelEvent(now, {
       event,
-      // Every Claude subagent is drawn as the Sonnet creature (plan correction 6).
+      // Every Claude subagent counts on Sonnet's seat (plan correction 6); `--model` gives its look (12/9 第 3 點).
       detected_model: 'sonnet' satisfies ModelId,
       subagent: { agent_id: agentId, agent_type: agentType, model: (v.model as string | undefined) ?? null },
       summary: plainPhrase({ event, tool_name: null, notification_type: null, is_verify: null, state: null }),
