@@ -148,7 +148,7 @@ test('M2.5-U3 the terminal and M open the menu; an open menu takes every key; on
 
   await test.step('Enter beside the terminal opens the menu: Claude Code, then Opus, Sonnet, Neon and Carbon at Medium and High, the folder name only', async () => {
     await press('Enter');
-    await expect.poll(menu).toEqual({ open: true, step: 'model', selectedIndex: 0, selectedController: 'claude', options: FIXTURE_OPTIONS, rows: [], selectedRow: null, busy: false, error: null });
+    await expect.poll(menu).toEqual({ open: true, step: 'model', selectedIndex: 0, selectedController: 'claude', options: FIXTURE_OPTIONS, rows: [], selectedRow: null, busy: false, error: null, helpSelected: false });
     await expect(menuBox()).toBeVisible();
     await expect(menuBox()).toContainText('專案 switch project; demo');
     await expect(menuBox()).toContainText('▶ Claude Code (claude)（目前）');
@@ -208,6 +208,8 @@ test('M2.5-U3 the terminal and M open the menu; an open menu takes every key; on
     for (let i = 0; i < 8; i++) await page.keyboard.press('ArrowDown');
     await page.waitForTimeout(SETTLE_MS);
     expect(await menu()).toMatchObject({ selectedIndex: 8, selectedController: FIXTURE_OPTIONS[8] });
+    await press('ArrowDown'); // 「使用說明」 below the models (12/9 第 5 點)
+    expect(await menu()).toMatchObject({ selectedIndex: 9, selectedController: null, helpSelected: true });
     await press('ArrowDown'); // wraps to the top
     await press('ArrowDown');
     await press('ArrowDown');

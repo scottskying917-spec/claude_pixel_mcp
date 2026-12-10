@@ -38,6 +38,7 @@ const EXPIRY_ROW = BOARD_ROWS.indexOf('expiry');
 
 export const BOARD_TEXT = {
   title: '分工板',
+  about: '決定多模型分工裡每個席位由誰做；寫入後，新開的 Claude Code 照它分工',
   loading: '讀取分工…',
   loadFailed: '讀不到分工板',
   never: '還沒寫入過（照 CLAUDE.md 的分工）',
@@ -345,6 +346,8 @@ function flowText(a: Assignment): string {
   return `流程：分析 ${name('analysis')} → 實作 主控 → 審查 ${name('review')}／高風險 ${name('risky_review')}`;
 }
 
+const ABOUT: BoardLine = { role: 'about', text: BOARD_TEXT.about };
+
 const HINTS: Readonly<Record<'role' | 'template' | 'expiry' | 'off', string>> = { role: BOARD_TEXT.roleHint, template: BOARD_TEXT.templateHint, expiry: BOARD_TEXT.expiryHint, off: BOARD_TEXT.offHint };
 
 function draftLines(state: Extract<BoardState, { kind: 'ready' | 'busy' }>): BoardLine[] {
@@ -353,6 +356,7 @@ function draftLines(state: Extract<BoardState, { kind: 'ready' | 'busy' }>): Boa
   const selectedOption = selectedRole && optionsOf(state, selectedRole).find((o) => o.id === state.assignment[selectedRole]);
   return [
     { role: 'title', text: titleText(state) },
+    ABOUT,
     { role: 'info', text: flowText(state.assignment) },
     { role: 'info', text: rowText(false, '主控', BOARD_TEXT.controller(state.data.controllerLabel)).trimEnd() },
     ...WORKFLOW_ROLES.map((role) => roleLine(state, role, role === row)),
@@ -373,9 +377,9 @@ export function boardLines(state: BoardState): BoardLine[] {
     case 'closed':
       return [];
     case 'loading':
-      return [{ role: 'title', text: BOARD_TEXT.title }, { role: 'info', text: BOARD_TEXT.loading }];
+      return [{ role: 'title', text: BOARD_TEXT.title }, ABOUT, { role: 'info', text: BOARD_TEXT.loading }];
     case 'failed':
-      return [{ role: 'title', text: BOARD_TEXT.title }, { role: 'error', text: BOARD_TEXT.loadFailed }, { role: 'hint', text: BOARD_TEXT.failedHint }];
+      return [{ role: 'title', text: BOARD_TEXT.title }, ABOUT, { role: 'error', text: BOARD_TEXT.loadFailed }, { role: 'hint', text: BOARD_TEXT.failedHint }];
     case 'ready':
     case 'busy':
       return draftLines(state);

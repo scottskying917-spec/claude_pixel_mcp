@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { MANUAL_CHAPTER_IDS, manualChapters } from '../shared/manual.ts';
 import type { CabinetItem, CabinetListData, CabinetReadResult } from '../shared/types.ts';
 import { FileCabinet, LIST_ROWS, READ_COLS, READ_ROWS, cabinetKeyAction, cabinetLines, opensCabinet, wrapText, type CabinetApi, type CabinetState } from './file-cabinet.ts';
 import type { KeyInput } from './model-switch-menu.ts';
@@ -14,6 +15,8 @@ const ITEMS: CabinetItem[] = [
   { id: 'pl-lint', tab: 'plugins', plugin: 'demo-toolkit', name: 'demo-lint', description: 'Lints a pretend file.' },
 ];
 const DATA: CabinetListData = { items: ITEMS, projectName: 'demo', warnings: [] };
+const MANUAL = manualChapters((id) => `name-${id}`);
+const ABOUT = '看 Claude Code 的設定檔、技能，和辦公室的使用說明（只能看，不能改）';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -43,7 +46,7 @@ function setup() {
     },
   };
   const shown: CabinetState[] = [];
-  const cabinet = new FileCabinet(api, (state) => shown.push(state));
+  const cabinet = new FileCabinet(api, (state) => shown.push(state), () => MANUAL);
   const press = (k: string, extra?: Partial<KeyInput>) => cabinet.handleKey(key(k, extra));
   const text = () => cabinetLines(shown.at(-1) ?? { kind: 'closed' }).map((l) => l.text);
   return { cabinet, lists, reads, shown, press, text, dump: () => cabinet.dump() };
@@ -182,7 +185,10 @@ describe('FileCabinet: opening and the list', () => {
     t.press('ArrowRight');
     expect(t.dump()).toMatchObject({ tab: 'plugins', selectedIndex: 0, selectedId: 'pl-lint', itemCount: 1 });
     t.press('ArrowRight', { repeat: true });
-    expect(t.dump()?.tab).toBe('plugins');
+    expect(t.dump()).toMatchObject({ tab: 'manual', selectedIndex: 0, selectedId: 'walking', itemCount: MANUAL_CHAPTER_IDS.length });
+    t.press('ArrowRight');
+    expect(t.dump()?.tab).toBe('manual');
+    t.press('ArrowLeft');
     t.press('ArrowLeft');
     expect(t.dump()).toMatchObject({ tab: 'skills', selectedIndex: 0 });
   });
@@ -201,12 +207,12 @@ describe('FileCabinet: opening and the list', () => {
 
   it('rows show the scope, the name and the description, a plugin skill its plugin; never a path', async () => {
     const t = await opened();
-    expect(t.text()).toEqual(['檔案櫃', '【CLAUDE.md】  技能  外掛技能', '專案：demo', '▶ 全域 · CLAUDE.md', '  專案 · CLAUDE.md', CABINET_HINT]);
+    expect(t.text()).toEqual(['檔案櫃', ABOUT, '【CLAUDE.md】  技能  外掛技能  使用說明', '專案：demo', '▶ 全域 · CLAUDE.md', '  專案 · CLAUDE.md', CABINET_HINT]);
     t.press('ArrowRight');
-    expect(t.text().slice(3, 5)).toEqual(['▶ 全域 · demo-review · Reviews a pretend diff.', '  專案 · demo-deploy']);
-    expect(t.text()[1]).toBe('CLAUDE.md  【技能】  外掛技能');
+    expect(t.text().slice(4, 6)).toEqual(['▶ 全域 · demo-review · Reviews a pretend diff.', '  專案 · demo-deploy']);
+    expect(t.text()[2]).toBe('CLAUDE.md  【技能】  外掛技能  使用說明');
     t.press('ArrowRight');
-    expect(t.text()[3]).toBe('▶ demo-toolkit · demo-lint · Lints a pretend file.');
+    expect(t.text()[4]).toBe('▶ demo-toolkit · demo-lint · Lints a pretend file.');
     for (const line of cabinetLines(t.shown.at(-1)!)) expect(line.text).not.toMatch(/\\|~|SKILL\.md/);
     const rows = cabinetLines(t.shown.at(-1)!).filter((l) => l.role === 'selected' || l.role === 'row');
     expect(rows).toHaveLength(1);
@@ -214,7 +220,7 @@ describe('FileCabinet: opening and the list', () => {
 
   it('no bound project says so', async () => {
     const t = await opened({ ...DATA, projectName: null });
-    expect(t.text()[2]).toBe('沒有綁定專案');
+    expect(t.text()[3]).toBe('沒有綁定專案');
   });
 
   it('an empty tab says there is nothing there, and Enter on it does nothing', async () => {
@@ -247,6 +253,94 @@ describe('FileCabinet: opening and the list', () => {
 });
 
 const CABINET_HINT = '←→ 分頁 · ↑↓ 選擇 · Enter 打開 · Esc 關閉';
+
+describe('FileCabinet: the manual tab (12/9 第 5 點)', () => {
+  /** Opened straight on the manual, as the model switch menu's 「使用說明」 row does. */
+  async function onManual(data: CabinetListData = DATA) {
+    const t = setup();
+    t.cabinet.open('manual');
+    expect(t.dump()).toMatchObject({ tab: 'manual', itemCount: 0 });
+    t.lists[0].resolve(data);
+    await flush();
+    return t;
+  }
+
+  it('opens straight on the manual when asked, still asking main for the list, and the other tabs are one ← away', async () => {
+    const t = await onManual();
+    expect(t.lists).toHaveLength(1);
+    expect(t.dump()).toEqual({ tab: 'manual', selectedIndex: 0, selectedId: 'walking', viewingId: null, itemCount: MANUAL_CHAPTER_IDS.length, error: null, scrollTop: 0 });
+    t.press('ArrowLeft');
+    expect(t.dump()).toMatchObject({ tab: 'plugins', selectedId: 'pl-lint' });
+  });
+
+  it('lists every chapter by title and summary, with the title and what the window is for on top', async () => {
+    const t = await onManual();
+    expect(t.text().slice(0, 3)).toEqual(['檔案櫃', ABOUT, `CLAUDE.md  技能  外掛技能  【使用說明】`]);
+    expect(t.text().filter((l) => l.startsWith('▶ ') || l.startsWith('  '))).toEqual(MANUAL.map((c, i) => `${i === 0 ? '▶' : ' '} ${c.title} · ${c.summary}`));
+    expect(t.text().at(-1)).toBe(CABINET_HINT);
+  });
+
+  it('Enter reads a chapter at once, never asking main, wrapped to the window; Esc goes back to the same row', async () => {
+    const t = await onManual();
+    t.press('ArrowDown');
+    t.press('ArrowDown');
+    t.press('Enter');
+    const chapter = MANUAL[2];
+    expect(t.reads).toHaveLength(0);
+    expect(t.dump()).toMatchObject({ tab: 'manual', selectedId: chapter.id, viewingId: chapter.id, error: null, scrollTop: 0 });
+    const shown = cabinetLines(t.shown.at(-1)!);
+    expect(shown[0]).toEqual({ role: 'title', text: chapter.title });
+    expect(shown.at(-1)).toEqual({ role: 'hint', text: '↑↓ 捲動 · PgUp PgDn 翻頁 · Esc 或 Backspace 回清單' });
+    const body = shown.filter((l) => l.role === 'text').map((l) => l.text);
+    expect(body).toEqual(wrapText(chapter.body, READ_COLS).slice(0, READ_ROWS));
+    expect(shown.some((l) => l.role === 'path')).toBe(false);
+    t.press('Escape');
+    expect(t.dump()).toEqual({ tab: 'manual', selectedIndex: 2, selectedId: chapter.id, viewingId: null, itemCount: MANUAL_CHAPTER_IDS.length, error: null, scrollTop: 0 });
+    t.press('Escape');
+    expect(t.cabinet.isOpen).toBe(false);
+  });
+
+  it('a long chapter scrolls like a file', async () => {
+    const t = await onManual();
+    const longest = MANUAL.reduce((a, b) => (wrapText(a.body, READ_COLS).length >= wrapText(b.body, READ_COLS).length ? a : b));
+    const total = wrapText(longest.body, READ_COLS).length;
+    expect(total).toBeGreaterThan(READ_ROWS);
+    for (let i = 0; i < MANUAL.indexOf(longest); i++) t.press('ArrowDown');
+    t.press('Enter');
+    t.press('PageDown');
+    t.press('PageDown');
+    t.press('PageDown');
+    expect(t.dump()).toMatchObject({ viewingId: longest.id, scrollTop: total - READ_ROWS });
+  });
+
+  it('opened on the manual, it still shows the manual when main cannot list the files; the other tabs are empty', async () => {
+    const t = setup();
+    t.cabinet.open('manual');
+    t.lists[0].reject(new Error('EACCES'));
+    await flush();
+    expect(t.dump()).toMatchObject({ tab: 'manual', selectedId: 'walking', itemCount: MANUAL_CHAPTER_IDS.length, error: null });
+    t.press('Enter');
+    expect(t.dump()).toMatchObject({ viewingId: 'walking' });
+    t.press('Escape');
+    t.press('ArrowLeft');
+    expect(t.text()).toContain('這裡沒有檔案');
+  });
+
+  it('opened on another tab, a failed list still says so', async () => {
+    const t = setup();
+    t.cabinet.open();
+    t.lists[0].reject(new Error('EACCES'));
+    await flush();
+    expect(t.dump()?.error).toMatch(/could not list the cabinet/);
+  });
+
+  it('the manual is there even when main lists no file at all', async () => {
+    const t = await onManual({ items: [], projectName: null, warnings: [] });
+    expect(t.dump()?.itemCount).toBe(MANUAL_CHAPTER_IDS.length);
+    t.press('ArrowLeft');
+    expect(t.text()).toContain('這裡沒有檔案');
+  });
+});
 
 describe('FileCabinet: reading', () => {
   it('Enter on a file reads it by id: 讀取中…, then the title, its ~ path and the body', async () => {
@@ -324,7 +418,7 @@ describe('FileCabinet: reading', () => {
   it('a row, and a title, stay one line when a name or description holds line breaks or tabs', async () => {
     const t = await opened({ ...DATA, items: [{ id: 'sk-multi', tab: 'skills', scope: 'global', name: 'demo\tmulti', description: 'First line.\nSecond  line.\r\n', displayPath: '~\\m' }] });
     t.press('ArrowRight');
-    expect(t.text()[3]).toBe('▶ 全域 · demo multi · First line. Second line.');
+    expect(t.text()[4]).toBe('▶ 全域 · demo multi · First line. Second line.');
     t.press('Enter');
     expect(t.text()[0]).toBe('demo multi');
   });
@@ -432,6 +526,18 @@ describe('wrapText', () => {
     expect(wrapText('abcdefghij', 4)).toEqual(['abcd', 'efgh', 'ij']);
     expect(wrapText('一二三四五', 4)).toEqual(['一二', '三四', '五']);
     expect(wrapText('ab一二', 4)).toEqual(['ab一', '二']);
+  });
+
+  it('breaks between words, keeping a word, a path or a command whole when it fits on the next line', () => {
+    expect(wrapText('run npm test', 9)).toEqual(['run npm ', 'test']);
+    expect(wrapText('用 ~/.claude/settings.json', 16)).toEqual(['用 ', '~/.claude/settin', 'gs.json']);
+    expect(wrapText('改看 agy 的額度', 8)).toEqual(['改看 agy', '的額度']);
+  });
+
+  it('never starts a line with a closing mark: the character before it goes down too', () => {
+    expect(wrapText('一二三。', 6)).toEqual(['一二', '三。']);
+    expect(wrapText('共用 agy，', 7)).toEqual(['共用 ', 'agy，']);
+    expect(wrapText('。。。。', 4)).toEqual(['。', '。', '。。']);
   });
 
   it('turns a tab into spaces, and every line fits READ_COLS', () => {

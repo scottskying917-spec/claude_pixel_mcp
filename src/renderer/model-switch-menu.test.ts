@@ -73,10 +73,11 @@ function setup() {
     },
   };
   const shown: MenuState[] = [];
-  const menu = new ModelSwitchMenu(api, (state) => shown.push(state));
+  const helps: number[] = [];
+  const menu = new ModelSwitchMenu(api, (state) => shown.push(state), () => helps.push(shown.length));
   const press = (k: string, extra?: Partial<KeyInput>) => menu.handleKey(key(k, extra));
   const dump = () => menu.dump();
-  return { menu, lists, conversations, switches, shown, press, dump };
+  return { menu, lists, conversations, switches, shown, helps, press, dump };
 }
 
 /** Opens the menu and lets the list arrive. */
@@ -159,6 +160,7 @@ describe('ModelSwitchMenu: the model step', () => {
       selectedRow: null,
       busy: false,
       error: null,
+      helpSelected: false,
     });
     t.press('Escape');
     t.menu.open();
@@ -172,13 +174,16 @@ describe('ModelSwitchMenu: the model step', () => {
     expect(t.dump()).toMatchObject({ open: true, step: 'model', options: [], selectedController: null, busy: false });
   });
 
-  it('moves the cursor with wrap-around, and Escape closes it', async () => {
+  it('moves the cursor with wrap-around, through 「使用說明」 below the models, and Escape closes it', async () => {
     const t = await opened();
     t.press('ArrowDown');
-    expect(t.dump()?.selectedIndex).toBe(0);
+    expect(t.dump()).toMatchObject({ selectedIndex: 3, selectedController: null, helpSelected: true });
+    t.press('ArrowDown');
+    expect(t.dump()).toMatchObject({ selectedIndex: 0, selectedController: 'claude', helpSelected: false });
     t.press('ArrowUp');
     t.press('ArrowUp');
-    expect(t.dump()).toMatchObject({ selectedIndex: 1, selectedController: 'agy:claude-opus-5-5-low' });
+    t.press('ArrowUp');
+    expect(t.dump()).toMatchObject({ selectedIndex: 1, selectedController: 'agy:claude-opus-5-5-low', helpSelected: false });
     t.press('Escape');
     expect(t.menu.isOpen).toBe(false);
     expect(t.dump()).toMatchObject({ open: false, busy: false, error: null });
@@ -213,6 +218,35 @@ describe('ModelSwitchMenu: the model step', () => {
     expect(t.conversations.map((c) => c.controller)).toEqual(['claude']);
     expect(t.switches).toEqual([]);
     expect(t.dump()).toMatchObject({ open: true, step: 'conversation', selectedController: 'claude', rows: [], selectedRow: null, busy: false });
+  });
+
+  it('Enter on 「使用說明」 closes the menu, then hands over to the manual once; it lists no conversation', async () => {
+    const t = await opened();
+    t.press('ArrowDown');
+    expect(t.helps).toEqual([]);
+    t.press('Enter');
+    expect(t.menu.isOpen).toBe(false);
+    // Handed over after the closed menu was shown, so the cabinet opens with no other window open.
+    expect(t.helps).toEqual([t.shown.length]);
+    expect(t.shown.at(-1)).toEqual({ kind: 'closed' });
+    expect(t.conversations).toEqual([]);
+    expect(t.switches).toEqual([]);
+    expect(t.dump()).toMatchObject({ open: false, helpSelected: false });
+  });
+
+  it('only Enter on 「使用說明」 hands over: not Escape or M on it, nor Enter on a model', async () => {
+    const t = await opened();
+    t.press('Enter');
+    t.press('Escape');
+    t.press('ArrowDown');
+    t.press('Escape');
+    t.menu.open();
+    t.lists[1].resolve(DATA);
+    await flush();
+    t.press('ArrowDown');
+    t.press('m');
+    expect(t.menu.isOpen).toBe(false);
+    expect(t.helps).toEqual([]);
   });
 
   it('hands every change to its view', async () => {
@@ -343,12 +377,28 @@ describe('menuLines', () => {
   it('shows the folder name, every option with the cursor and the current one marked, and the keys', () => {
     expect(menuLines(ready())).toEqual([
       { role: 'title', text: '切換主控' },
+      { role: 'about', text: '選一個模型，開新的終端機接手目前的工作' },
       { role: 'info', text: '專案 demo project' },
       { role: 'selected', text: '▶ Claude Code (claude)' },
       { role: 'option', text: '  agy · Claude Opus 5.5 (Low)' },
       { role: 'option', text: '  agy · Claude Opus 5.5 (High)（目前）' },
+      { role: 'option', text: '  使用說明' },
       { role: 'hint', text: '↑↓ 選擇 · Enter 下一步 · Esc 關閉' },
     ]);
+  });
+
+  it('marks 「使用說明」 under the cursor and says Enter opens it', () => {
+    const lines = menuLines(ready({ index: DATA.options.length }));
+    expect(lines.slice(-2)).toEqual([
+      { role: 'selected', text: '▶ 使用說明' },
+      { role: 'hint', text: '↑↓ 選擇 · Enter 打開使用說明 · Esc 關閉' },
+    ]);
+    expect(lines.filter((l) => l.role === 'selected')).toHaveLength(1);
+  });
+
+  it('says what the menu is for under the title in every state', () => {
+    const states: MenuState[] = [ready(), step2(), { kind: 'loading', request: 1 }, { kind: 'failed', error: 'x' }, { kind: 'busy', data: DATA, index: 2, conv: AGY_ROWS, row: 1 }];
+    for (const state of states) expect(menuLines(state).slice(0, 2)).toEqual([{ role: 'title', text: '切換主控' }, { role: 'about', text: '選一個模型，開新的終端機接手目前的工作' }]);
   });
 
   it('says when no project is bound, and shows the warning and the error as plain text', () => {
@@ -361,6 +411,7 @@ describe('menuLines', () => {
   it('the conversation step names the picked model, lists the rows with the cursor, and its keys', () => {
     expect(menuLines(step2())).toEqual([
       { role: 'title', text: '切換主控' },
+      { role: 'about', text: '選一個模型，開新的終端機接手目前的工作' },
       { role: 'info', text: '專案 demo project' },
       { role: 'info', text: 'agy · Claude Opus 5.5 (High) · 選擇對話' },
       { role: 'selected', text: '▶ 測試失敗的那三個先修好（12/04 08:15）' },

@@ -3,6 +3,7 @@
  * focus or the mouse, so the scene's single keydown handler feeds it every key while it is open.
  * All text goes in with `textContent`: labels, warnings and errors come from the main process.
  * Two steps since 12/8: Enter on a model asks for its conversations; Enter on one of those opens the terminal.
+ * Below the models, 「使用說明」 (12/9 第 5 點) closes the menu and hands over to the manual.
  */
 import type { ControllerId, ConversationMenuData, ModelMenuDump, ModelSwitchMenuData, ModelSwitchResult, SwitchLaunchChoice } from '../shared/types.ts';
 
@@ -10,10 +11,20 @@ export type KeyInput = Pick<KeyboardEvent, 'key' | 'code' | 'repeat' | 'ctrlKey'
 export type MenuAction = 'up' | 'down' | 'confirm' | 'back' | 'close';
 export type MenuApi = Pick<Window['pixelApi'], 'listModelOptions' | 'listConversations' | 'switchController'>;
 
+/** The menu's own words, besides what main sends. */
+export const MENU_TEXT = {
+  title: '切換主控',
+  about: '選一個模型，開新的終端機接手目前的工作',
+  help: '使用說明',
+  modelHint: '↑↓ 選擇 · Enter 下一步 · Esc 關閉',
+  helpHint: '↑↓ 選擇 · Enter 打開使用說明 · Esc 關閉',
+} as const;
+
 /**
  * `loading` and `loading-conversations` wait for the list asked for by request number `request`, so a late reply
  * to a closed menu, or to a model step left with Escape, is dropped. `ready` is the model step, `conversations` the
- * conversation step (row `row`); both keep the model step's `index` for Escape. `busy` waits for a switch and
+ * conversation step (row `row`); both keep the model step's `index` for Escape. On the model step `index` runs one past
+ * the models, to the 「使用說明」 row. `busy` waits for a switch and
  * ignores every key, so the reply always finds it.
  */
 export type MenuState =
@@ -94,6 +105,9 @@ function startIndex(data: ModelSwitchMenuData): number {
   return Math.max(0, at((c) => c === data.controller));
 }
 
+/** The model step's cursor is on 「使用說明」, the row after the models. */
+const onHelpRow = (s: { data: ModelSwitchMenuData; index: number }) => s.index === s.data.options.length;
+
 /** `index` moved one row up or down `count` rows, wrapping around. */
 const step = (index: number, action: 'up' | 'down', count: number) => (index + (action === 'down' ? 1 : count - 1)) % count;
 
@@ -109,8 +123,8 @@ function onKey(state: MenuState, action: MenuAction, request: number): MenuState
   }
   if (action === 'back') return { kind: 'closed' };
   if (state.kind !== 'ready') return state;
-  if (action === 'confirm') return { kind: 'loading-conversations', data: state.data, index: state.index, request };
-  return { ...state, index: step(state.index, action, state.data.options.length) };
+  if (action === 'confirm') return onHelpRow(state) ? { kind: 'closed' } : { kind: 'loading-conversations', data: state.data, index: state.index, request };
+  return { ...state, index: step(state.index, action, state.data.options.length + 1) };
 }
 
 function dumpMenu(state: MenuState): ModelMenuDump {
@@ -120,29 +134,32 @@ function dumpMenu(state: MenuState): ModelMenuDump {
     open: state.kind !== 'closed',
     step: shown === null || shown.kind === 'ready' ? 'model' : 'conversation',
     selectedIndex: shown?.index ?? 0,
-    selectedController: shown ? shown.data.options[shown.index].controller : null,
+    selectedController: shown?.data.options[shown.index]?.controller ?? null,
     options: shown ? shown.data.options.map((o) => o.controller) : [],
     rows: conv ? conv.conv.rows.map((r) => r.key) : [],
     selectedRow: conv ? conv.conv.rows[conv.row].key : null,
     busy: state.kind === 'busy',
     error: state.kind === 'failed' || state.kind === 'ready' || state.kind === 'conversations' ? state.error : null,
+    helpSelected: shown !== null && onHelpRow(shown),
   };
 }
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** Runs the menu over the IPC; `show` gets every new state. */
+/** Runs the menu over the IPC; `show` gets every new state, and `openHelp` runs once Enter on 「使用說明」 closed the menu. */
 export class ModelSwitchMenu {
   private readonly api: MenuApi;
   private readonly show: (state: MenuState) => void;
+  private readonly openHelp: () => void;
   private state: MenuState = { kind: 'closed' };
   private opens = 0;
   /** Numbers each conversation list asked for, so only the latest reply lands. */
   private requests = 0;
 
-  constructor(api: MenuApi, show: (state: MenuState) => void) {
+  constructor(api: MenuApi, show: (state: MenuState) => void, openHelp: () => void) {
     this.api = api;
     this.show = show;
+    this.openHelp = openHelp;
   }
 
   get isOpen(): boolean {
@@ -172,6 +189,7 @@ export class ModelSwitchMenu {
     this.dispatch({ type: 'key', action, request: this.requests + 1 });
     const now = this.state;
     if (before.kind === 'ready' && now.kind === 'loading-conversations') this.listConversations(now.data.options[now.index].controller, ++this.requests);
+    if (before.kind === 'ready' && onHelpRow(before) && action === 'confirm') this.openHelp();
     if (before.kind === 'conversations' && now.kind === 'busy') this.switchTo(now.data.options[now.index].controller, now.conv.rows[now.row].choice);
   }
 
@@ -198,30 +216,32 @@ export class ModelSwitchMenu {
 }
 
 export interface MenuLine {
-  role: 'title' | 'info' | 'option' | 'selected' | 'warning' | 'error' | 'hint';
+  role: 'title' | 'about' | 'info' | 'option' | 'selected' | 'warning' | 'error' | 'hint';
   text: string;
 }
 
 /** The menu's text, one entry per line. Plain text: the view sets it with `textContent`. */
 export function menuLines(state: MenuState): MenuLine[] {
   if (state.kind === 'closed') return [];
-  const title: MenuLine = { role: 'title', text: '切換主控' };
-  if (state.kind === 'loading') return [title, { role: 'info', text: '讀取模型清單…' }];
-  if (state.kind === 'failed') return [title, { role: 'error', text: state.error }, { role: 'hint', text: 'Esc 關閉' }];
+  const heading: MenuLine[] = [
+    { role: 'title', text: MENU_TEXT.title },
+    { role: 'about', text: MENU_TEXT.about },
+  ];
+  if (state.kind === 'loading') return [...heading, { role: 'info', text: '讀取模型清單…' }];
+  if (state.kind === 'failed') return [...heading, { role: 'error', text: state.error }, { role: 'hint', text: 'Esc 關閉' }];
   const { data, index } = state;
   const project: MenuLine = { role: 'info', text: data.projectName === null ? '未綁定專案' : `專案 ${data.projectName}` };
-  if (state.kind !== 'ready') return [title, project, ...conversationLines(state)];
+  if (state.kind !== 'ready') return [...heading, project, ...conversationLines(state)];
   const error = state.error;
+  const row = (i: number, label: string): MenuLine => ({ role: i === index ? 'selected' : 'option', text: `${i === index ? '▶' : ' '} ${label}` });
   return [
-    title,
+    ...heading,
     project,
-    ...data.options.map((o, i): MenuLine => ({
-      role: i === index ? 'selected' : 'option',
-      text: `${i === index ? '▶' : ' '} ${o.label}${o.controller === data.controller ? '（目前）' : ''}`,
-    })),
+    ...data.options.map((o, i) => row(i, `${o.label}${o.controller === data.controller ? '（目前）' : ''}`)),
+    row(data.options.length, MENU_TEXT.help),
     ...(data.warning === null ? [] : [{ role: 'warning', text: data.warning } as const]),
     ...(error === null ? [] : [{ role: 'error', text: error } as const]),
-    { role: 'hint', text: '↑↓ 選擇 · Enter 下一步 · Esc 關閉' },
+    { role: 'hint', text: onHelpRow(state) ? MENU_TEXT.helpHint : MENU_TEXT.modelHint },
   ];
 }
 

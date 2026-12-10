@@ -101,18 +101,19 @@ describe('the draft', () => {
     const t = await opened();
     expect(t.dump()).toMatchObject({ row: 'analysis', draft: STANDARD_ASSIGNMENT, expiry: 'none', template: 'standard', draftTemplate: 'standard', dirty: true, busy: false });
     expect(t.text()[0]).toBe(`分工板 · 目前：${BOARD_TEXT.never} · ${BOARD_TEXT.unsaved}`);
-    expect(t.text()[1]).toBe('流程：分析 Neon → 實作 主控 → 審查 Neon／高風險 Neon');
-    expect(t.text()[2]).toMatch(/^ {2}主控 +Claude Code（用門口的電腦切換）$/);
+    expect(t.lines()[1]).toEqual({ role: 'about', text: '決定多模型分工裡每個席位由誰做；寫入後，新開的 Claude Code 照它分工' });
+    expect(t.text()[2]).toBe('流程：分析 Neon → 實作 主控 → 審查 Neon／高風險 Neon');
+    expect(t.text()[3]).toMatch(/^ {2}主控 +Claude Code（用門口的電腦切換）$/);
   });
 
   it('shows 「（推薦）」, the weekly quota, and a paused option grayed with its return time and a warning', async () => {
     const t = await opened();
-    const analysis = t.lines()[3];
+    const analysis = t.lines()[4];
     expect(analysis.role).toBe('selected paused');
     expect(analysis.text).toMatch(/^▶ 階段 1 分析 +◀ Neon High（推薦） +▶ Gemini 每週 7%（額度用完，\d\d\/\d\d \d\d:\d\d 恢復）$/);
     expect(t.text()).toContain(BOARD_TEXT.pausedWarning);
-    expect(t.lines()[7]).toMatchObject({ role: 'row' });
-    expect(t.lines()[7].text).toMatch(/^ {2}X 研究 +Grok（推薦） +Grok 未量測$/);
+    expect(t.lines()[8]).toMatchObject({ role: 'row' });
+    expect(t.lines()[8].text).toMatch(/^ {2}X 研究 +Grok（推薦） +Grok 未量測$/);
   });
 
   it('←→ steps through the options that can be written, skipping one agy does not list, and wraps', async () => {
@@ -126,7 +127,7 @@ describe('the draft', () => {
     t.press('ArrowLeft');
     t.press('ArrowLeft');
     expect(t.dump()!.draft!.analysis).toBe('sub:sonnet-high');
-    expect(t.text()[1]).toBe('流程：分析 Sonnet → 實作 主控 → 審查 Neon／高風險 Neon');
+    expect(t.text()[2]).toBe('流程：分析 Sonnet → 實作 主控 → 審查 Neon／高風險 Neon');
   });
 
   it('Enter on a role writes the draft with its expiry; the reply shows what was written and how it takes effect', async () => {
@@ -255,7 +256,7 @@ describe('loading', () => {
   it('a late reply to a closed board is dropped, and a failed read says so in plain words', async () => {
     const t = setup();
     t.board.open();
-    expect(t.text()).toEqual([BOARD_TEXT.title, BOARD_TEXT.loading]);
+    expect(t.text()).toEqual([BOARD_TEXT.title, BOARD_TEXT.about, BOARD_TEXT.loading]);
     t.press('Escape');
     t.gets[0].resolve(boardData());
     await flush();
@@ -265,12 +266,12 @@ describe('loading', () => {
     const board = new WorkflowBoard(failing, (s) => shown.push(s));
     board.open();
     await flush();
-    expect(boardLines(shown.at(-1)!).map((l) => l.text)).toEqual([BOARD_TEXT.title, BOARD_TEXT.loadFailed, BOARD_TEXT.failedHint]);
+    expect(boardLines(shown.at(-1)!).map((l) => l.text)).toEqual([BOARD_TEXT.title, BOARD_TEXT.about, BOARD_TEXT.loadFailed, BOARD_TEXT.failedHint]);
   });
 
   it('shows main’s warning, and an agy controller with the note that agy does not read the rules', async () => {
     const t = await opened(boardData({ warning: '分工設定檔（workflow.json）讀不懂，已略過', controllerLabel: 'agy · Claude Opus 5.5 (High)' }));
     expect(t.lines()).toContainEqual({ role: 'warning', text: '分工設定檔（workflow.json）讀不懂，已略過' });
-    expect(t.text()[2]).toContain('agy · Claude Opus 5.5 (High)（用門口的電腦切換）：agy 不讀這份分工');
+    expect(t.text()[3]).toContain('agy · Claude Opus 5.5 (High)（用門口的電腦切換）：agy 不讀這份分工');
   });
 });

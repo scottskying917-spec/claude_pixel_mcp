@@ -16,6 +16,7 @@ import { FAKE_KEY, KEYED_DESCRIPTION_SHOWN, permissionRequest, preToolUse, sessi
 import { MONITOR_SCREEN, STATE_CUE, ZZZ, popupLines, type Cue } from '../../../../src/renderer/visuals.ts';
 import { findAgyGroup, parseAgyUsage } from '../../../../src/shared/formats.ts';
 import { HANDOFF_PROMPT } from '../../../../src/shared/model-switch.ts';
+import { MANUAL_CHAPTER_IDS } from '../../../../src/shared/manual.ts';
 import { OFFICE_ROWS, TILES, TILE_SIZE, parseOffice, tileAt } from '../../../../src/shared/office.ts';
 import { TIMEOUT_MS } from '../../../../src/shared/state-machine.ts';
 import { MODEL_IDS, type AgentState, type ControllerId, type CreatureDump, type Facing, type IdleMode, type ModelId, type MonitorColor, type OfficeStateDump, type Tile, type VisitState } from '../../../../src/shared/types.ts';
@@ -812,8 +813,10 @@ async function modelSwitch(s: Session): Promise<void> {
   await waitState('modelMenu.selectedController=claude');
   const opened = await readState(s);
   const text = await menuText();
-  check(s, 'Enter beside the terminal opens the menu: Claude Code, then Opus, Sonnet, Neon and Carbon at Medium and High, the cursor on the current one', show(opened.modelMenu) === show({ open: true, step: 'model', selectedIndex: 0, selectedController: 'claude', options: FIXTURE_OPTIONS, rows: [], selectedRow: null, busy: false, error: null }), opened.modelMenu);
+  check(s, 'Enter beside the terminal opens the menu: Claude Code, then Opus, Sonnet, Neon and Carbon at Medium and High, the cursor on the current one', show(opened.modelMenu) === show({ open: true, step: 'model', selectedIndex: 0, selectedController: 'claude', options: FIXTURE_OPTIONS, rows: [], selectedRow: null, busy: false, error: null, helpSelected: false }), opened.modelMenu);
   check(s, 'the menu names the project folder, not its path, marks Claude Code as current, shows Carbon High last, and no Low, XHigh or Hydrogen', text.includes(`專案 ${basename(project)}`) && text.includes('▶ Claude Code (claude)（目前）') && text.includes('agy · Gemini 4 Carbon (High)') && !text.includes(s.scratch.tmp) && !/\(Low\)|XHigh|Hydrogen|Orchestrator/.test(text), text);
+  const menuLines = await s.page.locator('#model-switch-menu > div').allTextContents();
+  check(s, 'under its title the menu says what it is for, and 「使用說明」 is its last row (12/9 第 5 點)', menuLines[1] === MENU_ABOUT && menuLines.at(-2) === '  使用說明', menuLines);
   await shot('menu-open');
 
   await perform(s, { kind: 'focus', target: 'other' });
@@ -954,6 +957,24 @@ async function modelSwitch(s: Session): Promise<void> {
   await press('m');
   await waitState('modelMenu.open=false');
   check(s, 'M closes the menu from the conversation step and starts nothing', launches().length === 3, launches());
+
+  // 12/9 第 5 點: 「使用說明」 below the models opens the file cabinet on its manual.
+  await press('m');
+  await waitState(`modelMenu.selectedController=${AGY_OPUS}`);
+  for (let i = 0; i < 3; i++) await press('ArrowUp');
+  await waitState('modelMenu.helpSelected=true');
+  const onHelp = await readState(s);
+  const helpLines = await s.page.locator('#model-switch-menu > div').allTextContents();
+  check(s, 'ArrowUp from the first model wraps to 「使用說明」: no model under the cursor, and the hint says Enter opens it', onHelp.modelMenu?.selectedIndex === FIXTURE_OPTIONS.length && onHelp.modelMenu.selectedController === null && show(helpLines.slice(-2)) === show(['▶ 使用說明', '↑↓ 選擇 · Enter 打開使用說明 · Esc 關閉']), { menu: onHelp.modelMenu, lines: helpLines.slice(-2) });
+  await shot('menu-help-row');
+  await press('Enter');
+  await waitState('modelMenu.open=false');
+  await waitState('cabinet.tab=manual');
+  const manual = await readState(s);
+  check(s, 'Enter on 「使用說明」 closes the menu and opens the file cabinet on the manual, with no launch and the controller unchanged', manual.cabinet?.viewingId === null && manual.cabinet.selectedId === 'walking' && manual.cabinet.itemCount === MANUAL_CHAPTER_IDS.length && launches().length === 3 && manual.controller === AGY_OPUS, { cabinet: manual.cabinet, controller: manual.controller, launches: launches().length });
+  await shot('help-manual');
+  await press('Escape');
+  await waitState('cabinet=null');
 }
 
 /** What the boundary guards saw: toasts main tried to show, and every sound the page played with the volume the app set. */
@@ -1083,7 +1104,12 @@ async function findMe(s: Session): Promise<void> {
 
 const SECRET = 'SECRET_PLUGIN_BODY_MUST_NOT_APPEAR';
 
-/** The read-only file cabinet: three tabs, a skill read with its ~ path, back with the row kept, a plugin skill by name only. */
+/** What the cabinet says it is for, under its title (12/9 第 5 點). */
+const CABINET_ABOUT = '看 Claude Code 的設定檔、技能，和辦公室的使用說明（只能看，不能改）';
+/** What the model switch menu says it is for, under its title. */
+const MENU_ABOUT = '選一個模型，開新的終端機接手目前的工作';
+
+/** The read-only file cabinet: three tabs of files, a skill read with its ~ path, back with the row kept, a plugin skill by name only, and the manual. */
 async function fileCabinet(s: Session): Promise<void> {
   const { press, waitState, shot, tile, walkTo } = stepsFor(s);
   const office = parseOffice(OFFICE_ROWS);
@@ -1118,6 +1144,7 @@ async function fileCabinet(s: Session): Promise<void> {
   await waitState('cabinet.itemCount=3');
   const first = await box();
   check(s, 'Enter opens the CLAUDE.md tab: the global file and the two project files', !first.hidden && (await readState(s)).cabinet?.tab === 'claude_md' && show(first.rows) === show(['▶ 全域 · CLAUDE.md', '  專案 · CLAUDE.md', '  專案 · .claude/CLAUDE.md']), first.lines);
+  check(s, 'under its title the cabinet says what it is for, and its tabs end with 使用說明', first.lines[1] === CABINET_ABOUT && first.lines[2] === '【CLAUDE.md】  技能  外掛技能  使用說明', first.lines.slice(0, 3));
   await shot('tab-claude-md');
 
   await key('ArrowRight');
@@ -1176,6 +1203,23 @@ async function fileCabinet(s: Session): Promise<void> {
 
   await key('Backspace');
   await waitState('cabinet.viewingId=null');
+  // 12/9 第 5 點: the manual, the last tab, is fixed text: Enter reads a chapter at once.
+  await key('ArrowRight');
+  await waitState('cabinet.tab=manual');
+  const chapters = await box();
+  check(s, '→ once more shows the manual: every chapter by its title and summary, 怎麼走路 first', (await readState(s)).cabinet?.itemCount === MANUAL_CHAPTER_IDS.length && chapters.rows.length === MANUAL_CHAPTER_IDS.length && chapters.rows[0] === '▶ 怎麼走路 · 方向鍵和滑鼠' && chapters.rows.at(-1)!.startsWith('  常見問題 · '), chapters.rows);
+  await shot('tab-manual');
+  await key('ArrowDown');
+  await waitState('cabinet.selectedId=objects');
+  await key('Enter');
+  await waitState('cabinet.viewingId=objects');
+  const chapter = await box();
+  check(s, 'Enter on 辦公室裡的東西 reads it: its title, the objects and their keys, and the scroll hint', chapter.lines[0] === '辦公室裡的東西' && chapter.text.includes('終端機') && chapter.text.includes('按 M') && chapter.text.includes('檔案櫃') && chapter.lines.at(-1) === '↑↓ 捲動 · PgUp PgDn 翻頁 · Esc 或 Backspace 回清單', chapter.lines);
+  await shot('reading-manual');
+  await key('Escape');
+  await waitState('cabinet.viewingId=null');
+  const backToChapters = await readState(s);
+  check(s, 'Esc goes back to the chapters with 辦公室裡的東西 still selected', backToChapters.cabinet?.tab === 'manual' && backToChapters.cabinet.selectedId === 'objects', backToChapters.cabinet);
   await key('Escape');
   await waitState('cabinet=null');
   const shut = await box();

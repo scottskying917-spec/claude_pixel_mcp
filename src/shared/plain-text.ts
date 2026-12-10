@@ -46,7 +46,8 @@ export const REPLY = '等你回覆';
 /** Every word the file cabinet window shows of its own (M3 D9). */
 export const CABINET_TEXT = {
   title: '檔案櫃',
-  tabs: { claude_md: 'CLAUDE.md', skills: '技能', plugins: '外掛技能' } satisfies Record<CabinetTab, string>,
+  about: '看 Claude Code 的設定檔、技能，和辦公室的使用說明（只能看，不能改）',
+  tabs: { claude_md: 'CLAUDE.md', skills: '技能', plugins: '外掛技能', manual: '使用說明' } satisfies Record<CabinetTab, string>,
   scopes: { global: '全域', project: '專案' } satisfies Record<'global' | 'project', string>,
   project: (name: string) => `專案：${name}`,
   noProject: '沒有綁定專案',

@@ -1,5 +1,6 @@
 import * as Phaser from 'phaser';
 import { idleSettings } from '../shared/idle-settings.ts';
+import { manualChapters } from '../shared/manual.ts';
 import { opensModelMenu } from '../shared/model-switch.ts';
 import { opensWorkflowBoard } from '../shared/workflow.ts';
 import { OFFICE_ROWS, TILE_SIZE, parseOffice } from '../shared/office.ts';
@@ -40,10 +41,15 @@ window.pixelApi.onSnapshot(show);
 void window.pixelApi.getSnapshot().then(show);
 
 const menuEl = document.getElementById('model-switch-menu')!;
-const menu: ModelSwitchMenu = new ModelSwitchMenu(window.pixelApi, (state) => {
-  renderMenu(menuEl, state);
-  world.modelMenu = menu.dump();
-});
+// 「使用說明」 in the menu closes it and opens the cabinet on the manual.
+const menu: ModelSwitchMenu = new ModelSwitchMenu(
+  window.pixelApi,
+  (state) => {
+    renderMenu(menuEl, state);
+    world.modelMenu = menu.dump();
+  },
+  () => cabinet.open('manual'),
+);
 
 const logEl = document.getElementById('find-me-log')!;
 const log: FindMeLogView = new FindMeLogView(window.pixelApi, (state) => {
@@ -52,10 +58,14 @@ const log: FindMeLogView = new FindMeLogView(window.pixelApi, (state) => {
 });
 
 const cabinetEl = document.getElementById('file-cabinet')!;
-const cabinet: FileCabinet = new FileCabinet(window.pixelApi, (state) => {
-  renderLines(cabinetEl, cabinetLines(state));
-  world.cabinet = cabinet.dump();
-});
+const cabinet: FileCabinet = new FileCabinet(
+  window.pixelApi,
+  (state) => {
+    renderLines(cabinetEl, cabinetLines(state));
+    world.cabinet = cabinet.dump();
+  },
+  () => manualChapters(nameOf),
+);
 
 const boardEl = document.getElementById('workflow-board')!;
 const board: WorkflowBoard = new WorkflowBoard(window.pixelApi, (state) => {

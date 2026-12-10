@@ -130,25 +130,27 @@ export class FindMeLogView {
   }
 }
 
-
 export interface LogLine {
-  role: 'title' | 'info' | 'row' | 'selected' | 'error' | 'hint';
+  role: 'title' | 'about' | 'info' | 'row' | 'selected' | 'error' | 'hint';
   text: string;
 }
+
+/** What the window is for, under its title (12/9 第 5 點). */
+export const LOG_ABOUT: LogLine = { role: 'about', text: '角色來找你的紀錄：誰、哪個專案、發生什麼事，最新的在最上面' };
 
 /** The window's text, one entry per line: newest first, at most `LOG_ROWS` rows around the selected one. */
 export function logLines(state: LogState, nameOf: (id: ModelId) => string): LogLine[] {
   if (state.kind === 'closed') return [];
-  if (state.kind === 'loading') return [{ role: 'title', text: 'AI 找我' }, { role: 'info', text: '讀取紀錄…' }];
-  if (state.kind === 'failed') return [{ role: 'title', text: 'AI 找我' }, { role: 'error', text: state.error }, { role: 'hint', text: 'Esc 關閉' }];
+  if (state.kind === 'loading') return [{ role: 'title', text: 'AI 找我' }, LOG_ABOUT, { role: 'info', text: '讀取紀錄…' }];
+  if (state.kind === 'failed') return [{ role: 'title', text: 'AI 找我' }, LOG_ABOUT, { role: 'error', text: state.error }, { role: 'hint', text: 'Esc 關閉' }];
   const { entries, index } = state;
   const title: LogLine = { role: 'title', text: `AI 找我（${entries.length}）` };
-  if (entries.length === 0) return [title, { role: 'info', text: '還沒有人來找你' }, { role: 'hint', text: 'Esc 關閉' }];
+  if (entries.length === 0) return [title, LOG_ABOUT, { role: 'info', text: '還沒有人來找你' }, { role: 'hint', text: 'Esc 關閉' }];
   const top = Math.max(0, Math.min(index - Math.floor(LOG_ROWS / 2), entries.length - LOG_ROWS));
   const rows = entries.slice(top, top + LOG_ROWS).map((e, i): LogLine => {
     const selected = top + i === index;
     const text = [`${formatClock(e.ts)} ${nameOf(e.model)}`, e.project, e.summary].filter((part) => part !== null).join(' · ');
     return { role: selected ? 'selected' : 'row', text: `${selected ? '▶' : ' '} ${text}` };
   });
-  return [title, ...rows, { role: 'hint', text: '↑↓ 捲動 · Esc 關閉' }];
+  return [title, LOG_ABOUT, ...rows, { role: 'hint', text: '↑↓ 捲動 · Esc 關閉' }];
 }

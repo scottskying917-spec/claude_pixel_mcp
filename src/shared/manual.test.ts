@@ -1,0 +1,53 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { MANUAL_CHAPTER_IDS, manualChapters } from './manual.ts';
+import { parseManifest } from './manifest.ts';
+import { MODEL_IDS, type ModelId } from './types.ts';
+
+/** The names the office shows, read from the same manifest the scene loads. */
+const manifest = parseManifest(JSON.parse(readFileSync(new URL('../../assets/sprites/manifest.json', import.meta.url), 'utf8')));
+const realName = (id: ModelId) => manifest.find((s) => s.id === `creature_${id}`)!.name;
+const all = (nameOf: (id: ModelId) => string) =>
+  manualChapters(nameOf)
+    .map((c) => `${c.title}\n${c.summary}\n${c.body}`)
+    .join('\n');
+
+describe('manualChapters', () => {
+  it('has every chapter, in order, each with a title, a summary and a body', () => {
+    const chapters = manualChapters(realName);
+    expect(chapters.map((c) => c.id)).toEqual([...MANUAL_CHAPTER_IDS]);
+    expect(chapters.map((c) => c.title)).toEqual(['怎麼走路', '辦公室裡的東西', '角色和顏色', 'AI 找我', '分工板', '第一次設定', '常見問題']);
+    for (const c of chapters) {
+      expect(c.title.trim()).not.toBe('');
+      expect(c.summary.trim()).not.toBe('');
+      expect(c.body.trim().length).toBeGreaterThan(40);
+    }
+  });
+
+  it("names every creature by the manifest's name, in the creatures chapter", () => {
+    const creatures = manualChapters(realName).find((c) => c.id === 'creatures')!.body;
+    for (const id of MODEL_IDS) expect(creatures).toContain(`・${realName(id)}：`);
+  });
+
+  it('writes no creature name of its own: other names in the manifest show instead', () => {
+    const text = all((id) => `Test${id}`);
+    for (const id of MODEL_IDS) expect(text).not.toContain(realName(id));
+    for (const id of MODEL_IDS) expect(text).toContain(`Test${id}`);
+  });
+
+  it('covers the keys, the mouse, both hook snippets and where they go', () => {
+    const byId = new Map(manualChapters(realName).map((c) => [c.id, c.body]));
+    expect(byId.get('walking')).toMatch(/方向鍵[\s\S]*滑鼠左鍵/);
+    expect(byId.get('objects')).toMatch(/按 M/);
+    const setup = byId.get('setup')!;
+    for (const part of ['%APPDATA%\\claude-pixel-office\\hook-snippet.json', '~/.claude/settings.json', '%APPDATA%\\claude-pixel-office\\agy-hook-snippet.json', '~/.gemini/config/hooks.json', '"pixel-office"', 'npm run -s hook-snippet -- --agy']) {
+      expect(setup).toContain(part);
+    }
+    expect(setup).toContain('辦公室不會自己去改 Claude Code 或 agy 的設定檔');
+  });
+
+  it('is written for the person using the office: no internal names, source paths or full paths', () => {
+    const text = all(realName);
+    expect(text).not.toMatch(/PIXEL_OFFICE_|src\/|\.ts\b|[A-Za-z]:[\\/]|\bundefined\b|\bnull\b/);
+  });
+});

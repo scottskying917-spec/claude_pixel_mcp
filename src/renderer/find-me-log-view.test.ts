@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FindMeEntry, ModelId } from '../shared/types.ts';
-import { FindMeLogView, LOG_ROWS, logKeyAction, logLines, opensLog, type LogApi, type LogState } from './find-me-log-view.ts';
+import { FindMeLogView, LOG_ABOUT, LOG_ROWS, logKeyAction, logLines, opensLog, type LogApi, type LogState } from './find-me-log-view.ts';
 import { formatClock } from './visuals.ts';
 import type { KeyInput } from './model-switch-menu.ts';
 
@@ -218,6 +218,7 @@ describe('logLines', () => {
     const list = [entry(2, { ts: localIso(14, 7), model: 'grok', instanceId: 'model:grok', tier: 2, summary: 'Grok：查社群反應' }), entry(1, { ts: localIso(9, 30), project: null })];
     expect(logLines(ready(list, 1), nameOf)).toEqual([
       { role: 'title', text: 'AI 找我（2）' },
+      { role: 'about', text: '角色來找你的紀錄：誰、哪個專案、發生什麼事，最新的在最上面' },
       { role: 'row', text: '  14:07 Zixi · demo · Grok：查社群反應' },
       { role: 'selected', text: '▶ 09:30 Hachi · 第 1 件事' },
       { role: 'hint', text: '↑↓ 捲動 · Esc 關閉' },
@@ -227,6 +228,7 @@ describe('logLines', () => {
   it('says so when nobody has come yet', () => {
     expect(logLines(ready([]), nameOf)).toEqual([
       { role: 'title', text: 'AI 找我（0）' },
+      LOG_ABOUT,
       { role: 'info', text: '還沒有人來找你' },
       { role: 'hint', text: 'Esc 關閉' },
     ]);

@@ -118,6 +118,8 @@ export interface ModelMenuDump {
   /** A switch is under way. */
   busy: boolean;
   error: string | null;
+  /** The model step's cursor is on its last row, 「使用說明」, below the models (12/9 第 5 點). */
+  helpSelected: boolean;
 }
 
 // ---- Resuming a conversation on a switch (12/8) ----
@@ -211,7 +213,8 @@ export type VisitState = (typeof VISIT_STATES)[number];
 
 // ---- File cabinet (M3) ----
 
-export const CABINET_TABS = ['claude_md', 'skills', 'plugins'] as const;
+/** The window's tabs. Main lists the first three; the last, the manual (12/9 第 5 點), is fixed text the renderer carries. */
+export const CABINET_TABS = ['claude_md', 'skills', 'plugins', 'manual'] as const;
 export type CabinetTab = (typeof CABINET_TABS)[number];
 
 /** What the cabinet lists. A plugin skill carries no path and can never be opened: only its name and description leave main. */

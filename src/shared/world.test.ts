@@ -186,7 +186,7 @@ describe('applySnapshot', () => {
 describe('dumpState modelMenu', () => {
   it('reports the open menu as a copy the caller cannot change the world through', () => {
     const world = createWorld(office);
-    const menu = { open: true, step: 'conversation', selectedIndex: 1, selectedController: 'agy:claude-opus-5-5-high', options: ['claude', 'agy:claude-opus-5-5-high'], rows: ['new'], selectedRow: 'new', busy: false, error: null } as const;
+    const menu = { open: true, step: 'conversation', selectedIndex: 1, selectedController: 'agy:claude-opus-5-5-high', options: ['claude', 'agy:claude-opus-5-5-high'], rows: ['new'], selectedRow: 'new', busy: false, error: null, helpSelected: false } as const;
     world.modelMenu = { ...menu, options: [...menu.options], rows: [...menu.rows] };
     const dump = dumpState(world);
     expect(dump.modelMenu).toEqual(world.modelMenu);

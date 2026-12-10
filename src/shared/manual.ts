@@ -1,0 +1,163 @@
+/**
+ * The manual in the file cabinet's 「使用說明」 tab (12/9 第 5 點): fixed text for the person using the office, built
+ * here and nowhere else. It reads no file and asks main for nothing. The creatures' names come from the sprite manifest
+ * through `nameOf`, so renaming a creature there renames it here too.
+ */
+import type { ModelId } from './types.ts';
+
+export const MANUAL_CHAPTER_IDS = ['walking', 'objects', 'creatures', 'find-me', 'workflow-board', 'setup', 'faq'] as const;
+export type ManualChapterId = (typeof MANUAL_CHAPTER_IDS)[number];
+
+export interface ManualChapter {
+  id: ManualChapterId;
+  title: string;
+  /** One line for the chapter list. */
+  summary: string;
+  /** Plain text, one paragraph or list item per line; the reader wraps it to the window. */
+  body: string;
+}
+
+type Text = Omit<ManualChapter, 'id'>;
+const text = (title: string, summary: string, ...body: string[]): Text => ({ title, summary, body: body.join('\n') });
+
+/** Every chapter in reading order. `nameOf` gives a creature's name from the manifest. */
+export function manualChapters(nameOf: (id: ModelId) => string): ManualChapter[] {
+  const [opus, neon, hydrogen, grok, sonnet] = (['opus', 'neon', 'hydrogen', 'grok', 'sonnet'] as const).map(nameOf);
+  const chapters: Record<ManualChapterId, Text> = {
+    walking: text(
+      '怎麼走路',
+      '方向鍵和滑鼠',
+      '你是辦公室裡的人類角色，一開始站在下方門口的上面，白板在正上方的牆上。',
+      '',
+      '・方向鍵：走一格；按住不放就一直走。撞到牆、桌子或坐著的角色會停下來。',
+      '・滑鼠左鍵點地板：角色會一格一格走過去。',
+      '・點一樣東西（終端機、檔案圖示、檔案櫃、白板、禮物箱）：走到它旁邊，再打開它。',
+      '・點一隻角色或它的桌子：走到它面前，看到它的資訊卡。',
+      '・走到一半按方向鍵，就改用鍵盤走；再點別的地方，就改去那裡。走不到的地方點了沒有反應。',
+      '・站在東西旁邊按 Enter 或空白鍵，也能打開它。',
+      '',
+      '有視窗開著時，方向鍵只會移動視窗裡的游標，點擊也沒有作用：先按 Esc 關掉視窗。',
+      '辦公室視窗要在最前面，按鍵和點擊才有作用。',
+    ),
+    objects: text(
+      '辦公室裡的東西',
+      '每樣東西在哪裡、能做什麼',
+      '・終端機（下方門口右邊地上的小電腦）：打開「切換主控」選單。先選要用 Claude Code 還是 agy 的模型，再選要接哪個對話，辦公室會開一個新的終端機接手。在哪裡都可以按 M 打開這個選單。選單最下面的「使用說明」會打開這份說明。',
+      '',
+      '・檔案圖示（右上角黃色的那格）：打開「AI 找我」紀錄，看誰來找過你。',
+      '',
+      '・檔案櫃（右上角）：看 Claude Code 的 CLAUDE.md、技能、外掛技能，和這份使用說明。只能看，不能改。←→ 換分頁，↑↓ 選擇，Enter 打開，Esc 回上一層。',
+      '',
+      '・白板（上方牆上）：打開分工板，決定多模型分工裡每個席位由誰做。',
+      '',
+      '・禮物箱（下方門口左邊）：有新版本時才會出現，而且會發光。點它，或在旁邊按 Enter，就會下載、安裝並重新開啟。右下角也會出現通知條，點通知條一樣會更新。',
+      '',
+      '・上方的專案名稱：列出目前有工作的專案。點它可以選另一個資料夾，辦公室會換到那個專案重新開啟；按取消就什麼都不變。',
+      '',
+      '・左上角的茶水間：閒著的角色會走去那裡休息。',
+    ),
+    creatures: text(
+      '角色和顏色',
+      '每隻角色代表誰、顏色和螢幕亮光',
+      '桌子從左到右：',
+      `・${opus}：Opus，Claude Code 的主控。主控換成 agy 的模型時，${opus} 改看 agy 的額度，額度條左邊會出現 AGY 小標。`,
+      `・${neon}：Gemini 4 Neon。Claude 用 agy -p 交辦的工作算在它身上；接上 agy 的 hook（見「第一次設定」）之後，你自己開的 agy 也算在它身上（用 Hydrogen 模型的算在 ${hydrogen}）。從切換主控選單開的 agy 是主控，算在 ${opus}。`,
+      `・${hydrogen}：Gemini Hydrogen（agy）。它和 ${neon} 共用 agy 的額度，所以顏色會一起變。`,
+      `・${grok}：Grok。Claude 用 grok -p 交辦的工作算在它身上。`,
+      `・${sonnet}：Sonnet。每個子代理也是一隻長得像 ${sonnet} 的角色：從門口進來坐客座，做完會來跟你說「做完了！」，再從門口離開。`,
+      '',
+      '額度：每張桌子上有一條額度條，顯示還剩多少。',
+      '・綠色：額度還夠。',
+      '・黃色：剩不到 10%。只有額度條變黃，角色不變色，也不會來找你。',
+      '・紅色：用完了。額度條變紅，角色也變成淡紅色，頭上倒數到重置的時間。',
+      '・灰色：額度資料太舊，或讀不到。角色變灰，額度條的位置顯示「?」。',
+      `・${grok} 的額度沒有百分比，平常不顯示額度條；用完時一樣會變紅。`,
+      '',
+      '角色在做什麼：',
+      '・工作中會上下跳。頭上出現「!」，表示在等你回覆或核准。',
+      '・桌上的螢幕照它在做的事發光：藍色是改檔案，橘色是跑指令，青色是讀檔或搜尋，紫色是交辦給別人，綠色是驗證，白色是其他工具。閒著時螢幕是暗的。',
+      '・沒事做一陣子，角色會在座位上打瞌睡（頭上有 zzz），或走到茶水間。有新工作就回座位。',
+      '・走到忙碌的角色面前，會跳出資訊卡：它在做什麼（用白話寫，不顯示指令）、哪個專案、做了多久、額度，和最近幾件事。面對閒著的角色時寫「閒置中」。',
+      '・同時開好幾個專案時，忙碌的角色旁邊會標出它在做哪個專案。',
+    ),
+    'find-me': text(
+      'AI 找我',
+      '角色什麼時候會走過來找你',
+      'AI 需要你的時候，角色會從座位走到你旁邊說話，說完大約 5 秒後走回座位。',
+      '',
+      `・「找你！」：有人等你核准、${opus} 做完一整件工作、${opus} 的額度用完，或分工板的期限到了、某一組的每週額度恢復了（見「分工板」）。這時也會跳出 Windows 通知、右下角出現通知條，並播放音效。點 Windows 通知會把辦公室帶到最前面。`,
+      `・${opus} 做完後，頭上會留著「!」，等你回覆。`,
+      '・「做完了！」：交辦出去的工作做完了（agy -p、grok -p、子代理）。這種不跳通知、不播音效。',
+      `・主控是 Claude Code 而 ${opus} 的額度用完時，它會說「額度用完了，可以改用 agy Opus」。點右下角的通知條，或按 M，切換選單會直接選好 agy Opus；選好對話再按 Enter 才會真的切換。`,
+      '',
+      '紀錄：走到檔案圖示旁按 Enter，或點檔案圖示，可以看每一次是誰、哪個專案、發生什麼事，最新的在最上面。↑↓ 捲動，Esc 關閉。',
+      '',
+      '換通知音效：把 find-me-sound.wav（或 .mp3、.ogg，2 MB 以內）放進 %APPDATA%\\claude-pixel-office\\ 就好，不用重開。',
+    ),
+    'workflow-board': text(
+      '分工板',
+      '決定多模型分工裡每個席位由誰做',
+      '分工板決定多模型分工裡每個席位由誰做：階段 1 分析、一般審查、高風險審查、Google 研究、X 研究、大量讀檔。',
+      '',
+      '・走到白板旁按 Enter，或點白板，打開分工板。',
+      '・↑↓ 選席位，←→ 換選項。後面寫「（推薦）」的是預設。每個選項旁邊有它那組的每週剩餘額度；額度用完的選項會變灰，並寫出恢復時間（仍然可以選）。',
+      '・模板：內建標準分工、只用 Claude、省額度三個。在模板那一列按 Enter，把它放進草稿；按 S 把目前的選擇存成「自訂 N」；在自訂模板上按 Delete 刪掉它。',
+      `・期限：可以設到 Gemini 或 agy Claude 的每週額度重置。時間到時 ${opus} 會走過來提醒，點通知就會打開分工板，再按一次 Enter 就改回標準分工。`,
+      '・按 Enter 寫入：辦公室會寫出 ~/.claude/rules/pixel-office-workflow.md，之後新開的 Claude Code 照它分工。已經開著的 Claude Code，要請它重讀這個檔案。',
+      '・按 Esc 關閉；還沒寫入的變更會捨棄。',
+      '・最下面的「停用」會刪掉這個檔案，之後回到照 CLAUDE.md 的分工。',
+      `・某一組的每週額度用完或低於 10% 時，辦公室會記住它的重置時間，時間到了 ${neon}（Gemini）或 ${opus}（Claude）會走過來通知你。`,
+      '・主控是 agy 時，agy 不讀這份分工。',
+    ),
+    setup: text(
+      '第一次設定',
+      '接上 Claude Code 和 agy（要自己貼一次）',
+      '辦公室靠 Claude Code 和 agy 的 hook 知道每個模型在做什麼。辦公室不會自己去改 Claude Code 或 agy 的設定檔，要你照下面的步驟貼一次。',
+      '',
+      'Claude Code：',
+      '1. 打開安裝版的辦公室一次。它會把設定片段寫到 %APPDATA%\\claude-pixel-office\\hook-snippet.json，裡面已經填好這台電腦上的路徑。',
+      '2. 把片段裡 "hooks" 的內容合併到 ~/.claude/settings.json（全部專案），或專案裡的 .claude/settings.json。原本就有 "hooks" 的話，把每個事件的清單合在一起，不要整段蓋掉。',
+      '3. 重新開 Claude Code。之後角色就會跟著動。',
+      '',
+      'agy（Gemini）：',
+      '1. 安裝版每次開啟都會寫 %APPDATA%\\claude-pixel-office\\agy-hook-snippet.json。',
+      '2. 把它放進 ~/.gemini/config/hooks.json。這個檔案還不存在，就直接用這份內容；已經有的話，把 "pixel-office" 這一段加進最外層，不要蓋掉其他段落。',
+      '3. 重新開 agy。',
+      '',
+      '從原始碼執行的話，用 npm run -s hook-snippet 產生 Claude Code 的片段，用 npm run -s hook-snippet -- --agy 產生 agy 的片段。',
+      '',
+      '移動安裝資料夾之後，再開一次辦公室，用新的片段換掉舊的。hook 記錄前會先遮掉金鑰、prompt 和你的家目錄路徑；辦公室沒開的時候，也不會擋住 Claude Code 或 agy。',
+    ),
+    faq: text(
+      '常見問題',
+      '角色不動、變灰、按鍵沒反應…',
+      '問：角色都不動？',
+      '答：先照「第一次設定」貼好 hook，並重新開 Claude Code。安裝版可以在 PowerShell 執行 & "<安裝資料夾>\\Pixel Office.exe" --doctor --out doctor.txt，再打開 doctor.txt，看每個資料來源是不是都正常。',
+      '',
+      '問：角色變成灰色？',
+      `答：它的額度資料太舊，或讀不到。例如 ${opus} 的資料超過 10 分鐘沒更新，就會變灰。`,
+      '',
+      '問：按方向鍵沒反應？',
+      '答：辦公室視窗要在最前面。有視窗開著時，方向鍵只會動視窗裡的游標：按 Esc 關掉視窗再走。',
+      '',
+      '問：點了沒反應？',
+      '答：有視窗開著時點擊沒有作用；點到牆，或走不到的地方，角色也不會動。',
+      '',
+      '問：辦公室會改我的設定嗎？',
+      '答：不會自己改 Claude Code 或 agy 的設定檔。只有你在分工板按 Enter 寫入時，才會寫 ~/.claude/rules/pixel-office-workflow.md；選「停用」會刪掉它。',
+      '',
+      '問：怎麼換專案？',
+      '答：點畫面上方的專案名稱，選另一個資料夾。按取消就什麼都不變。',
+      '',
+      '問：Windows 說「無法辨識的應用程式」？',
+      '答：安裝檔沒有程式碼簽章。按「其他資訊」，再按「仍要執行」。',
+      '',
+      '問：更新失敗？',
+      '答：右下角的通知條會寫原因，再點一次可以重試。詳細紀錄在 %APPDATA%\\claude-pixel-office\\updater.log。',
+      '',
+      '問：要解除安裝？',
+      '答：先從 Claude Code 的設定刪掉指向 Pixel Office.exe 的 hook，再刪掉 ~/.gemini/config/hooks.json 裡的 "pixel-office" 段落；用過分工板的話，先在分工板選「停用」。最後再移除程式。',
+    ),
+  };
+  return MANUAL_CHAPTER_IDS.map((id) => ({ id, ...chapters[id] }));
+}

@@ -17,6 +17,7 @@ const SETTLE_MS = 400;
 /** Below the left cabinet tile: next to the cabinet, and not next to the file icon. */
 const BESIDE = { x: office.cabinet[0].x, y: office.cabinet[0].y + 1 };
 const LIST_HINT = '←→ 分頁 · ↑↓ 選擇 · Enter 打開 · Esc 關閉';
+const ABOUT = '看 Claude Code 的設定檔、技能，和辦公室的使用說明（只能看，不能改）';
 const READ_ROWS = 18;
 
 let dir: string;
@@ -113,7 +114,7 @@ test('M3-U4 the file cabinet: Enter beside it lists three tabs; a skill reads an
     await walkToCabinet();
     await press('Enter');
     await expect.poll(cabinet).toEqual(listDump({ itemCount: 3 }));
-    expect(await lines()).toEqual(['檔案櫃', '【CLAUDE.md】  技能  外掛技能', '專案：project', '▶ 全域 · CLAUDE.md', '  專案 · CLAUDE.md', '  專案 · .claude/CLAUDE.md', LIST_HINT]);
+    expect(await lines()).toEqual(['檔案櫃', ABOUT, '【CLAUDE.md】  技能  外掛技能  使用說明', '專案：project', '▶ 全域 · CLAUDE.md', '  專案 · CLAUDE.md', '  專案 · .claude/CLAUDE.md', LIST_HINT]);
     expect(await box().evaluate((el) => [getComputedStyle(el).pointerEvents, document.activeElement === el, [...new Set([...el.querySelectorAll('*')].map((e) => e.tagName))]])).toEqual(['none', false, ['DIV']]);
     const rect = (await box().boundingBox())!;
     expect(rect.x).toBeGreaterThanOrEqual(0);
@@ -132,7 +133,6 @@ test('M3-U4 the file cabinet: Enter beside it lists three tabs; a skill reads an
       '  專案 · demo-deploy · Fake project skill for the demo cabinet. Deploys a pretend build.',
     ]);
     await shot('02-tab-skills');
-    await press('ArrowRight');
     await press('ArrowRight');
     expect(await cabinet()).toEqual(listDump({ tab: 'plugins', itemCount: 1 }));
     expect(await rows()).toEqual(['▶ demo-toolkit · demo-lint · Fake plugin skill for the demo cabinet. Lints a pretend file.']);
