@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildModelRows, type CurrentModel } from '../shared/model-switch.ts';
-import type { AgyModelEntry, ClaudeLaunch, ControllerId, ConversationMenuData, ModelSwitchMenuData, ModelSwitchResult, SwitchLaunchChoice } from '../shared/types.ts';
+import { CODEX_LOGIN_FIRST, buildModelRows, type CurrentModel } from '../shared/model-switch.ts';
+import type { AgyModelEntry, ClaudeLaunch, CodexLaunch, ControllerId, ConversationMenuData, ModelSwitchMenuData, ModelSwitchResult, SwitchLaunchChoice } from '../shared/types.ts';
 import { MENU_VISIBLE_ROWS, ModelSwitchMenu, menuKeyAction, menuLines, opensMenu, rowWindow, type KeyInput, type MenuApi, type MenuState } from './model-switch-menu.ts';
 
 const key = (k: string, extra: Partial<KeyInput> = {}): KeyInput => ({ key: k, code: '', repeat: false, ctrlKey: false, altKey: false, metaKey: false, ...extra });
@@ -10,8 +10,8 @@ const AGY: AgyModelEntry[] = [
   { id: 'claude-opus-5-5-high', name: 'Claude Opus 5.5 (High)' },
   { id: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)' },
 ];
-const ON_AGY_OPUS: CurrentModel = { controller: 'agy:claude-opus-5-5-high', claude: null };
-/** Main's answer from real rows: 0-3 Claude Code's Opus, Sonnet, Haiku and Fable, 4 agy Opus (Low, High; current), 5 an Orchestrator; 6 is 「一鍵設定」, 7 「使用說明」. */
+const ON_AGY_OPUS: CurrentModel = { controller: 'agy:claude-opus-5-5-high', claude: null, codex: null };
+/** Main's answer from real rows: 0-3 Claude Code's Opus, Sonnet, Haiku and Fable, 4 agy Opus (Low, High; current), 5 an Orchestrator; 6 is 「新增模型」, 7 「一鍵設定」, 8 「使用說明」. */
 const menuData = (agy: AgyModelEntry[] = AGY, current: CurrentModel = ON_AGY_OPUS, over: Partial<ModelSwitchMenuData> = {}): ModelSwitchMenuData => ({
   rows: buildModelRows(agy, current),
   projectName: 'demo project',
@@ -19,10 +19,12 @@ const menuData = (agy: AgyModelEntry[] = AGY, current: CurrentModel = ON_AGY_OPU
   warning: null,
   preferAgyOpus: false,
   rescanned: false,
+  codexChecking: false,
   ...over,
 });
 const DATA = menuData();
-const SETUP = DATA.rows.length;
+const ACCOUNTS = DATA.rows.length;
+const SETUP = ACCOUNTS + 1;
 const HELP = SETUP + 1;
 const MODEL_KEYS = ['claude:opus', 'claude:sonnet', 'claude:haiku', 'claude:fable', 'agy:claude-opus-5-5', 'agy:gemini-pro-orchestrator'];
 
@@ -63,13 +65,15 @@ const flush = () => new Promise<void>((done) => setTimeout(done, 0));
 function setup() {
   const lists: ReturnType<typeof deferred<ModelSwitchMenuData>>[] = [];
   const conversations: { controller: ControllerId; reply: ReturnType<typeof deferred<ConversationMenuData>> }[] = [];
-  const switches: { controller: ControllerId; choice: SwitchLaunchChoice | undefined; claude: ClaudeLaunch | undefined; reply: ReturnType<typeof deferred<ModelSwitchResult>> }[] = [];
+  const switches: { controller: ControllerId; choice: SwitchLaunchChoice | undefined; claude: ClaudeLaunch | undefined; codex?: CodexLaunch; reply: ReturnType<typeof deferred<ModelSwitchResult>> }[] = [];
   const refreshes: (boolean | undefined)[] = [];
+  const waits: (boolean | undefined)[] = [];
   const api: MenuApi = {
     listModelOptions: (options) => {
       const d = deferred<ModelSwitchMenuData>();
       lists.push(d);
       refreshes.push(options?.refresh);
+      waits.push(options?.waitCodex);
       return d.promise;
     },
     listConversations: (controller) => {
@@ -77,19 +81,20 @@ function setup() {
       conversations.push({ controller, reply });
       return reply.promise;
     },
-    switchController: (controller, choice, claude) => {
+    switchController: (controller, choice, claude, codex) => {
       const reply = deferred<ModelSwitchResult>();
-      switches.push({ controller, choice, claude, reply });
+      switches.push({ controller, choice, claude, ...(codex === undefined ? {} : { codex }), reply });
       return reply.promise;
     },
   };
   const shown: MenuState[] = [];
   const helps: number[] = [];
   const setups: number[] = [];
-  const menu = new ModelSwitchMenu(api, (state) => shown.push(state), () => helps.push(shown.length), () => setups.push(shown.length));
+  const accounts: number[] = [];
+  const menu = new ModelSwitchMenu(api, (state) => shown.push(state), () => helps.push(shown.length), () => setups.push(shown.length), () => accounts.push(shown.length));
   const press = (k: string, extra?: Partial<KeyInput>) => menu.handleKey(key(k, extra));
   const dump = () => menu.dump();
-  return { menu, lists, refreshes, conversations, switches, shown, helps, setups, press, dump };
+  return { menu, lists, refreshes, waits, conversations, switches, shown, helps, setups, accounts, press, dump };
 }
 
 /** Opens the menu and lets the list arrive. */
@@ -191,6 +196,7 @@ describe('ModelSwitchMenu: the model step', () => {
       selectedRow: null,
       busy: false,
       error: null,
+      accountsSelected: false,
       setupSelected: false,
       helpSelected: false,
     });
@@ -220,18 +226,20 @@ describe('ModelSwitchMenu: the model step', () => {
     expect(t.dump()).toMatchObject({ open: true, step: 'model', models: [], selectedModel: null, selectedController: null, busy: false });
   });
 
-  it('moves the cursor with wrap-around, through 「一鍵設定」 and 「使用說明」 below the models, and Escape closes it', async () => {
+  it('moves the cursor with wrap-around, through 「新增模型」, 「一鍵設定」 and 「使用說明」 below the models, and Escape closes it', async () => {
     const t = await opened();
     t.press('ArrowDown');
     expect(t.dump()).toMatchObject({ selectedIndex: 5, selectedModel: 'agy:gemini-pro-orchestrator', selectedEffort: null, selectedController: 'agy:gemini-pro-orchestrator' });
+    t.press('ArrowDown');
+    expect(t.dump()).toMatchObject({ selectedIndex: ACCOUNTS, selectedModel: null, selectedController: null, accountsSelected: true, setupSelected: false, helpSelected: false });
     t.press('ArrowDown');
     expect(t.dump()).toMatchObject({ selectedIndex: SETUP, selectedModel: null, selectedController: null, selectedClaude: null, setupSelected: true, helpSelected: false });
     t.press('ArrowDown');
     expect(t.dump()).toMatchObject({ selectedIndex: HELP, selectedModel: null, selectedController: null, selectedClaude: null, setupSelected: false, helpSelected: true });
     t.press('ArrowDown');
     expect(t.dump()).toMatchObject({ selectedIndex: 0, selectedModel: 'claude:opus', selectedEffort: 'medium', selectedController: 'claude', selectedClaude: { model: 'opus', effort: 'medium' }, helpSelected: false });
-    times(t, 'ArrowUp', 3);
-    expect(t.dump()).toMatchObject({ selectedIndex: 5, setupSelected: false, helpSelected: false });
+    times(t, 'ArrowUp', 4);
+    expect(t.dump()).toMatchObject({ selectedIndex: 5, accountsSelected: false, setupSelected: false, helpSelected: false });
     t.press('Escape');
     expect(t.menu.isOpen).toBe(false);
     expect(t.dump()).toMatchObject({ open: false, busy: false, error: null });
@@ -268,9 +276,21 @@ describe('ModelSwitchMenu: the model step', () => {
     expect(t.dump()).toMatchObject({ open: true, step: 'conversation', selectedController: 'claude', rows: [], selectedRow: null, busy: false });
   });
 
-  it('Enter on 「一鍵設定」 closes the menu, then hands over to the setup window once; it lists no conversation', async () => {
+  it('Enter on 「新增模型」 closes the menu, then hands over to the accounts window once (第 4 點); it lists no conversation', async () => {
     const t = await opened();
     times(t, 'ArrowDown', 2);
+    t.press('Enter');
+    expect(t.menu.isOpen).toBe(false);
+    expect(t.accounts).toEqual([t.shown.length]);
+    expect(t.setups).toEqual([]);
+    expect(t.helps).toEqual([]);
+    expect(t.conversations).toEqual([]);
+    expect(t.dump()).toMatchObject({ open: false, accountsSelected: false });
+  });
+
+  it('Enter on 「一鍵設定」 closes the menu, then hands over to the setup window once; it lists no conversation', async () => {
+    const t = await opened();
+    times(t, 'ArrowDown', 3);
     t.press('Enter');
     expect(t.menu.isOpen).toBe(false);
     expect(t.setups).toEqual([t.shown.length]);
@@ -281,7 +301,7 @@ describe('ModelSwitchMenu: the model step', () => {
 
   it('Enter on 「使用說明」 closes the menu, then hands over to the manual once; it lists no conversation', async () => {
     const t = await opened();
-    times(t, 'ArrowDown', 3);
+    times(t, 'ArrowDown', 4);
     expect(t.helps).toEqual([]);
     t.press('Enter');
     expect(t.menu.isOpen).toBe(false);
@@ -298,16 +318,17 @@ describe('ModelSwitchMenu: the model step', () => {
     const t = await opened();
     t.press('Enter');
     t.press('Escape');
-    times(t, 'ArrowDown', 3);
+    times(t, 'ArrowDown', 4);
     t.press('Escape');
     t.menu.open();
     t.lists[1].resolve(DATA);
     await flush();
-    times(t, 'ArrowDown', 2);
+    times(t, 'ArrowDown', 3);
     t.press('m');
     expect(t.menu.isOpen).toBe(false);
     expect(t.helps).toEqual([]);
     expect(t.setups).toEqual([]);
+    expect(t.accounts).toEqual([]);
   });
 
   it('hands every change to its view', async () => {
@@ -348,7 +369,7 @@ describe('ModelSwitchMenu: the effort (12/9 第 2 點)', () => {
     expect(t.dump()).toMatchObject({ selectedModel: 'agy:claude-opus-5-5', selectedEffort: 'low' });
   });
 
-  it('←→ does nothing on a model without efforts or on 「一鍵設定」', async () => {
+  it('←→ does nothing on a model without efforts or on 「新增模型」', async () => {
     const t = await opened();
     t.press('ArrowDown');
     const shown = t.shown.length;
@@ -358,7 +379,7 @@ describe('ModelSwitchMenu: the effort (12/9 第 2 點)', () => {
     t.press('ArrowRight');
     t.press('ArrowLeft');
     expect(t.shown).toHaveLength(shown + 1);
-    expect(t.dump()).toMatchObject({ setupSelected: true });
+    expect(t.dump()).toMatchObject({ accountsSelected: true });
   });
 
   it('Claude Code starts with the row\'s model and effort; agy with the effort\'s own model id', async () => {
@@ -514,7 +535,7 @@ describe('ModelSwitchMenu: the conversation step (12/8)', () => {
   });
 
   it('with only Claude Code listed, the menu still switches', async () => {
-    const t = await atConversations(CLAUDE_ROWS, menuData([], { controller: 'claude', claude: null }, { modelsSource: 'unavailable', warning: 'agy models unavailable' }));
+    const t = await atConversations(CLAUDE_ROWS, menuData([], { controller: 'claude', claude: null, codex: null }, { modelsSource: 'unavailable', warning: 'agy models unavailable' }));
     t.press('Enter');
     expect(t.switches.map((s) => [s.controller, s.choice, s.claude])).toEqual([['claude', { kind: 'resume', id: CLAUDE_ID }, { model: 'opus', effort: 'medium' }]]);
   });
@@ -538,6 +559,7 @@ describe('menuLines', () => {
       { role: 'option', text: `  ${name('Claude Code · Fable')}    Medium` },
       { role: 'option', text: `  ${name('agy · Claude Opus 5.5')}    High    （目前）` },
       { role: 'option', text: '  agy · Orchestrator (Carbon)' },
+      { role: 'option', text: '  新增模型（登入 Claude、Gemini、ChatGPT、Grok）' },
       { role: 'option', text: '  一鍵設定' },
       { role: 'option', text: '  使用說明' },
       { role: 'hint', text: '↑↓ 選擇 · ←→ 強度 · Enter 下一步 · Esc 關閉' },
@@ -552,7 +574,7 @@ describe('menuLines', () => {
     expect(at(5, 0)).toBe('▶ agy · Orchestrator (Carbon)');
   });
 
-  it('marks 「使用說明」 or 「一鍵設定」 under the cursor and says Enter opens it', () => {
+  it('marks 「使用說明」, 「一鍵設定」 or 「新增模型」 under the cursor and says Enter opens it', () => {
     const lines = menuLines(ready({ index: HELP }));
     expect(lines.slice(-2)).toEqual([
       { role: 'selected', text: '▶ 使用說明' },
@@ -563,6 +585,12 @@ describe('menuLines', () => {
       { role: 'selected', text: '▶ 一鍵設定' },
       { role: 'option', text: '  使用說明' },
       { role: 'hint', text: '↑↓ 選擇 · Enter 打開一鍵設定 · Esc 關閉' },
+    ]);
+    expect(menuLines(ready({ index: ACCOUNTS })).slice(-4)).toEqual([
+      { role: 'selected', text: '▶ 新增模型（登入 Claude、Gemini、ChatGPT、Grok）' },
+      { role: 'option', text: '  一鍵設定' },
+      { role: 'option', text: '  使用說明' },
+      { role: 'hint', text: '↑↓ 選擇 · Enter 打開模型帳號 · Esc 關閉' },
     ]);
   });
 
@@ -612,13 +640,13 @@ describe('menuLines', () => {
 });
 
 describe('the model step scrolls when its rows do not fit (12/9 第 2 點 review)', () => {
-  /** Seven agy groups and an Orchestrator: with Claude Code's four, 「一鍵設定」 and 「使用說明」, 14 rows, three more than fit. */
+  /** Seven agy groups and an Orchestrator: with Claude Code's four, 「新增模型」, 「一鍵設定」 and 「使用說明」, 15 rows, four more than fit. */
   const MANY: AgyModelEntry[] = [
     ...['claude-opus-5-5', 'claude-sonnet-5-5', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-5-neon', 'gemini-5-carbon'].map((base) => ({ id: `${base}-high`, name: `${base} (High)` })),
     { id: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)' },
   ];
   const data = menuData(MANY);
-  const count = data.rows.length + 2;
+  const count = data.rows.length + 3;
   const at = (index: number): MenuState => ({ kind: 'ready', data, index, efforts: data.rows.map((r) => r.start), error: null });
   const shown = (index: number) => menuLines(at(index)).filter((l) => l.role === 'option' || l.role === 'selected').map((l) => l.text);
   const more = (index: number) => menuLines(at(index)).filter((l) => l.text.startsWith('▲') || l.text.startsWith('▼')).map((l) => l.text);
@@ -636,15 +664,15 @@ describe('the model step scrolls when its rows do not fit (12/9 第 2 點 review
   });
 
   it('shows at most MENU_VISIBLE_ROWS rows with the cursor always among them, and says how many are above and below', () => {
-    expect(count).toBe(MENU_VISIBLE_ROWS + 3);
+    expect(count).toBe(MENU_VISIBLE_ROWS + 4);
     for (let i = 0; i < count; i++) {
       const rows = shown(i);
       expect(rows).toHaveLength(MENU_VISIBLE_ROWS);
       expect(rows.filter((t) => t.startsWith('▶'))).toHaveLength(1);
     }
-    expect(more(0)).toEqual(['▼ 下面還有 3 個']);
+    expect(more(0)).toEqual(['▼ 下面還有 4 個']);
     expect(shown(0)[0]).toMatch(/Claude Code · Opus/);
-    expect(more(count - 1)).toEqual(['▲ 上面還有 3 個']);
+    expect(more(count - 1)).toEqual(['▲ 上面還有 4 個']);
     expect(shown(count - 1).at(-1)).toBe('▶ 使用說明');
   });
 
@@ -654,7 +682,7 @@ describe('the model step scrolls when its rows do not fit (12/9 第 2 點 review
 });
 
 describe('the cursor when main prefers agy Opus (M5)', () => {
-  const ON_CLAUDE: CurrentModel = { controller: 'claude', claude: null };
+  const ON_CLAUDE: CurrentModel = { controller: 'claude', claude: null, codex: null };
   const out = menuData(AGY, ON_CLAUDE, { preferAgyOpus: true });
 
   it('starts on agy Opus at High, and switches only after its conversation is picked', async () => {
@@ -688,5 +716,72 @@ describe('the cursor when main prefers agy Opus (M5)', () => {
     t.lists[1].resolve(out);
     await flush();
     expect(t.dump()).toMatchObject({ selectedController: 'agy:claude-opus-5-5-high' });
+  });
+});
+
+describe('Codex in the menu (12/9 第 4 點)', () => {
+  const CODEX_ROWS: ConversationMenuData = {
+    controller: 'codex',
+    rows: [
+      { key: 'new', choice: { kind: 'new' }, label: '開新對話（讀 STATE.md）' },
+      { key: 'resume-picker', choice: { kind: 'resume-picker' }, label: '從 Codex 的對話清單挑…' },
+    ],
+    warning: null,
+  };
+  const withCodex = (login: 'logged_in' | 'logged_out' | 'unknown') => menuData(AGY, ON_AGY_OPUS, { rows: buildModelRows(AGY, ON_AGY_OPUS, { installed: true, login }) });
+  const CODEX = 4;
+
+  it('switches to Codex at the effort ←→ picked, and passes no Claude Code launch', async () => {
+    const t = await opened(withCodex('logged_in'));
+    t.press('ArrowUp');
+    expect(t.dump()).toMatchObject({ selectedIndex: CODEX, selectedModel: 'codex', selectedEffort: 'medium', selectedController: 'codex' });
+    t.press('ArrowRight');
+    t.press('Enter');
+    expect(t.conversations.map((c) => c.controller)).toEqual(['codex']);
+    t.conversations[0].reply.resolve(CODEX_ROWS);
+    await flush();
+    t.press('ArrowDown');
+    t.press('Enter');
+    expect(t.switches.map(({ controller, choice, claude, codex }) => ({ controller, choice, claude, codex }))).toEqual([
+      { controller: 'codex', choice: { kind: 'resume-picker' }, claude: undefined, codex: { effort: 'high' } },
+    ]);
+  });
+
+  it('a logged-out Codex row says so, and Enter shows how to log in instead of asking for conversations', async () => {
+    const t = await opened(withCodex('logged_out'));
+    t.press('ArrowUp');
+    expect(menuLines(t.shown.at(-1)!).find((l) => l.role === 'selected')!.text).toContain('（未登入）');
+    t.press('Enter');
+    expect(t.conversations).toEqual([]);
+    expect(t.dump()).toMatchObject({ open: true, step: 'model', error: CODEX_LOGIN_FIRST });
+  });
+
+  it('shows at once while main checks a logged-out Codex again, then takes its answer in place (第 2 輪第 3 點)', async () => {
+    const t = await opened({ ...withCodex('logged_out'), codexChecking: true });
+    expect(t.waits).toEqual([undefined, true]);
+    t.press('ArrowUp');
+    t.press('ArrowRight');
+    expect(t.dump()).toMatchObject({ selectedModel: 'codex', selectedEffort: 'high' });
+    t.lists[1].resolve(withCodex('logged_in'));
+    await flush();
+    expect(t.dump()).toMatchObject({ selectedModel: 'codex', selectedEffort: 'high' });
+    expect(menuLines(t.shown.at(-1)!).find((l) => l.role === 'selected')!.text).not.toContain('（未登入）');
+    t.press('Enter');
+    expect(t.conversations.map((c) => c.controller)).toEqual(['codex']);
+  });
+
+  it('asks for no check when main started none, and drops one that answers after the menu closed', async () => {
+    expect((await opened(withCodex('logged_out'))).waits).toEqual([undefined]);
+    const t = await opened({ ...withCodex('logged_out'), codexChecking: true });
+    t.press('Escape');
+    t.menu.open();
+    t.lists[2].resolve(withCodex('logged_out'));
+    await flush();
+    t.lists[1].resolve(withCodex('logged_in'));
+    await flush();
+    t.press('ArrowUp');
+    t.press('Enter');
+    expect(t.conversations).toEqual([]);
+    expect(t.dump()).toMatchObject({ error: CODEX_LOGIN_FIRST });
   });
 });

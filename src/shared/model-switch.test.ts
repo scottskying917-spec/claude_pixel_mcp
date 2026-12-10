@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
+  CODEX_LOGIN_FIRST,
   HANDOFF_PROMPT,
   agyModelOf,
   buildModelRows,
@@ -9,8 +10,10 @@ import {
   prefersAgyOpus,
   parseAgyModels,
   parseClaudeLaunch,
+  parseCodexLaunch,
   parseControllerId,
   validateControllerSelection,
+  type CurrentModel,
 } from './model-switch.ts';
 
 const FIXTURE = readFileSync(new URL('../../fixtures/demo-data/agy-models.txt', import.meta.url), 'utf8');
@@ -30,7 +33,7 @@ const ROW_KEYS = [
   'agy:gemini-pro-orchestrator',
   'agy:gemini-pro-orchestrator-argon',
 ];
-const ON_CLAUDE = { controller: 'claude', claude: null } as const;
+const ON_CLAUDE = { controller: 'claude', claude: null, codex: null } as const;
 const entries = (ids: string[]) => ids.map((id) => ({ id, name: id }));
 
 describe('HANDOFF_PROMPT', () => {
@@ -157,18 +160,18 @@ describe('buildModelRows (12/9 第 2 點)', () => {
 
   it('gives each Claude Code row every effort, each starting Claude Code with its alias and that effort', () => {
     expect(row('claude:sonnet').efforts).toEqual(
-      (['low', 'medium', 'high', 'xhigh', 'max'] as const).map((effort) => ({ effort, controller: 'claude', claude: { model: 'sonnet', effort } })),
+      (['low', 'medium', 'high', 'xhigh', 'max'] as const).map((effort) => ({ effort, controller: 'claude', claude: { model: 'sonnet', effort }, codex: null })),
     );
   });
 
   it('orders an agy row\'s efforts lowest first whatever agy\'s order, each its own model id', () => {
     expect(row('agy:gemini-4-neon').efforts).toEqual(
-      (['low', 'medium', 'high', 'xhigh'] as const).map((effort) => ({ effort, controller: `agy:gemini-4-neon-${effort}`, claude: null })),
+      (['low', 'medium', 'high', 'xhigh'] as const).map((effort) => ({ effort, controller: `agy:gemini-4-neon-${effort}`, claude: null, codex: null })),
     );
   });
 
   it('gives a model listed without an effort (an Orchestrator) a row of its own with nothing to choose', () => {
-    expect(row('agy:gemini-pro-orchestrator')).toMatchObject({ efforts: [{ effort: null, controller: 'agy:gemini-pro-orchestrator', claude: null }], start: 0 });
+    expect(row('agy:gemini-pro-orchestrator')).toMatchObject({ efforts: [{ effort: null, controller: 'agy:gemini-pro-orchestrator', claude: null, codex: null }], start: 0 });
   });
 
   it('starts Claude Code rows on Medium (its own default) and agy rows on High, or their first effort without one', () => {
@@ -178,13 +181,13 @@ describe('buildModelRows (12/9 第 2 點)', () => {
   });
 
   it('marks the current model and starts it on its current effort', () => {
-    const onNeon = buildModelRows(parseAgyModels(FIXTURE), { controller: 'agy:gemini-4-neon-xhigh', claude: { model: 'haiku', effort: 'max' } });
+    const onNeon = buildModelRows(parseAgyModels(FIXTURE), { controller: 'agy:gemini-4-neon-xhigh', claude: { model: 'haiku', effort: 'max' }, codex: null });
     expect(onNeon.filter((r) => r.current).map((r) => r.key)).toEqual(['agy:gemini-4-neon']);
     const neon = onNeon.find((r) => r.key === 'agy:gemini-4-neon')!;
     expect(neon.efforts[neon.start].effort).toBe('xhigh');
     // Claude Code's saved launch counts only while Claude Code is the controller.
     expect(onNeon.find((r) => r.key === 'claude:haiku')).toMatchObject({ current: false, start: 1 });
-    const onHaiku = buildModelRows(parseAgyModels(FIXTURE), { controller: 'claude', claude: { model: 'haiku', effort: 'max' } });
+    const onHaiku = buildModelRows(parseAgyModels(FIXTURE), { controller: 'claude', claude: { model: 'haiku', effort: 'max' }, codex: null });
     expect(onHaiku.filter((r) => r.current).map((r) => r.key)).toEqual(['claude:haiku']);
     expect(onHaiku.find((r) => r.key === 'claude:haiku')!.start).toBe(4);
   });
@@ -195,7 +198,7 @@ describe('buildModelRows (12/9 第 2 點)', () => {
   });
 
   it('marks no row current when the controller is a model agy no longer lists', () => {
-    expect(buildModelRows(parseAgyModels(FIXTURE), { controller: 'agy:gemini-9-gone-high', claude: null }).some((r) => r.current)).toBe(false);
+    expect(buildModelRows(parseAgyModels(FIXTURE), { controller: 'agy:gemini-9-gone-high', claude: null, codex: null }).some((r) => r.current)).toBe(false);
   });
 
   it('groups only real effort suffixes, keeps a lone effort as a row of one, and keeps agy\'s order within each part', () => {
@@ -302,5 +305,38 @@ describe('prefersAgyOpus (M5)', () => {
     expect(prefersAgyOpus({ controller: 'claude', creatures: [opus('exhausted'), sonnet] })).toBe(true);
     expect(prefersAgyOpus({ controller: 'agy:claude-opus-5-5-high', creatures: [opus('exhausted')] })).toBe(false);
     for (const status of ['ok', 'low', 'unknown'] as const) expect(prefersAgyOpus({ controller: 'claude', creatures: [opus(status), sonnet] })).toBe(false);
+  });
+});
+
+describe('the Codex row (12/9 第 4 點)', () => {
+  const codexRows = (current = { controller: 'claude', claude: null, codex: null } as CurrentModel, login: 'logged_in' | 'logged_out' | 'unknown' = 'logged_in') =>
+    buildModelRows(parseAgyModels(FIXTURE), current, { installed: true, login });
+
+  it('is missing until Codex is installed, then sits right after Claude Code\'s rows', () => {
+    expect(buildModelRows(parseAgyModels(FIXTURE), { controller: 'claude', claude: null, codex: null }).some((r) => r.key === 'codex')).toBe(false);
+    expect(codexRows().map((r) => r.key).indexOf('codex')).toBe(4);
+  });
+
+  it('offers Low to XHigh on Codex\'s own default model, starting on Medium, or the effort it last started with', () => {
+    const row = codexRows().find((r) => r.key === 'codex')!;
+    expect(row.efforts).toEqual((['low', 'medium', 'high', 'xhigh'] as const).map((effort) => ({ effort, controller: 'codex', claude: null, codex: { effort } })));
+    expect(row.efforts[row.start].effort).toBe('medium');
+    const again = codexRows({ controller: 'codex', claude: null, codex: { effort: 'xhigh' } }).find((r) => r.key === 'codex')!;
+    expect(again).toMatchObject({ current: true, label: 'ChatGPT · Codex（預設模型）', blocked: null });
+    expect(again.efforts[again.start].effort).toBe('xhigh');
+  });
+
+  it('says it is logged out, and blocks Enter with how to log in, only when the last check said so', () => {
+    expect(codexRows(undefined, 'logged_out').find((r) => r.key === 'codex')).toMatchObject({ label: 'ChatGPT · Codex（預設模型）（未登入）', blocked: CODEX_LOGIN_FIRST });
+    expect(codexRows(undefined, 'unknown').find((r) => r.key === 'codex')!.blocked).toBeNull();
+    expect(codexRows().filter((r) => r.blocked !== null)).toEqual([]);
+  });
+
+  it('parseCodexLaunch and parseControllerId take only the whitelist', () => {
+    expect(parseCodexLaunch({ effort: 'high' })).toEqual({ effort: 'high' });
+    expect(parseCodexLaunch({ effort: 'high', model: 'gpt' })).toEqual({ effort: 'high' });
+    for (const raw of [{ effort: 'max' }, { effort: 'high; calc' }, 'high', null]) expect(parseCodexLaunch(raw)).toBeNull();
+    expect(parseControllerId('codex')).toBe('codex');
+    expect(parseControllerId('codex ')).toBeNull();
   });
 });

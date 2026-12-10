@@ -1,12 +1,13 @@
 import { listPackage } from '@electron/asar';
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { postToolUse } from '../fixtures/hook-payloads.ts';
 import { HOOK_EVENTS, packagedAgyHookSnippet, packagedHookSnippet } from '../src/shared/hook-snippet.ts';
 import { findWindowsTerminal, switchTerminalCommand } from '../src/shared/launcher.ts';
+import { linkExists, terminalPrograms } from '../src/shared/system-exe.ts';
 import { findGitBash, statuslineCommand } from '../src/shared/statusline.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -23,15 +24,6 @@ let record: string;
 let env: Record<string, string>;
 let app: ElectronApplication | undefined;
 let page: Page;
-
-const linkExists = (path: string) => {
-  try {
-    lstatSync(path);
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 test.beforeAll(() => {
   if (!existsSync(EXE)) throw new Error('release/win-unpacked is missing: run `npm run e2e:packaged`, which packs first');
@@ -132,7 +124,7 @@ test('M6 with no mode flag the packaged app launches: Claude Code in the project
 
   await test.step('the launch opened Claude Code in the project through the fake terminal', async () => {
     await expect.poll(() => existsSync(record)).toBe(true);
-    const plan = { ...switchTerminalCommand({ projectDir: project, wtPath: findWindowsTerminal(process.env, linkExists), controller: 'claude' }), cwd: project };
+    const plan = { ...switchTerminalCommand({ system: terminalPrograms(), projectDir: project, wtPath: findWindowsTerminal(process.env, linkExists), controller: 'claude' }), cwd: project };
     expect(JSON.parse(readFileSync(record, 'utf8'))).toEqual({ plan, cwd: project });
     expect(JSON.parse(readFileSync(join(dataDir, 'electron-user-data', 'launcher.json'), 'utf8'))).toEqual({ lastProject: project });
   });

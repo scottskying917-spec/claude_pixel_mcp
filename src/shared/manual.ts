@@ -5,7 +5,7 @@
  */
 import type { Look } from './types.ts';
 
-export const MANUAL_CHAPTER_IDS = ['walking', 'objects', 'creatures', 'find-me', 'workflow-board', 'setup', 'faq'] as const;
+export const MANUAL_CHAPTER_IDS = ['walking', 'objects', 'creatures', 'find-me', 'workflow-board', 'setup', 'accounts', 'faq'] as const;
 export type ManualChapterId = (typeof MANUAL_CHAPTER_IDS)[number];
 
 export interface ManualChapter {
@@ -22,7 +22,7 @@ const text = (title: string, summary: string, ...body: string[]): Text => ({ tit
 
 /** Every chapter in reading order. `nameOf` gives a look's creature name from the manifest. */
 export function manualChapters(nameOf: (look: Look) => string): ManualChapter[] {
-  const [opus, neon, hydrogen, grok, sonnet, haiku, fable, carbon] = (['opus', 'neon', 'hydrogen', 'grok', 'sonnet', 'haiku', 'fable', 'carbon'] as const).map(nameOf);
+  const [opus, neon, hydrogen, grok, sonnet, haiku, fable, carbon, codex] = (['opus', 'neon', 'hydrogen', 'grok', 'sonnet', 'haiku', 'fable', 'carbon', 'codex'] as const).map(nameOf);
   const chapters: Record<ManualChapterId, Text> = {
     walking: text(
       '怎麼走路',
@@ -31,7 +31,7 @@ export function manualChapters(nameOf: (look: Look) => string): ManualChapter[] 
       '',
       '・方向鍵：走一格；按住不放就一直走。撞到牆、桌子或坐著的角色會停下來。',
       '・滑鼠左鍵點地板：角色會一格一格走過去。',
-      '・點一樣東西（終端機、檔案圖示、檔案櫃、白板、禮物箱）：走到它旁邊，再打開它。',
+      '・點一樣東西（終端機、控制台、檔案圖示、檔案櫃、白板、禮物箱）：走到它旁邊，再打開它。',
       '・點一隻角色或它的桌子：走到它面前，看到它的資訊卡。',
       '・走到一半按方向鍵，就改用鍵盤走；再點別的地方，就改去那裡。走不到的地方點了沒有反應。',
       '・站在東西旁邊按 Enter 或空白鍵，也能打開它。',
@@ -42,7 +42,9 @@ export function manualChapters(nameOf: (look: Look) => string): ManualChapter[] 
     objects: text(
       '辦公室裡的東西',
       '每樣東西在哪裡、能做什麼',
-      '・終端機（下方門口右邊地上的小電腦）：打開「切換主控」選單。每個模型一列：先是 Claude Code 的 Opus、Sonnet、Haiku、Fable，接著是 agy 列出的所有模型。↑↓ 選模型，←→ 選強度（Low 到 Max；Claude Code 從 Medium 開始，agy 從 High 開始，目前的主控從它現在的強度開始）。選單上顯示的模型和強度就是會用的：Claude Code 也一樣，會蓋過它自己設定的預設。按 Enter 之後再選要接哪個對話，辦公室會開一個新的終端機接手。在終端機旁按 Enter 或點終端機，會重新問一次 agy 有哪些模型；在哪裡都可以按 M 打開這個選單，5 分鐘內問過就用那份清單。模型多時清單會跟著游標捲動。選單最下面的「使用說明」會打開這份說明。',
+      '・終端機（下方門口右邊地上的小電腦）：打開「切換主控」選單。每個模型一列：先是 Claude Code 的 Opus、Sonnet、Haiku、Fable，裝了 Codex 時接著是 ChatGPT（Codex），再來是 agy 列出的所有模型。↑↓ 選模型，←→ 選強度（Low 到 Max；Claude Code 從 Medium 開始，agy 從 High 開始，目前的主控從它現在的強度開始）。選單上顯示的模型和強度就是會用的：Claude Code 也一樣，會蓋過它自己設定的預設。按 Enter 之後再選要接哪個對話，辦公室會開一個新的終端機接手。在終端機旁按 Enter 或點終端機，會重新問一次 agy 有哪些模型；在哪裡都可以按 M 打開這個選單，5 分鐘內問過就用那份清單。模型多時清單會跟著游標捲動。選單最下面的「新增模型」打開「模型帳號」視窗（見「登入模型」），「一鍵設定」打開一鍵設定，「使用說明」打開這份說明。',
+      '',
+      '・控制台（下方右邊地上像遊戲機台的那台）：打開「模型帳號」視窗，登入 Claude、Gemini（agy）、ChatGPT（Codex）、Grok。見「登入模型」。',
       '',
       '・檔案圖示（右上角黃色的那格）：打開「AI 找我」紀錄，看誰來找過你。',
       '',
@@ -65,15 +67,16 @@ export function manualChapters(nameOf: (look: Look) => string): ManualChapter[] 
       `・Claude 是貓頭鷹：${opus}（Opus，橘色）、${sonnet}（Sonnet，薄荷綠）、${haiku}（Haiku，萊姆綠）、${fable}（Fable，寶藍）。`,
       `・Gemini 是蛇：${neon}（Neon，紅色）、${hydrogen}（Hydrogen，冰藍）、${carbon}（Carbon，黑色帶橘色的肚子和尾巴）。`,
       `・Grok 是 ${grok}（Grok，紫色）。`,
+      `・ChatGPT 是貓：${codex}（Codex，銀白色，戴綠色項圈）。`,
       '',
       '桌子從左到右，每張桌子算一個模型的工作和額度：',
-      `・主控桌（一開始是 ${opus}）：Claude Code 的主控。它的樣子是你從切換選單最後選的 Claude Code 模型（沒選過就是 ${opus}）；主控換成 agy 的模型時，換成那個模型的樣子（Gemini 是蛇），額度也改看 agy 的，額度條左邊會出現 AGY 小標。`,
+      `・主控桌（一開始是 ${opus}）：Claude Code 的主控。它的樣子是你從切換選單最後選的 Claude Code 模型（沒選過就是 ${opus}）；主控換成 agy 的模型時，換成那個模型的樣子（Gemini 是蛇），額度也改看 agy 的，額度條左邊會出現 AGY 小標。主控換成 Codex 時變成 ${codex}，額度改看 Codex 的，額度條左邊出現 GPT 小標；辦公室還沒接上 Codex 的 hook，所以看不到 Codex 在做什麼。`,
       `・${neon} 的桌子：Gemini 4 Neon。Claude 用 agy -p 交辦的工作算在它身上；接上 agy 的 hook（見「第一次設定」）之後，你自己開的 agy 也算在它身上（用 Hydrogen 模型的算在 ${hydrogen}）。用 Carbon 模型的工作也坐這張桌子，做的時候變成 ${carbon} 的樣子，做完變回 ${neon}。從切換主控選單開的 agy 是主控，算在主控桌。`,
       `・${hydrogen} 的桌子：Gemini Hydrogen（agy）。它和 ${neon} 共用 agy 的額度，所以顏色會一起變。`,
       `・${grok} 的桌子：Grok。Claude 用 grok -p 交辦的工作算在它身上。`,
       `・${sonnet} 的桌子：Sonnet。每個子代理也是一隻自己的角色，樣子照它真正用的模型（Fable 的子代理是 ${fable}、Haiku 的是 ${haiku}，還不知道模型時先當 ${sonnet}）：從門口進來坐客座，做完會來跟你說「做完了！」，再從門口離開。子代理都算 Sonnet 的額度。`,
       '',
-      `桌子下面的小字：這張桌子在目前的分工裡負責哪些席位（分析、審查、高風險、Google、X、讀檔），照分工板寫入的分工；沒寫過或停用時照標準分工。主控桌開頭寫「主控」；子代理的席位寫在 ${sonnet} 的桌子下，括號裡是用的模型，例如「審查(Sonnet)」。寫不下時最多兩行，後面用「…」。分工板一寫入、停用或改回標準分工，小字就跟著變。`,
+      `桌子下面的小字：這張桌子在目前的分工裡負責哪些席位（分析、審查、高風險、Google、X、讀檔），照分工板寫入的分工；沒寫過或停用時照標準分工。主控桌開頭寫「主控」；子代理的席位寫在 ${sonnet} 的桌子下，括號裡是用的模型，例如「審查(Sonnet)」；交給 Codex 的席位也寫在那裡，另起一行，例如「Codex：審查」。寫不下時最多兩行，後面用「…」。分工板一寫入、停用或改回標準分工，小字就跟著變。`,
       '',
       '額度：每張桌子上有一條額度條，顯示還剩多少。',
       '・綠色：額度還夠。',
@@ -116,7 +119,8 @@ export function manualChapters(nameOf: (look: Look) => string): ManualChapter[] 
       '・按 Esc 關閉；還沒寫入的變更會捨棄。',
       '・最下面的「停用」會刪掉這個檔案，之後回到照 CLAUDE.md 的分工。',
       `・某一組的每週額度用完或低於 10% 時，辦公室會記住它的重置時間，時間到了 ${neon}（Gemini）或 ${opus}（Claude）會走過來通知你。`,
-      '・主控是 agy 時，agy 不讀這份分工。',
+      '・主控是 agy 或 Codex 時，它們不讀這份分工。',
+      '・Codex 可以擔任分析、一般審查、高風險審查、大量讀檔（只讀，用 codex exec -s read-only）。Codex 沒安裝、或上次檢查是未登入時，選項會變灰並寫出原因，仍然可以選。Codex 的額度旁邊寫「Codex 每週 N%」。'
     ),
     setup: text(
       '第一次設定',
@@ -142,6 +146,25 @@ export function manualChapters(nameOf: (look: Look) => string): ManualChapter[] 
       '',
       'hook 記錄前會先遮掉金鑰、prompt 和你的家目錄路徑，也不記指令本身：agy -p 只留下 --model 寫的模型 id（例如 gemini-4-carbon-high），用來決定角色的樣子。辦公室沒開的時候，也不會擋住 Claude Code 或 agy。',
     ),
+    accounts: text(
+      '登入模型',
+      '控制台和「新增模型」：登入 Claude、Gemini、ChatGPT、Grok',
+      '有兩個地方可以打開「模型帳號」視窗：走到控制台（下方右邊像遊戲機台的那台）旁按 Enter 或點它，或按 M 打開切換選單，選「新增模型」。',
+      '',
+      '・視窗列出四家：Claude（Claude Code）、Gemini（agy）、ChatGPT（Codex）、Grok。每一列寫出有沒有安裝、有沒有登入；已登入的會寫出能用在哪裡。',
+      '・↑↓ 選擇，Enter 執行，Esc 關閉。',
+      '・未登入：按 Enter，確認後會開新的終端機跑官方的登入指令（claude auth login、agy、codex login、grok login），在終端機和瀏覽器完成登入。agy 沒有登入指令，第一次開 agy 時會要你登入。',
+      '・已登入：按 Enter 可以登出（確認後開終端機跑 claude auth logout、codex logout、grok logout）。agy 沒有登出指令。',
+      '・沒安裝：ChatGPT（Codex）按 Enter，確認後會開終端機跑 npm install -g @openai/codex（要先裝 Node.js）；其他三家照視窗寫的官方說明自己安裝。',
+      '・視窗開著時，每 5 秒重新檢查一次（不花額度）；登入成功，那一列就會變成「已登入」，並告訴你可以在 M 選單選它當主控。',
+      '・辦公室不會碰你的帳號密碼、權杖或憑證檔，也不會記錄 email 或組織名稱：只開官方指令、看有沒有登入。',
+      '',
+      `第一次用（還沒從切換選單選過主控）時，辦公室照順序找第一個已登入的：Claude Code、agy、Codex，把它當主控顯示。都沒登入就維持 Claude Code，請先在模型帳號視窗登入一個。`,
+      '',
+      `ChatGPT（Codex）當主控：安裝後，切換選單就會出現「ChatGPT · Codex（預設模型）」（沒登入時標「未登入」），←→ 選強度（Low、Medium、High、XHigh），Enter 之後選「開新對話（讀 STATE.md）」或「從 Codex 的對話清單挑…」，辦公室會開新的終端機跑 codex。主控桌會變成 ${codex}，額度改看 Codex 的。`,
+      '',
+      'Codex 的額度：Codex 沒有公開的額度說明，辦公室讀 ~/.codex/sessions 裡最新的紀錄。讀不到，或超過一天沒更新，就顯示灰色（不知道）。',
+    ),
     faq: text(
       '常見問題',
       '角色不動、變灰、按鍵沒反應…',
@@ -159,6 +182,9 @@ export function manualChapters(nameOf: (look: Look) => string): ManualChapter[] 
       '',
       '問：點了沒反應？',
       '答：有視窗開著時點擊沒有作用；點到牆，或走不到的地方，角色也不會動。',
+      '',
+      '問：模型帳號視窗一直寫「讀不到登入狀態」？',
+      '答：那一家的 CLI 沒有回答，或回答的格式辦公室看不懂。直接按 Enter 開終端機登入一次就好；登入後沒變的話，關掉視窗再開一次。',
       '',
       '問：辦公室會改我的設定嗎？',
       '答：辦公室不會自己去改。只有你在一鍵設定按兩次 Enter 確定時，才會改 ~/.claude/settings.json 和 ~/.gemini/config/hooks.json，改之前會先備份；只有你在分工板按 Enter 寫入時，才會寫 ~/.claude/rules/pixel-office-workflow.md，選「停用」會刪掉它。',

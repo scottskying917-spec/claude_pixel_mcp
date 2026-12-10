@@ -6,7 +6,7 @@ export const TILE_SIZE = 16;
 
 export type TileDef =
   | {
-      kind: 'wall' | 'floor' | 'door' | 'spawn' | 'desk' | 'pantry_counter' | 'pantry_floor' | 'cabinet' | 'file' | 'terminal' | 'update_box' | 'guest_seat' | 'waiting' | 'board';
+      kind: 'wall' | 'floor' | 'door' | 'spawn' | 'desk' | 'pantry_counter' | 'pantry_floor' | 'cabinet' | 'file' | 'terminal' | 'console' | 'update_box' | 'guest_seat' | 'waiting' | 'board';
       solid: boolean;
       color: number;
     }
@@ -31,6 +31,8 @@ export const TILES: Readonly<Record<string, TileDef>> = {
   C: { kind: 'cabinet', solid: true, color: 0x5d6470 },
   f: { kind: 'file', solid: true, color: 0xf2d16b },
   T: { kind: 'terminal', solid: true, color: 0x3b6e8c },
+  // The control panel (12/9 第 4 點), a console on the floor: the scene draws it; standing next to it opens the accounts window.
+  P: { kind: 'console', solid: true, color: 0x4a4458 },
   // The workflow board (M8 D9) on the wall, two tiles wide: the scene draws its picture over them.
   W: { kind: 'board', solid: true, color: 0xf4f1e8 },
   // Where the glowing box stands while a new version waits: plain floor to the eye and the feet until then.
@@ -44,7 +46,8 @@ export const TILES: Readonly<Record<string, TileDef>> = {
 
 /**
  * Pantry top left, the workflow board on the wall in the middle, file icon and cabinet top right, five desks with a seat behind each, three guest desks below them
- * with the waiting tiles beside, door at the bottom, the model switch terminal right of it and the update box left.
+ * with the waiting tiles beside, door at the bottom, the model switch terminal right of it and the update box left, and
+ * the control panel (第 4 點) further right on the bottom row, out of the doors' way.
  */
 export const OFFICE_ROWS: readonly string[] = [
   '####################',
@@ -59,7 +62,7 @@ export const OFFICE_ROWS: readonly string[] = [
   '#..................#',
   '#..................#',
   '#........@.........#',
-  '#......b....T......#',
+  '#......b....T...P..#',
   '#########dd#########',
 ];
 
@@ -69,6 +72,8 @@ export interface Office {
   seats: Readonly<Record<ModelId, Tile>>;
   /** Standing next to it opens the model switch menu. */
   terminal: Tile;
+  /** The control panel: standing next to it opens the accounts window (第 4 點). */
+  console: Tile;
   /** Where a new version shows as a glowing box; next to it, Enter or Space starts the update. */
   updateBox: Tile;
   /** Standing next to it opens the AI 找我 log. */
@@ -92,7 +97,7 @@ export class OfficeMapError extends Error {}
 export function parseOffice(rows: readonly string[]): Office {
   if (rows.length !== OFFICE_HEIGHT) throw new OfficeMapError(`expected ${OFFICE_HEIGHT} rows, got ${rows.length}`);
   /** The tiles a map must have exactly one of. */
-  const unique: Record<'spawn' | 'terminal' | 'update_box' | 'file', Tile[]> = { spawn: [], terminal: [], update_box: [], file: [] };
+  const unique: Record<'spawn' | 'terminal' | 'console' | 'update_box' | 'file', Tile[]> = { spawn: [], terminal: [], console: [], update_box: [], file: [] };
   /** The tiles a map lists, in reading order. */
   const lists: Record<'cabinet' | 'board' | 'guest_seat' | 'waiting' | 'door' | 'pantry_floor', Tile[]> = { cabinet: [], board: [], guest_seat: [], waiting: [], door: [], pantry_floor: [] };
   const seats: Partial<Record<ModelId, Tile>> = {};
@@ -122,6 +127,7 @@ export function parseOffice(rows: readonly string[]): Office {
     spawn: unique.spawn[0],
     seats: seats as Record<ModelId, Tile>,
     terminal: unique.terminal[0],
+    console: unique.console[0],
     updateBox: unique.update_box[0],
     file: unique.file[0],
     cabinet: lists.cabinet,

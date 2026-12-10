@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { parseAgyModels } from '../../shared/model-switch.ts';
+import { CODEX_LOGIN_FIRST, parseAgyModels, type CodexAccount } from '../../shared/model-switch.ts';
 import type { ClaudeLaunch, ControllerId, ConversationEntry, QuotaStatus, SwitchLaunchChoice } from '../../shared/types.ts';
 import type { ConversationList } from './agy-conversations-service.ts';
 import type { AgyModelsList } from './agy-models-service.ts';
@@ -26,11 +26,18 @@ let claudeList: ConversationList;
 let folders: Set<string>;
 /** The `refresh` of each `agyModels.load()`. */
 let refreshes: boolean[];
+/** What the office knows of Codex (第 4 點), and what a check run now would say (null: the same). */
+let codexAccount: CodexAccount;
+let codexNow: CodexAccount | null;
+let codexChecks: number;
 
 beforeEach(() => {
   effects = [];
   controller = 'claude';
   opusStatus = 'ok';
+  codexAccount = { installed: false, login: 'unknown' };
+  codexNow = null;
+  codexChecks = 0;
   const list: AgyModelsList = { all: FIXTURE_MODELS, source: 'fixture', warning: null };
   let loaded = false;
   refreshes = [];
@@ -47,9 +54,12 @@ beforeEach(() => {
     claudeConversations: { load: (dir) => (effects.push(`list claude in ${dir}`), claudeList) },
     isDirectory: (path) => folders.has(path),
     knownProject: () => PROJECT,
-    openTerminal: async (next, dir, launch, claude) => (effects.push(`open ${next}${claudeText(claude)} in ${dir}${launchText(launch)}`), true),
+    openTerminal: async (next, dir, launch, claude, codex) => (effects.push(`open ${next}${claudeText(claude)}${codex === null ? '' : ` -c ${codex.effort}`} in ${dir}${launchText(launch)}`), true),
     savedClaude: null,
-    persist: (next) => void effects.push(`persist ${next.controller}${claudeText(next.claude)}`),
+    savedCodex: null,
+    codexAccount: () => codexAccount,
+    checkCodex: async () => (codexChecks++, (codexAccount = codexNow ?? codexAccount)),
+    persist: (next) => void effects.push(`persist ${next.controller}${claudeText(next.claude)}${next.codex === null ? '' : ` -c ${next.codex.effort}`}`),
     store: { snapshot: () => ({ controller, creatures: [{ instanceId: 'model:opus', quota: { status: opusStatus } }] }), setController: (next) => void effects.push(`set ${(controller = next)}`) },
   };
 });
@@ -351,5 +361,97 @@ describe('what a resume may use (Neon review 12/8)', () => {
     deps.agyModels.load = load;
     expect(await modelSwitch.select(AGY_OPUS, resume(1))).toEqual({ ok: false, error: expect.any(String) });
     expect(await modelSwitch.select(AGY_SONNET, resume(1))).toEqual({ ok: true, controller: AGY_SONNET });
+  });
+});
+
+describe('Codex as the controller (12/9 第 4 點 L5)', () => {
+  it('is listed after Claude Code only once it is installed, marked when the last check said logged out', async () => {
+    expect((await createModelSwitch(deps).list()).rows.some((r) => r.key === 'codex')).toBe(false);
+    codexAccount = { installed: true, login: 'logged_out' };
+    const rows = (await createModelSwitch(deps).list()).rows;
+    expect(rows.map((r) => r.key).slice(3, 6)).toEqual(['claude:fable', 'codex', 'agy:claude-opus-5-5']);
+    expect(rows[4]).toMatchObject({ label: 'ChatGPT · Codex（預設模型）（未登入）', blocked: CODEX_LOGIN_FIRST });
+  });
+
+  it('opens Codex at the effort chosen, then saves it beside Claude Code\'s launch', async () => {
+    codexAccount = { installed: true, login: 'logged_in' };
+    expect(await createModelSwitch(deps).select('codex', { kind: 'resume-picker' }, undefined, { effort: 'xhigh' })).toEqual({ ok: true, controller: 'codex' });
+    expect(effects).toEqual([`open codex -c xhigh in ${PROJECT} (resume-picker)`, 'persist codex -c xhigh', 'set codex']);
+  });
+
+  it('an unknown login still opens (Codex asks itself); not installed or logged out does not', async () => {
+    codexAccount = { installed: true, login: 'unknown' };
+    expect(await createModelSwitch(deps).select('codex', { kind: 'new' }, undefined, { effort: 'low' })).toMatchObject({ ok: true });
+    effects = [];
+    codexAccount = { installed: true, login: 'logged_out' };
+    expect(await createModelSwitch(deps).select('codex', { kind: 'new' })).toEqual({ ok: false, error: CODEX_LOGIN_FIRST });
+    codexAccount = { installed: false, login: 'unknown' };
+    expect(await createModelSwitch(deps).select('codex', { kind: 'new' })).toMatchObject({ ok: false });
+    expect(opened()).toEqual([]);
+  });
+
+  it('checks Codex again when the last check said logged out, so a login made since counts (審查第 8 點)', async () => {
+    codexAccount = { installed: true, login: 'logged_out' };
+    codexNow = { installed: true, login: 'logged_in' };
+    const service = createModelSwitch(deps);
+    expect(await service.list()).toMatchObject({ codexChecking: true });
+    expect((await service.list({ waitCodex: true })).rows.find((r) => r.key === 'codex')).toMatchObject({ label: 'ChatGPT · Codex（預設模型）', blocked: null });
+    expect(codexChecks).toBe(1);
+    codexAccount = { installed: true, login: 'logged_out' };
+    expect(await service.select('codex', { kind: 'new' }, undefined, { effort: 'high' })).toEqual({ ok: true, controller: 'codex' });
+    expect(codexChecks).toBe(2);
+    // Logged in, or unread, is not checked again: Codex asks for itself.
+    for (const login of ['logged_in', 'unknown'] as const) {
+      codexAccount = { installed: true, login };
+      expect(await service.list()).toMatchObject({ codexChecking: false });
+      await service.select('codex', { kind: 'new' });
+    }
+    expect(codexChecks).toBe(2);
+  });
+
+  it('shows the menu at once while a slow check runs, and has its answer once it is done (第 2 輪第 3 點)', async () => {
+    codexAccount = { installed: true, login: 'logged_out' };
+    let finish!: () => void;
+    deps.checkCodex = () => (codexChecks++, new Promise((done) => (finish = () => done((codexAccount = { installed: true, login: 'logged_in' })))));
+    const service = createModelSwitch(deps);
+    const first = await service.list();
+    expect(first.codexChecking).toBe(true);
+    expect(first.rows.find((r) => r.key === 'codex')).toMatchObject({ blocked: CODEX_LOGIN_FIRST });
+    const later = service.list({ waitCodex: true });
+    // A second open and a switch while the check runs share it: still one run.
+    await service.list();
+    const switched = service.select('codex', { kind: 'new' });
+    expect(codexChecks).toBe(1);
+    finish();
+    expect((await later).rows.find((r) => r.key === 'codex')).toMatchObject({ blocked: null });
+    expect(await later).toMatchObject({ codexChecking: false });
+    expect(await switched).toEqual({ ok: true, controller: 'codex' });
+    expect(codexChecks).toBe(1);
+  });
+
+  it('a list that waits on no check answers from the last one, starting none', async () => {
+    codexAccount = { installed: true, login: 'logged_out' };
+    expect((await createModelSwitch(deps).list({ waitCodex: true })).rows.find((r) => r.key === 'codex')).toMatchObject({ blocked: CODEX_LOGIN_FIRST });
+    expect(codexChecks).toBe(0);
+  });
+
+  it('refuses a Codex effort with another controller, a bad effort, and a resume by id', async () => {
+    codexAccount = { installed: true, login: 'logged_in' };
+    const service = createModelSwitch(deps);
+    expect(await service.select('claude', { kind: 'new' }, undefined, { effort: 'high' })).toMatchObject({ ok: false });
+    expect(await service.select('codex', { kind: 'new' }, undefined, { effort: 'max' })).toMatchObject({ ok: false });
+    expect(await service.select('codex', resume(1), undefined, { effort: 'high' })).toMatchObject({ ok: false });
+    expect(opened()).toEqual([]);
+  });
+
+  it('its second step is fixed: a new one or Codex\'s own list, reading no conversation files; none while it is not installed', async () => {
+    await expect(createModelSwitch(deps).conversations('codex')).rejects.toThrow(/not a model/);
+    codexAccount = { installed: true, login: 'logged_in' };
+    const menu = await createModelSwitch(deps).conversations('codex');
+    expect(menu.rows.map((r) => [r.key, r.label])).toEqual([
+      ['new', '開新對話（讀 STATE.md）'],
+      ['resume-picker', '從 Codex 的對話清單挑…'],
+    ]);
+    expect(effects).toEqual([]);
   });
 });

@@ -3,11 +3,12 @@
  * where the office reads it, then prints the office's line, or runs the status line it wraps and passes on what that
  * prints and its exit code. Imports only shared logic, so it starts fast and never loads Electron.
  */
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { defaultUserDataDir, resolveDataPaths } from '../shared/data-paths.ts';
 import { findGitBash, parseStatuslineArgs, statuslineState, statuslineText, type StatuslineShell } from '../shared/statusline.ts';
+import { killTree, systemProgram } from '../shared/system-exe.ts';
 
 /** Under Claude Code's own: a new update cancels a run still going, and a stuck one must never hold the line. */
 export const WRAPPED_TIMEOUT_MS = 4_500;
@@ -83,33 +84,18 @@ export function writeTextAtomicSync(path: string, text: string): void {
   }
 }
 
-/**
- * Ends `pid` and every process it started. A timeout that ended only the shell would leave the status line's own
- * program running, still holding the pipe the run waits on. A run Claude Code cancels ends this script only: what it
- * started is left to finish by itself.
- */
-export function killTree(pid: number): void {
-  if (process.platform === 'win32') {
-    // Bounded, so a taskkill that hangs never outlasts the run's own ceiling.
-    spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)], { stdio: 'ignore', windowsHide: true, timeout: 1_000 });
-    return;
-  }
-  try {
-    process.kill(pid, 'SIGKILL');
-  } catch {
-    // Gone already.
-  }
-}
-
 export interface RunShellOptions {
   timeoutMs?: number;
-  /** Tests watch the call; the run uses `killTree`. */
+  /** Tests watch the call; the run uses `killTree`. A run Claude Code cancels ends this script only: what it started finishes by itself. */
   kill?: (pid: number) => void;
 }
 
-/** Git Bash as Claude Code finds it, or PowerShell, as the wrapped status line ran before the office wrapped it. */
+/**
+ * Git Bash as Claude Code finds it, or PowerShell, as the wrapped status line ran before the office wrapped it.
+ * PowerShell by its full path: the run's folder is Claude Code's, a project's, where a bare name could find a planted one.
+ */
 export function runShell(shell: StatuslineShell, command: string, input: string, env: NodeJS.ProcessEnv, { timeoutMs = WRAPPED_TIMEOUT_MS, kill = killTree }: RunShellOptions = {}): Promise<ShellResult | null> {
-  const file = shell === 'bash' ? findGitBash(env, existsSync) : 'powershell.exe';
+  const file = shell === 'bash' ? findGitBash(env, existsSync) : systemProgram('powershell', env);
   if (file === null) return Promise.resolve(null);
   const args = shell === 'bash' ? ['-c', command] : ['-NoProfile', '-Command', command];
   return new Promise((done) => {

@@ -58,6 +58,8 @@ const MULTI_PROJECT_ARGS = '-- --project "{tmp}/data/alpha"';
 const AUTO_UPDATE_ARGS = `--set 'fake-update.json={"version":"0.2.1","failDownloads":1}'`;
 /** The `setup` journey's isolated home: Claude Code with the user's own status line, and agy installed (12/9 第 1 點). */
 const SETUP_ARGS = `--set 'home/.claude/settings.json={"model":"opus","statusLine":{"type":"command","command":"echo mine"}}' --set 'home/.gemini/config/hooks.json={}'`;
+/** The `accounts` journey's fake CLIs: Claude Code and Codex installed, Claude Code logged in (12/9 第 4 點), and a bound project. */
+const ACCOUNTS_ARGS = `--set bin/claude.cmd= --set bin/codex.cmd= --set 'fake-logins.json={"claude":"in"}' --mkdir "accounts project" -- --project "{tmp}/accounts project"`;
 const USAGE = `usage:
   ${SKILL} app (--journey <name> | --do "<action> ...") [setup] [-- <app args>]
   ${SKILL} cli [setup] [--expect-code N] -- <app args>
@@ -73,6 +75,7 @@ journeys: player-move  click-walk  quota-red  live-activity  inspect-card  find-
           multi-project  (needs alpha bound: ${MULTI_PROJECT_ARGS})
           auto-update    (needs a fake update: ${AUTO_UPDATE_ARGS})
           setup          (needs an isolated home: ${SETUP_ARGS})
+          accounts       (needs fake CLIs and a project: ${ACCOUNTS_ARGS})
 --do and --emit split their text like a shell: quotes group words, e.g. --do 'emit:"quota --model neon --remaining 5"'.
 App args may use {tmp} (this run's scratch dir) and {evidence} (its evidence dir).`;
 
@@ -139,8 +142,37 @@ function makeScratch(missingDataDir: boolean, idle: Record<string, string>): Scr
   // The fake terminal is always set, so even a stray --launch can never open a real terminal or run claude.
   // The one-click setup names this as the installed exe; it only writes into `<data dir>/home`, and never runs it.
   const fakeExe = join(tmp, 'Programs', 'Pixel Office', 'Pixel Office.exe');
-  const env = { ...Object.fromEntries(inherited), ...idle, PIXEL_OFFICE_DATA_DIR: dataDir, PIXEL_OFFICE_TERMINAL: fake, PIXEL_OFFICE_CLAUDE_CMD: 'echo verify-run-no-claude', PIXEL_OFFICE_FAKE_EXE: fakeExe };
+  // 12/9 第 4 點: the office looks for the CLIs only in `<data dir>/bin` (empty: nothing installed; `--set bin/codex.cmd=`
+  // installs a fake it never runs), and asks their login only through this script, which answers from
+  // `<data dir>/fake-logins.json` (`{"codex":"in"}`; none: not logged in) the way each real CLI would.
+  const fakeStatus = join(tmp, 'fake-status.cjs');
+  writeFileSync(fakeStatus, fakeStatusScript(join(data, 'fake-logins.json')));
+  const env = {
+    ...Object.fromEntries(inherited),
+    ...idle,
+    PIXEL_OFFICE_DATA_DIR: dataDir,
+    PIXEL_OFFICE_TERMINAL: fake,
+    PIXEL_OFFICE_CLAUDE_CMD: 'echo verify-run-no-claude',
+    PIXEL_OFFICE_FAKE_EXE: fakeExe,
+    PIXEL_OFFICE_PATH: join(data, 'bin'),
+    PIXEL_OFFICE_STATUS_CMD: fakeStatus,
+  };
   return { tmp, dataDir, terminalRecord, terminalLaunches, env };
+}
+
+/** The fake status command: `<command>` logged in when `logins[command]` is `in`, answered as the real CLI answers. */
+function fakeStatusScript(loginsFile: string): string {
+  return `const fs = require('fs');
+const command = process.argv[2];
+let logins = {};
+try { logins = JSON.parse(fs.readFileSync(${JSON.stringify(loginsFile)}, 'utf8')); } catch {}
+const inn = logins[command] === 'in';
+if (command === 'claude') { process.stdout.write(JSON.stringify({ loggedIn: inn })); process.exit(0); }
+if (command === 'agy') { if (inn) { process.stdout.write('{"status":"SUCCESS"}'); process.exit(0); } process.stderr.write('not logged in'); process.exit(1); }
+if (command === 'codex') { process.stdout.write(inn ? 'Logged in using ChatGPT' : 'Not logged in'); process.exit(inn ? 0 : 1); }
+if (command === 'grok') { if (inn) { process.stdout.write('ok'); process.exit(0); } process.stderr.write('please log in'); process.exit(1); }
+process.exit(2);
+`;
 }
 
 /** Where the app saves the current controller: its isolated userData. */
@@ -841,15 +873,15 @@ async function modelSwitch(s: Session): Promise<void> {
     s,
     'Enter beside the terminal rescans agy and opens the menu: one row per model, Claude Code four ways first, every agy model after, the cursor on Claude Code Opus at Medium',
     show(opened.modelMenu) ===
-      show({ open: true, step: 'model', selectedIndex: 0, models: FIXTURE_MODELS, selectedModel: 'claude:opus', selectedEffort: 'medium', selectedController: 'claude', selectedClaude: { model: 'opus', effort: 'medium' }, rescanned: true, rows: [], selectedRow: null, busy: false, error: null, setupSelected: false, helpSelected: false }),
+      show({ open: true, step: 'model', selectedIndex: 0, models: FIXTURE_MODELS, selectedModel: 'claude:opus', selectedEffort: 'medium', selectedController: 'claude', selectedClaude: { model: 'opus', effort: 'medium' }, rescanned: true, rows: [], selectedRow: null, busy: false, error: null, accountsSelected: false, setupSelected: false, helpSelected: false }),
     opened.modelMenu,
   );
   const openedLine = await selectedLine();
-  check(s, 'the menu names the project folder, not its path, marks Claude Code Opus as current with ◀ Medium ▶, and lists Hydrogen and an Orchestrator with three more rows below', text.includes(`專案 ${basename(project)}`) && /^▶ Claude Code · Opus +◀ Medium ▶（目前）$/.test(openedLine) && text.includes('agy · Gemini 4 Hydrogen') && text.includes('agy · Orchestrator (Carbon)') && text.includes('▼ 下面還有 3 個') && !text.includes(s.scratch.tmp), { line: openedLine, text });
+  check(s, 'the menu names the project folder, not its path, marks Claude Code Opus as current with ◀ Medium ▶, and lists Hydrogen and an Orchestrator with four more rows below', text.includes(`專案 ${basename(project)}`) && /^▶ Claude Code · Opus +◀ Medium ▶（目前）$/.test(openedLine) && text.includes('agy · Gemini 4 Hydrogen') && text.includes('agy · Orchestrator (Carbon)') && text.includes('▼ 下面還有 4 個') && !text.includes(s.scratch.tmp), { line: openedLine, text });
   const fits = await s.page.locator('#model-switch-menu').evaluate((box) => ({ rows: box.querySelectorAll('.option, .selected').length, bottom: box.getBoundingClientRect().bottom, height: window.innerHeight, spill: box.scrollWidth > box.clientWidth }));
-  check(s, 'eleven of its fourteen rows show at once, inside the window, with nothing spilling sideways', fits.rows === 11 && fits.bottom <= fits.height && !fits.spill, fits);
+  check(s, 'eleven of its fifteen rows show at once, inside the window, with nothing spilling sideways', fits.rows === 11 && fits.bottom <= fits.height && !fits.spill, fits);
   const menuLines = await s.page.locator('#model-switch-menu > div').allTextContents();
-  check(s, 'under its title the menu says what it is for, and the rows below the eleven shown (「一鍵設定」, then 「使用說明」 last) are counted (12/9 第 5 點, 第 2 點, 第 1 點)', menuLines[1] === MENU_ABOUT && menuLines.at(-2) === '▼ 下面還有 3 個', menuLines);
+  check(s, 'under its title the menu says what it is for, and the rows below the eleven shown (「新增模型」, 「一鍵設定」, then 「使用說明」 last) are counted (12/9 第 5 點, 第 2 點, 第 1 點, 第 4 點)', menuLines[1] === MENU_ABOUT && menuLines.at(-2) === '▼ 下面還有 4 個', menuLines);
   await shot('menu-open');
 
   await perform(s, { kind: 'focus', target: 'other' });
@@ -1019,7 +1051,7 @@ async function modelSwitch(s: Session): Promise<void> {
   await waitState('modelMenu.helpSelected=true');
   const onHelp = await readState(s);
   const helpLines = await s.page.locator('#model-switch-menu > div').allTextContents();
-  check(s, 'ArrowUp from the first model wraps to 「使用說明」: no model under the cursor, and the hint says Enter opens it', onHelp.modelMenu?.selectedIndex === FIXTURE_MODELS.length + 1 && onHelp.modelMenu.setupSelected === false && onHelp.modelMenu.selectedController === null && show(helpLines.slice(-2)) === show(['▶ 使用說明', '↑↓ 選擇 · Enter 打開使用說明 · Esc 關閉']), { menu: onHelp.modelMenu, lines: helpLines.slice(-2) });
+  check(s, 'ArrowUp from the first model wraps to 「使用說明」: no model under the cursor, and the hint says Enter opens it', onHelp.modelMenu?.selectedIndex === FIXTURE_MODELS.length + 2 && onHelp.modelMenu.setupSelected === false && onHelp.modelMenu.selectedController === null && show(helpLines.slice(-2)) === show(['▶ 使用說明', '↑↓ 選擇 · Enter 打開使用說明 · Esc 關閉']), { menu: onHelp.modelMenu, lines: helpLines.slice(-2) });
   await shot('menu-help-row');
   await press('Enter');
   await waitState('modelMenu.open=false');
@@ -2115,6 +2147,104 @@ async function workflowBoard(s: Session): Promise<void> {
  * office's hooks, wraps the user's status line and adds agy's block, with backups; M opens it again, and 全部拿掉 puts
  * the settings back byte for byte. Everything lands in the isolated home, `<data dir>/home`.
  */
+/**
+ * 12/9 第 4 點: the control panel opens 模型帳號; Codex logs in through a confirmed terminal and the window follows the
+ * fake's answer; 新增模型 in the menu opens it too; Codex then takes over from the menu at High, wearing its look.
+ */
+async function accountsJourney(s: Session): Promise<void> {
+  const { click, press, waitState, shot } = stepsFor(s);
+  const office = parseOffice(OFFICE_ROWS);
+  const app = await s.app.evaluate(() => ({ path: process.env.PIXEL_OFFICE_PATH, status: process.env.PIXEL_OFFICE_STATUS_CMD, argv: process.argv }));
+  if (app.path === undefined || !inside(s.scratch.tmp, app.path) || app.status === undefined || !inside(s.scratch.tmp, app.status)) throw new Error(`the app has no fake CLIs: ${show(app)}`);
+  if (!existsSync(join(s.scratch.dataDir, 'bin', 'codex.cmd'))) throw new Error(`accounts needs its fakes: ${SKILL} app --journey accounts ${ACCOUNTS_ARGS}`);
+  const at = app.argv.indexOf('--project');
+  if (at < 0) throw new Error(`accounts needs a bound project: ${SKILL} app --journey accounts ${ACCOUNTS_ARGS}`);
+  const project = resolve(app.argv[at + 1]);
+  const launches = (): Launch[] => (existsSync(s.scratch.terminalLaunches) ? (completeJsonLines(readFileSync(s.scratch.terminalLaunches, 'utf8')) as Launch[]) : []);
+  const launched = async (n: number) => {
+    for (let i = 0; launches().length < n && i < 50; i++) await s.page.waitForTimeout(100);
+    return launches();
+  };
+  const windowText = () => s.page.evaluate(() => document.getElementById('accounts-window')!.textContent ?? '');
+  const labelsShown = () => s.page.evaluate(() => [...document.querySelectorAll<HTMLElement>('#desk-labels .desk-label')].some((l) => l.offsetParent !== null));
+
+  const start = await readState(s);
+  check(s, 'Claude Code logged in: the first start keeps it as the controller and opens no terminal', start.controller === 'claude' && launches().length === 0, start.controller);
+  const opened = await click(office.console);
+  await waitState('accounts.step=list');
+  const listed = await readState(s);
+  check(
+    s,
+    'a click on the control panel walks beside it and opens 模型帳號: Claude Code logged in, agy and Grok not installed, Codex installed and logged out',
+    nextTo(opened.after.player.tile, office.console) && show(listed.accounts?.accounts) === show([
+      { id: 'claude', installed: true, login: 'logged_in' },
+      { id: 'agy', installed: false, login: 'unknown' },
+      { id: 'codex', installed: true, login: 'logged_out' },
+      { id: 'grok', installed: false, login: 'unknown' },
+    ]),
+    { player: opened.after.player, accounts: listed.accounts },
+  );
+  check(s, 'the desk labels hide while the window is open', !(await labelsShown()), null);
+  await shot('accounts-window');
+
+  await press('ArrowDown');
+  await press('ArrowDown');
+  await press('Enter');
+  await waitState('accounts.step=confirm');
+  const asking = await windowText();
+  check(s, 'Enter on ChatGPT asks before anything opens, naming the official command', asking.includes('要開新的終端機執行 codex login 嗎？') && launches().length === 0, asking);
+  await shot('accounts-confirm');
+  await press('Enter');
+  const login = (await launched(1))[0];
+  // The CLI by its full path, the .cmd shim npm installs (never the .ps1); isolated mode's home folder is the data dir.
+  const codexCli = `& '${join(app.path, 'codex.cmd')}'`;
+  check(s, 'the second Enter opens one new terminal running codex login by its full path, in the data dir', login !== undefined && login.plan.args.at(-1) === `${codexCli} login` && fold(login.cwd) === fold(s.scratch.dataDir), login);
+  check(s, 'that terminal starts cmd and PowerShell by their full paths, never a bare name', login !== undefined && [login.plan.file, ...login.plan.args].every((arg) => !/^(cmd|powershell)(\.exe)?$/i.test(arg)), login?.plan);
+
+  writeFileSync(join(s.scratch.dataDir, 'fake-logins.json'), '{"claude":"in","codex":"in"}');
+  await waitState('accounts.accounts.2.login=logged_in', 20_000);
+  const after = await readState(s);
+  check(s, 'the next check (every 5 s while open) shows Codex logged in and says where to use it', after.accounts?.notice === 'ChatGPT（Codex） 已登入，可以在 M 選單選它當主控', after.accounts);
+  await shot('accounts-codex-logged-in');
+  await press('Escape');
+  await waitState('accounts=null');
+  check(s, 'Esc closes it and the desk labels come back', await labelsShown(), null);
+
+  await press('m');
+  await waitState('modelMenu.selectedController=claude');
+  const rows = (await readState(s)).modelMenu!.models.map((m) => m.key);
+  check(s, 'the menu lists ChatGPT · Codex right after Claude Code\'s four, now that it is installed', rows[4] === 'codex', rows.slice(0, 6));
+  for (let i = 0; i < 3; i++) await press('ArrowUp');
+  await waitState('modelMenu.accountsSelected=true');
+  await shot('menu-accounts-row');
+  await press('Enter');
+  await waitState('accounts.step=list');
+  check(s, '新增模型 closes the menu and opens 模型帳號', (await readState(s)).modelMenu?.open === false, (await readState(s)).modelMenu);
+  await press('Escape');
+  await waitState('accounts=null');
+
+  await press('m');
+  await waitState('modelMenu.selectedController=claude');
+  for (let i = 0; i < 4; i++) await press('ArrowDown');
+  await waitState('modelMenu.selectedModel=codex');
+  await press('ArrowRight');
+  await waitState('modelMenu.selectedEffort=high');
+  await shot('menu-codex-high');
+  await press('Enter');
+  await waitState('modelMenu.selectedRow=new');
+  await press('Enter');
+  await waitState('controller=codex');
+  const codex = (await launched(2))[1];
+  const switched = await readState(s);
+  check(
+    s,
+    'Codex takes over in a new terminal in the project at High, with the hand-off prompt, and the controller desk wears Codex\'s cat with the GPT badge',
+    codex !== undefined && codex.plan.args.at(-1)?.replaceAll('\\;', ';') === `${codexCli} -c model_reasoning_effort=high '${HANDOFF_PROMPT}'` && fold(codex.cwd) === fold(project) && creatureOf(switched, 'opus').look === 'codex',
+    { launch: codex, opus: creatureOf(switched, 'opus') },
+  );
+  await shot('codex-controller');
+}
+
 async function setupJourney(s: Session): Promise<void> {
   const { press, waitState, shot, tile } = stepsFor(s);
   const home = join(s.scratch.dataDir, 'home');
@@ -2199,6 +2329,7 @@ const JOURNEYS: Record<string, (s: Session) => Promise<void>> = {
   'auto-update': autoUpdate,
   'workflow-board': workflowBoard,
   setup: setupJourney,
+  accounts: accountsJourney,
 };
 
 // ---- Main --------------------------------------------------------------------------------------

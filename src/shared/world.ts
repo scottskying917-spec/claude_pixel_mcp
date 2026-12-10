@@ -5,6 +5,7 @@ import { tileAt, type Office } from './office.ts';
 import { buildOfficeSnapshot, createOfficeMachine, fixedInstanceId } from './state-machine.ts';
 import {
   QUOTA_COLOR,
+  type AccountsWindowDump,
   type BannerDump,
   type CabinetViewDump,
   type ClickTarget,
@@ -109,6 +110,7 @@ export interface World {
   workflowBoard: WorkflowBoardDump | null;
   workflow: WorkflowStatus | null;
   setup: SetupWindowDump | null;
+  accounts: AccountsWindowDump | null;
 }
 
 /** Everyone at their seat, idle, quota unknown: what an empty office machine reports. */
@@ -136,6 +138,7 @@ export function createWorld(office: Office): World {
     workflowBoard: null,
     workflow: null,
     setup: null,
+    accounts: null,
   };
 }
 
@@ -408,5 +411,6 @@ export function dumpState(world: World): OfficeStateDump {
     workflowBoard: world.workflowBoard && { ...world.workflowBoard, draft: world.workflowBoard.draft && { ...world.workflowBoard.draft } },
     workflow: world.workflow && structuredClone(world.workflow),
     setup: world.setup && structuredClone(world.setup),
+    accounts: world.accounts && structuredClone(world.accounts),
   };
 }

@@ -8,6 +8,7 @@
  * Electron 45), which would be an empty first row of the status line.
  */
 import { posix, win32 } from 'node:path';
+import { isFullPath } from './accounts.ts';
 import type { StatuslineState, StatuslineWindow } from './formats.ts';
 
 /** The shell Claude Code runs the status line in. */
@@ -90,7 +91,8 @@ export function parseStatuslineArgs(args: readonly string[]): { wrapped: { shell
 export function findGitBash(env: NodeJS.ProcessEnv, exists: (path: string) => boolean): string | null {
   const candidates: string[] = [];
   if (env.CLAUDE_CODE_GIT_BASH_PATH) candidates.push(env.CLAUDE_CODE_GIT_BASH_PATH);
-  for (const dir of (env.PATH ?? env.Path ?? '').split(';').filter(Boolean)) {
+  // A PATH folder that is not a full path would be read against the current folder: a project's, for a status line.
+  for (const dir of (env.PATH ?? env.Path ?? '').split(';').filter(isFullPath)) {
     if (!exists(win32.join(dir, 'git.exe'))) continue;
     // Git\cmd, Git\bin and Git\mingw64\bin all hold a git.exe; bash.exe is in Git\bin.
     candidates.push(win32.join(dir, 'bash.exe'), win32.join(dir, '..', 'bin', 'bash.exe'), win32.join(dir, '..', '..', 'bin', 'bash.exe'));

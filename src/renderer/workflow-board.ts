@@ -48,10 +48,11 @@ export const BOARD_TEXT = {
   disabled: '已停用：規則檔刪掉了，新的 session 會照 CLAUDE.md 的分工',
   mixed: '自訂分工',
   unsaved: '草稿未寫入',
-  controller: (label: string) => `${label}（用門口的電腦切換）${label.startsWith('agy') ? '：agy 不讀這份分工' : ''}`,
+  controller: (label: string) => `${label}（用門口的電腦切換）${label === 'Claude Code' ? '' : `：${label.startsWith('agy') ? 'agy' : 'Codex'} 不讀這份分工`}`,
   unlisted: '（agy 沒有列出）',
   noReset: '（讀不到重置時間）',
   pausedWarning: '這個選項的額度用完了：仍可寫入，但 Claude 會先照額度備援改用下一順位',
+  noteWarning: '這個選項現在用不了：仍可寫入，但要先到控制台（或 M 選單的「新增模型」）安裝、登入，Claude 才叫得動它',
   written: (path: string) => `已寫入。新的 session 才會照新分工；目前的 session 請它重讀 ${path}`,
   applied: (name: string) => `已把「${name}」放進草稿：選好期限後按 Enter 寫入`,
   restored: '已放入標準分工：按 Enter 寫入就改回來',
@@ -323,8 +324,8 @@ function roleLine(d: Draft, role: WorkflowRole, selected: boolean): BoardLine {
   const option = optionsOf(d, role).find((o) => o.id === d.assignment[role])!;
   const value = `${option.label}${option.available ? '' : BOARD_TEXT.unlisted}`;
   const paused = option.quota.pausedUntilMs === null ? '' : pausedText(option.quota.pausedUntilMs);
-  const classes = [selected ? 'selected' : 'row', ...(paused ? ['paused'] : [])];
-  return { role: classes.join(' '), text: `${rowText(selected, ROLE_NAMES[role], value)}${quotaText(option.quota)}${paused}` };
+  const classes = [selected ? 'selected' : 'row', ...(paused || option.note ? ['paused'] : [])];
+  return { role: classes.join(' '), text: `${rowText(selected, ROLE_NAMES[role], value)}${quotaText(option.quota)}${paused}${option.note ?? ''}` };
 }
 
 function expiryValue(d: Draft, choice: ExpiryChoice): string {
@@ -365,6 +366,7 @@ function draftLines(state: Extract<BoardState, { kind: 'ready' | 'busy' }>): Boa
     { role: row === 'off' ? 'selected' : 'row', text: rowText(row === 'off', BOARD_TEXT.off, BOARD_TEXT.offValue) },
     ...(state.data.warning === null ? [] : [{ role: 'warning', text: state.data.warning }]),
     ...(selectedOption?.quota.pausedUntilMs != null ? [{ role: 'warning', text: BOARD_TEXT.pausedWarning }] : []),
+    ...(selectedOption?.note ? [{ role: 'warning', text: BOARD_TEXT.noteWarning }] : []),
     ...(state.error === null ? [] : [{ role: 'error', text: state.error }]),
     ...(state.notice === null ? [] : [{ role: 'notice', text: state.notice }]),
     { role: 'hint', text: state.kind === 'busy' ? BOARD_TEXT.busy : HINTS[selectedRole ? 'role' : (row as 'template' | 'expiry' | 'off')] },

@@ -1,9 +1,10 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { findWindowsTerminal, switchTerminalCommand } from '../src/shared/launcher.ts';
+import { linkExists, terminalPrograms } from '../src/shared/system-exe.ts';
 import { OFFICE_ROWS, TILE_SIZE, parseOffice } from '../src/shared/office.ts';
 import type { ControllerId, Tile } from '../src/shared/types.ts';
 
@@ -22,15 +23,6 @@ let env: Record<string, string>;
 let app: ElectronApplication | undefined;
 let page: Page;
 
-const linkExists = (path: string) => {
-  try {
-    lstatSync(path);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 function emit(args: string[]): void {
   const r = spawnSync(process.execPath, [join(ROOT, 'scripts', 'emit.ts'), ...args], { env: { ...process.env, PIXEL_OFFICE_DATA_DIR: dataDir }, encoding: 'utf8' });
   expect(r.status, r.stderr).toBe(0);
@@ -48,7 +40,7 @@ const menu = async () => (await state()).modelMenu;
 const banner = () => page.locator('#find-me-banner');
 const terminal = () => JSON.parse(readFileSync(record, 'utf8')) as { plan: { file: string; args: string[]; cwd: string }; cwd: string };
 const savedController = () => JSON.parse(readFileSync(join(dataDir, 'electron-user-data', 'controller.json'), 'utf8')) as unknown;
-const realPlan = (controller: ControllerId) => ({ ...switchTerminalCommand({ projectDir: project, wtPath: findWindowsTerminal(process.env, linkExists), controller }), cwd: project });
+const realPlan = (controller: ControllerId) => ({ ...switchTerminalCommand({ system: terminalPrograms(), projectDir: project, wtPath: findWindowsTerminal(process.env, linkExists), controller }), cwd: project });
 const shot = (name: string) => page.screenshot({ path: join(SHOTS, `${name}.png`) });
 const clickTile = (tile: Tile) => page.mouse.click((tile.x + 0.5) * TILE_SIZE * ZOOM, (tile.y + 0.5) * TILE_SIZE * ZOOM);
 

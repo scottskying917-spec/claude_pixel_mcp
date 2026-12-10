@@ -1,7 +1,8 @@
 /**
- * Turns the three quota sources into one shape per creature (plan 4.5).
- * Claude reports percent used, agy reports the fraction left, Grok only says "exhausted until".
+ * Turns the quota sources into one shape per creature (plan 4.5).
+ * Claude and Codex report percent used, agy reports the fraction left, Grok only says "exhausted until".
  */
+import type { CodexUsage } from './codex-usage.ts';
 import { findAgyGroup, type AgyUsage, type QuotaLine, type StatuslineState } from './formats.ts';
 import { agyModelOf } from './model-switch.ts';
 import type { ControllerId, ModelId, NormalizedQuota, QuotaStatus, QuotaWindow } from './types.ts';
@@ -10,6 +11,8 @@ import type { ControllerId, ModelId, NormalizedQuota, QuotaStatus, QuotaWindow }
 export const STATUSLINE_STALE_MS = 10 * 60_000;
 /** agy usage not refreshed for this long is gray. */
 export const AGY_STALE_MS = 5 * 60_000;
+/** A Codex reading older than a day is gray (第 4 點 L7): Codex writes one only while it runs. */
+export const CODEX_STALE_MS = 24 * 60 * 60_000;
 /** Below this percent a creature turns yellow. */
 export const LOW_QUOTA_PCT = 10;
 
@@ -21,6 +24,8 @@ export interface QuotaInputs {
   agyUsage: { data: AgyUsage; fetchedAtMs: number } | null;
   /** The STATE.md 額度 lines, or null when STATE.md is missing or unreadable. */
   stateQuota: QuotaLine[] | null;
+  /** The newest reading in Codex's session logs; null when none reads. */
+  codexUsage: CodexUsage | null;
 }
 
 interface WindowReading {
@@ -80,6 +85,20 @@ export const normalizeAgyClaudeQuota = (usage: QuotaInputs['agyUsage'], nowMs: n
   normalizeAgyGroup(usage, ['Claude Opus'], nowMs);
 
 /**
+ * Codex's 5-hour and weekly windows (L7): `100 - used_percent`. A window whose reset has passed since the reading is
+ * full again. Null, or a reading older than a day, is unknown.
+ */
+export function normalizeCodexQuota(usage: CodexUsage | null, nowMs: number): NormalizedQuota {
+  if (!usage || nowMs - usage.atMs > CODEX_STALE_MS) return UNKNOWN_QUOTA;
+  const readings: WindowReading[] = [];
+  for (const [window, w] of [['5h', usage.primary], ['7d', usage.secondary]] as const) {
+    if (w === null || w.resetsAtMs === null) continue;
+    readings.push({ window, remainingPct: w.resetsAtMs <= nowMs ? 100 : clampPct(100 - w.usedPercent), resetsAtEpochMs: w.resetsAtMs });
+  }
+  return tightest(readings);
+}
+
+/**
  * Grok has no usage API. A `grok*` line in STATE.md's 額度 block whose reset is still ahead means exhausted;
  * no such line means under its limit, with no percentage to show.
  */
@@ -93,13 +112,14 @@ export function normalizeGrokQuota(stateQuota: QuotaLine[] | null, nowMs: number
 /**
  * One quota per creature. Neon and Hydrogen share one object. Sonnet always reads the statusline; Opus does too
  * under Claude Code. While agy is the controller, Opus's seat reads the agy group its model runs on: the Claude group,
- * or the Gemini group for Neon and Carbon (D1, 12/8).
+ * or the Gemini group for Neon and Carbon (D1, 12/8); while Codex is, Codex's own (第 4 點).
  */
 export function normalizeAllQuotas(inputs: QuotaInputs, nowMs: number, controller: ControllerId = 'claude'): Readonly<Record<ModelId, NormalizedQuota>> {
   const claude = normalizeClaudeQuota(inputs.statusline, nowMs);
   const gemini = normalizeGeminiQuota(inputs.agyUsage, nowMs);
   const model = agyModelOf(controller);
-  const opus = model === null ? claude : model.startsWith('gemini-') ? gemini : normalizeAgyClaudeQuota(inputs.agyUsage, nowMs);
+  const opus =
+    controller === 'codex' ? normalizeCodexQuota(inputs.codexUsage, nowMs) : model === null ? claude : model.startsWith('gemini-') ? gemini : normalizeAgyClaudeQuota(inputs.agyUsage, nowMs);
   return { opus, sonnet: claude, neon: gemini, hydrogen: gemini, grok: normalizeGrokQuota(inputs.stateQuota, nowMs) };
 }
 

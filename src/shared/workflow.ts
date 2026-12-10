@@ -3,11 +3,13 @@
  * 「（推薦）」 on its default, the built-in and saved templates, `workflow.json`, the rules file the office writes for
  * Claude Code, and the quota notices (a weekly reset, a temporary workflow running out). Pure: main and renderer share it.
  */
+import type { LoginState } from './accounts.ts';
+import type { CodexUsage } from './codex-usage.ts';
 import { findAgyGroup, isIsoDate, type QuotaLine } from './formats.ts';
 import { lookOfModel } from './looks.ts';
 import { geminiCreatureOf } from './model-detector.ts';
 import { agyModelOf, isValidAgyModelId } from './model-switch.ts';
-import { AGY_STALE_MS, LOW_QUOTA_PCT, STATUSLINE_STALE_MS, normalizeAgyClaudeQuota, normalizeClaudeQuota, normalizeGeminiQuota, type QuotaInputs } from './quota-normalizer.ts';
+import { AGY_STALE_MS, CODEX_STALE_MS, LOW_QUOTA_PCT, STATUSLINE_STALE_MS, normalizeAgyClaudeQuota, normalizeClaudeQuota, normalizeCodexQuota, normalizeGeminiQuota, type QuotaInputs } from './quota-normalizer.ts';
 import { MODEL_IDS, type ControllerId, type FindMeCall, type ModelId } from './types.ts';
 
 // ---- Roles, runners and options ----
@@ -34,10 +36,12 @@ export type Runner =
   | { kind: 'websearch' }
   | { kind: 'subagent'; model: ClaudeModel; effort: SubagentEffort }
   | { kind: 'agy'; model: string }
-  | { kind: 'grok' };
+  | { kind: 'grok' }
+  /** `codex exec -s read-only` (12/9 第 4 點): reads, never writes. */
+  | { kind: 'codex' };
 
 /** An option's id is its runner's: the same runner has the same id in every role. */
-export type OptionId = 'controller' | 'websearch' | 'grok' | `agy:${string}` | `sub:${ClaudeModel}-${SubagentEffort}`;
+export type OptionId = 'controller' | 'websearch' | 'grok' | 'codex' | `agy:${string}` | `sub:${ClaudeModel}-${SubagentEffort}`;
 
 export const runnerId = (r: Runner): OptionId =>
   r.kind === 'agy' ? `agy:${r.model}` : r.kind === 'subagent' ? `sub:${r.model}-${r.effort}` : r.kind;
@@ -60,17 +64,21 @@ const WEBSEARCH = { runner: { kind: 'websearch' } as Runner, label: '主控直�
 const NEON_HIGH = agy(NEON, 'Neon High');
 const CARBON_HIGH = agy('gemini-4-carbon-high', 'Carbon High');
 const HYDROGEN_HIGH = agy('gemini-4-hydrogen-high', 'Hydrogen High');
+const CODEX = { runner: { kind: 'codex' } as Runner, label: 'Codex（唯讀）' };
 
 const options = (...list: { runner: Runner; label: string }[]): readonly RoleOption[] => list.map((o, i) => ({ id: runnerId(o.runner), ...o, recommended: i === 0 }));
 
-/** Each role's options (plan D3), the recommended one first. Grok appears only under X research: no code work uses Grok. */
+/**
+ * Each role's options (plan D3), the recommended one first. Grok appears only under X research: no code work uses Grok.
+ * Codex (第 4 點) only where reading is the work: analysis, the reviews and bulk reading, never research.
+ */
 export const ROLE_OPTIONS: Readonly<Record<WorkflowRole, readonly RoleOption[]>> = {
-  analysis: options(NEON_HIGH, CARBON_HIGH, HYDROGEN_HIGH, CONTROLLER, sub('fable', 'medium'), sub('sonnet', 'high')),
-  review: options(NEON_HIGH, CARBON_HIGH, HYDROGEN_HIGH, sub('fable', 'medium'), sub('opus', 'medium'), sub('sonnet', 'high'), sub('sonnet', 'medium')),
-  risky_review: options(NEON_HIGH, agy('gemini-4-neon-xhigh', 'Neon XHigh'), CARBON_HIGH, sub('fable', 'medium'), sub('opus', 'high'), sub('sonnet', 'high')),
+  analysis: options(NEON_HIGH, CARBON_HIGH, HYDROGEN_HIGH, CONTROLLER, sub('fable', 'medium'), sub('sonnet', 'high'), CODEX),
+  review: options(NEON_HIGH, CARBON_HIGH, HYDROGEN_HIGH, sub('fable', 'medium'), sub('opus', 'medium'), sub('sonnet', 'high'), sub('sonnet', 'medium'), CODEX),
+  risky_review: options(NEON_HIGH, agy('gemini-4-neon-xhigh', 'Neon XHigh'), CARBON_HIGH, sub('fable', 'medium'), sub('opus', 'high'), sub('sonnet', 'high'), CODEX),
   google: options(NEON_HIGH, HYDROGEN_HIGH, WEBSEARCH, sub('sonnet', 'medium')),
   x: options({ runner: { kind: 'grok' }, label: 'Grok' }, agy(NEON, 'Neon（限定 site:x.com）'), WEBSEARCH),
-  bulk_read: options(NEON_HIGH, HYDROGEN_HIGH, sub('haiku', 'medium'), sub('sonnet', 'medium')),
+  bulk_read: options(NEON_HIGH, HYDROGEN_HIGH, sub('haiku', 'medium'), sub('sonnet', 'medium'), CODEX),
 };
 
 export const optionOf = (role: WorkflowRole, id: string): RoleOption | undefined => ROLE_OPTIONS[role].find((o) => o.id === id);
@@ -92,6 +100,8 @@ export function shortName(r: Runner): string {
       return MODEL_NAMES[r.model];
     case 'grok':
       return 'Grok';
+    case 'codex':
+      return 'Codex';
     case 'agy': {
       const family = agyFamily(r.model);
       return family === null ? r.model : family[0].toUpperCase() + family.slice(1);
@@ -184,7 +194,8 @@ export const ROLE_SHORT_NAMES: Readonly<Record<WorkflowRole, string>> = { analys
 
 /**
  * The desk a runner's work lands on, as the office routes events: the controller's for the controller and its
- * WebSearch, Sonnet's for every Claude subagent, the Gemini creature an agy model runs as, and Grok's.
+ * WebSearch, Sonnet's for every Claude subagent, the Gemini creature an agy model runs as, and Grok's. Codex has no
+ * desk of its own: its roles are listed at Sonnet's, beside the other helpers (第 4 點).
  */
 export function deskOf(r: Runner): ModelId {
   switch (r.kind) {
@@ -192,6 +203,7 @@ export function deskOf(r: Runner): ModelId {
     case 'websearch':
       return 'opus';
     case 'subagent':
+    case 'codex':
       return 'sonnet';
     case 'grok':
       return 'grok';
@@ -203,12 +215,18 @@ export function deskOf(r: Runner): ModelId {
 /**
  * The line under each fixed desk: the roles it covers in `a`, in role order. The controller's desk says 主控 first;
  * Sonnet's desk holds the subagents' roles, each with its model; a role whose agy model looks unlike its desk names it
- * (Carbon at Neon's). Empty for a desk with no role but the controller's.
+ * (Carbon at Neon's). Codex's roles get a line of their own at Sonnet's, first so a crowded one-line label still shows
+ * it (「Codex：審查」). Empty for a desk with no role but the controller's.
  */
 export function deskLabels(a: Assignment): Readonly<Record<ModelId, string>> {
   const roles = Object.fromEntries(MODEL_IDS.map((id) => [id, [] as string[]])) as Record<ModelId, string[]>;
+  const codex: string[] = [];
   for (const role of WORKFLOW_ROLES) {
     const { runner } = optionOf(role, a[role])!;
+    if (runner.kind === 'codex') {
+      codex.push(ROLE_SHORT_NAMES[role]);
+      continue;
+    }
     const desk = deskOf(runner);
     const model = runner.kind === 'subagent' ? MODEL_NAMES[runner.model] : runner.kind === 'agy' && lookOfModel(runner.model) !== desk ? shortName(runner) : null;
     // Half-width brackets: the label has two short lines under the desk.
@@ -217,6 +235,7 @@ export function deskLabels(a: Assignment): Readonly<Record<ModelId, string>> {
   return Object.fromEntries(
     MODEL_IDS.map((id) => {
       const list = roles[id].join('、');
+      if (id === 'sonnet' && codex.length > 0) return [id, [`Codex：${codex.join('、')}`, ...(list === '' ? [] : [list])].join('\n')];
       if (id !== 'opus') return [id, list];
       return [id, list === '' ? '主控' : `主控：${list}`];
     }),
@@ -242,8 +261,8 @@ export const expiryNote = (e: Expiry): string => (e.kind === 'none' ? '' : `（�
 
 // ---- workflow.json ----
 
-/** The groups whose weekly reset the office announces (D8). */
-export const WATCHED_GROUPS = ['claude-code', 'gemini', 'agy-claude'] as const;
+/** The groups whose weekly reset the office announces (D8; Codex since 第 4 點). */
+export const WATCHED_GROUPS = ['claude-code', 'gemini', 'agy-claude', 'codex'] as const;
 export type WatchedGroup = (typeof WATCHED_GROUPS)[number];
 
 /** A group's weekly window while it is out or low: what a later reset is measured against. */
@@ -343,12 +362,13 @@ export const formatWorkflowFile = (file: WorkflowFile): string => `${JSON.string
 
 // ---- Quota beside each option (D7) ----
 
-export const QUOTA_GROUPS = ['claude-code', 'gemini', 'agy-claude', 'grok'] as const;
+export const QUOTA_GROUPS = ['claude-code', 'gemini', 'agy-claude', 'grok', 'codex'] as const;
 export type QuotaGroup = (typeof QUOTA_GROUPS)[number];
-export const QUOTA_GROUP_NAMES: Readonly<Record<QuotaGroup, string>> = { 'claude-code': 'Claude Code', gemini: 'Gemini', 'agy-claude': 'agy Claude', grok: 'Grok' };
+export const QUOTA_GROUP_NAMES: Readonly<Record<QuotaGroup, string>> = { 'claude-code': 'Claude Code', gemini: 'Gemini', 'agy-claude': 'agy Claude', grok: 'Grok', codex: 'Codex' };
 
-/** The quota a controller spends: Claude Code's, or the agy group its model runs on. */
+/** The quota a controller spends: Claude Code's, Codex's, or the agy group its model runs on. */
 function controllerGroup(controller: ControllerId): QuotaGroup {
+  if (controller === 'codex') return 'codex';
   const model = agyModelOf(controller);
   return model === null ? 'claude-code' : model.startsWith('gemini-') ? 'gemini' : 'agy-claude';
 }
@@ -363,6 +383,8 @@ export function quotaGroupOf(r: Runner, controller: ControllerId): QuotaGroup {
       return 'claude-code';
     case 'grok':
       return 'grok';
+    case 'codex':
+      return 'codex';
     case 'agy':
       return r.model.startsWith('gemini-') ? 'gemini' : 'agy-claude';
   }
@@ -374,6 +396,7 @@ export interface WorkflowQuotaInputs {
   agyUsage: QuotaInputs['agyUsage'];
   /** The bound project's STATE.md 額度 lines; null without a bound project or a readable file. */
   boundQuota: QuotaLine[] | null;
+  codexUsage: CodexUsage | null;
 }
 
 export interface GroupQuota {
@@ -389,7 +412,11 @@ const clampPct = (n: number) => Math.min(100, Math.max(0, n));
 const AGY_GROUP_MODEL: Readonly<Record<ResetGroup, string>> = { gemini: 'Gemini 4 Neon', 'agy-claude': 'Claude Opus' };
 
 /** A group's weekly window, whatever its age: a reset is measured against the last reading. Null without one. */
-export function weeklyReading(inputs: Pick<WorkflowQuotaInputs, 'statusline' | 'agyUsage'>, group: WatchedGroup): LowQuota | null {
+export function weeklyReading(inputs: Pick<WorkflowQuotaInputs, 'statusline' | 'agyUsage' | 'codexUsage'>, group: WatchedGroup): LowQuota | null {
+  if (group === 'codex') {
+    const week = inputs.codexUsage?.secondary;
+    return week && week.resetsAtMs !== null ? { remainingPct: clampPct(100 - week.usedPercent), resetsAtMs: week.resetsAtMs } : null;
+  }
   if (group === 'claude-code') {
     const week = inputs.statusline?.rate_limits.seven_day;
     return week ? { remainingPct: clampPct(100 - week.used_percentage), resetsAtMs: week.resets_at * 1000 } : null;
@@ -407,11 +434,13 @@ export function groupQuotas(inputs: WorkflowQuotaInputs, nowMs: number): Readonl
     'claude-code': inputs.statusline !== null && nowMs - Date.parse(inputs.statusline.updated_at) <= STATUSLINE_STALE_MS,
     gemini: inputs.agyUsage !== null && nowMs - inputs.agyUsage.fetchedAtMs <= AGY_STALE_MS,
     'agy-claude': inputs.agyUsage !== null && nowMs - inputs.agyUsage.fetchedAtMs <= AGY_STALE_MS,
+    codex: inputs.codexUsage !== null && nowMs - inputs.codexUsage.atMs <= CODEX_STALE_MS,
   };
   const normalized = {
     'claude-code': normalizeClaudeQuota(inputs.statusline, nowMs),
     gemini: normalizeGeminiQuota(inputs.agyUsage, nowMs),
     'agy-claude': normalizeAgyClaudeQuota(inputs.agyUsage, nowMs),
+    codex: normalizeCodexQuota(inputs.codexUsage, nowMs),
   };
   const of = (group: WatchedGroup): GroupQuota => {
     const q = normalized[group];
@@ -420,13 +449,13 @@ export function groupQuotas(inputs: WorkflowQuotaInputs, nowMs: number): Readonl
       pausedUntilMs: q.status === 'exhausted' && q.resetsAtEpochMs !== null && q.resetsAtEpochMs > nowMs ? q.resetsAtEpochMs : null,
     };
   };
-  return { 'claude-code': of('claude-code'), gemini: of('gemini'), 'agy-claude': of('agy-claude'), grok: { weeklyPct: null, pausedUntilMs: null } };
+  return { 'claude-code': of('claude-code'), gemini: of('gemini'), 'agy-claude': of('agy-claude'), codex: of('codex'), grok: { weeklyPct: null, pausedUntilMs: null } };
 }
 
 /** The model name a STATE.md 額度 line must hold, as a dash-separated word, to pause a runner; null: none can. */
 function familyOf(r: Runner): string | null {
   if (r.kind === 'subagent') return r.model;
-  if (r.kind === 'grok') return 'grok';
+  if (r.kind === 'grok' || r.kind === 'codex') return r.kind;
   return r.kind === 'agy' ? agyFamily(r.model) : null;
 }
 
@@ -458,15 +487,15 @@ export function quotaText(q: Pick<OptionQuota, 'group' | 'weeklyPct'>): string {
 export const pausedText = (untilMs: number): string => `（額度用完，${shortTime(untilMs)} 恢復）`;
 
 /** When a temporary workflow tied to `group` would end: its weekly reset, if one is ahead. */
-export function resetTimeOf(inputs: Pick<WorkflowQuotaInputs, 'statusline' | 'agyUsage'>, group: ResetGroup, nowMs: number): number | null {
+export function resetTimeOf(inputs: Pick<WorkflowQuotaInputs, 'statusline' | 'agyUsage' | 'codexUsage'>, group: ResetGroup, nowMs: number): number | null {
   const reading = weeklyReading(inputs, group);
   return reading !== null && reading.resetsAtMs > nowMs ? reading.resetsAtMs : null;
 }
 
 // ---- pstack seats (D2) ----
 
-/** A model of another vendor than the controller's (Claude): only agy's Gemini models. */
-const otherVendor = (r: Runner) => r.kind === 'agy' && r.model.startsWith('gemini-');
+/** A model of another vendor than the controller's (Claude): agy's Gemini models, and Codex (OpenAI). */
+const otherVendor = (r: Runner) => r.kind === 'codex' || (r.kind === 'agy' && r.model.startsWith('gemini-'));
 
 /**
  * The pstack seats that follow 「一般審查」: interrogate's third reviewer always; arena's second judge only when the
@@ -483,6 +512,7 @@ const RESET_SUMMARY: Readonly<Record<WatchedGroup, string>> = {
   'claude-code': 'Claude Code 每週額度恢復了',
   gemini: 'Gemini 每週額度恢復了',
   'agy-claude': 'agy 的 Claude 每週額度恢復了',
+  codex: 'Codex 每週額度恢復了',
 };
 export const EXPIRY_SUMMARY = '暫行分工到期，點這裡改回標準分工';
 
@@ -553,6 +583,7 @@ export function stampAt(ms: number, utcOffsetMin: number): string {
 
 const REVIEW_TEMPLATE = '用 gemini-neon 的程式碼審查範本（review.schema.json）';
 const SUBAGENT_RULE = '全新 context、只讀';
+const CODEX_CALL = 'Codex：`codex exec -s read-only "<prompt>"`，材料放 `.ai/`，只讀';
 
 /** How the controller calls a role's runner, in the rules file's words. */
 function howTo(role: WorkflowRole, r: Runner): string {
@@ -563,6 +594,9 @@ function howTo(role: WorkflowRole, r: Runner): string {
       return role === 'x' ? '主控直接用 WebSearch，回報時說明 X 的覆蓋率會變差' : '主控直接用 WebSearch；要比對很多來源時才派 Sonnet 子代理（effort medium）';
     case 'grok':
       return '透過 grok-x；只做研究，X 貼文標成「社群訊號」';
+    case 'codex':
+      if (role === 'analysis') return `${CODEX_CALL}；它不改檔，主控把結果寫進 .ai/plan.md`;
+      return role === 'review' || role === 'risky_review' ? `${CODEX_CALL}；審查格式照 review.schema.json` : CODEX_CALL;
     case 'subagent': {
       const kind = role === 'bulk_read' ? 'Explore 子代理，只讀' : `Claude 子代理，${SUBAGENT_RULE}`;
       return `${kind}；model ${r.model}、effort ${r.effort}`;
@@ -605,6 +639,7 @@ export function renderWorkflowRules({ active, templateName, utcOffsetMin }: Rule
   const option = (role: WorkflowRole) => optionOf(role, assignment[role])!;
   const seats = pstackSeats(assignment);
   const seatHow = (o: RoleOption) => (o.runner.kind === 'agy' ? `${o.label}：${REVIEW_TEMPLATE}` : `${o.label}：${howTo('review', o.runner)}`);
+  const judgeHow = (o: RoleOption) => (o.runner.kind === 'codex' ? `${CODEX_CALL}；讀它的回覆當評審意見` : '用 gemini-neon 的唯讀分析範本（讀 `.response`）');
   const until =
     expiry.kind === 'none'
       ? '期限：一直用，直到使用者在分工板改掉。'
@@ -626,11 +661,19 @@ export function renderWorkflowRules({ active, templateName, utcOffsetMin }: Rule
     `| pstack interrogate 審查席的 inherit-parent 席 | ${seats.interrogate.label} | ${seatHow(seats.interrogate)} |`,
     seats.arenaJudge === null
       ? '| pstack arena 評審席的 inherit-parent 席 | 空著 | 評審不能和主控同一家；回報時註明，盡量不用 arena |'
-      : `| pstack arena 評審席的 inherit-parent 席 | ${seats.arenaJudge.label} | 用 gemini-neon 的唯讀分析範本（讀 \`.response\`） |`,
+      : `| pstack arena 評審席的 inherit-parent 席 | ${seats.arenaJudge.label} | ${judgeHow(seats.arenaJudge)} |`,
     '',
     '- 高風險指：發布前、安裝與自動更新、設定檔與 hook、隱私與上傳、大型重構。',
     '- 審查子代理只拿 `.ai/plan.md`、`.ai/diff.patch` 和 diff 碰到的檔案，不給主控的推論。審查重點照 gemini-neon 的範本：邏輯與邊界情況、和計畫及既有程式是否一致、安全、命名與架構；回報格式照 review.schema.json。修正、重審（最多兩輪）、最後回報的規則和 CLAUDE.md 一樣，回報時寫實際的審查模型。',
     '- Grok 只做 X 研究，任何和程式碼有關的工作都不用 Grok。',
+    ...(WORKFLOW_ROLES.some((role) => option(role).runner.kind === 'codex') || seats.arenaJudge?.runner.kind === 'codex'
+      ? [
+          // CLAUDE.md's review order has no Codex in it, so there is no "next" after Codex (審查第 9 點).
+          `- Codex 只讀、不改檔。Codex 回報額度用完（quota）或重試後仍逾時時，${
+            WORKFLOW_ROLES.some((role) => option(role).runner.kind === 'agy') ? '從 CLAUDE.md「額度備援」程式碼審查順序的第一順位開始。' : '這份分工沒用 Gemini，直接用 Claude 子代理（Sonnet）。'
+          }`,
+        ]
+      : []),
     '- 呼叫任何模型前，仍先看 `.ai/STATE.md` 的「額度」區塊；某個席位的模型額度用完時，照 CLAUDE.md 的「額度備援」換下一順位。',
     // A workflow with no Gemini seat exists to spare that quota: the fallbacks must not reach for it either.
     ...(WORKFLOW_ROLES.some((role) => option(role).runner.kind === 'agy')
@@ -639,7 +682,7 @@ export function renderWorkflowRules({ active, templateName, utcOffsetMin }: Rule
           '- 這份分工沒有用到 Gemini：額度備援時跳過 Neon、Carbon、Hydrogen，直接用 Claude；X 研究在 Grok 之後直接用主控 WebSearch。只有 Claude Code 的額度用完時，才照 CLAUDE.md 請使用者改用 agy 接手。',
           '- 省 Claude 額度：主控能直接做的就不開子代理；子代理預設 Sonnet，Fable 只用在高風險審查；不跑 Workflow、ultra 審查這類多代理流程。',
         ]),
-    '- 這份檔案只在 Claude Code 生效。agy 當主控時不讀 `~/.claude/rules`，照 `.ai/STATE.md` 做。',
+    '- 這份檔案只在 Claude Code 生效。agy 或 Codex 當主控時不讀 `~/.claude/rules`，照 `.ai/STATE.md` 做。',
     '',
   ].join('\n');
 }
@@ -656,6 +699,15 @@ export interface OptionView {
   /** Its agy model is listed by `agy models` (always true for a runner that is not agy's): only these can be written. */
   available: boolean;
   quota: OptionQuota;
+  /** Why it may not run now: Codex not installed or logged out (第 4 點). Grayed like a paused one, still selectable. */
+  note: string | null;
+}
+
+/** A Codex option's note, from what the office knows of Codex; null for any other runner or a Codex that may run. */
+export function runnerNote(r: Runner, codex: { installed: boolean; login: LoginState }): string | null {
+  if (r.kind !== 'codex') return null;
+  if (!codex.installed) return '（Codex 沒有安裝）';
+  return codex.login === 'logged_out' ? '（Codex 沒有登入）' : null;
 }
 
 /** What main gives the renderer to draw the board. */

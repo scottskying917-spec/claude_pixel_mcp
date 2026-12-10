@@ -50,6 +50,13 @@ describe('parseOffice on the shipped map', () => {
     expect(tileAt(office, office.terminal)).toMatchObject({ kind: 'terminal', solid: true });
     expect(OFFICE_ROWS.join('').split('T')).toHaveLength(2);
   });
+
+  it('has one solid control panel at (16,12), right of the terminal, reachable from the spawn (12/9 第 4 點)', () => {
+    expect(office.console).toEqual({ x: 16, y: 12 });
+    expect(tileAt(office, office.console)).toMatchObject({ kind: 'console', solid: true });
+    expect(OFFICE_ROWS.join('').split('P')).toHaveLength(2);
+    expect(findPath(office, office.spawn, { x: 15, y: 12 }, [])).not.toBeNull();
+  });
 });
 
 describe('parseOffice finds the update box', () => {
@@ -192,6 +199,8 @@ describe('parseOffice rejects bad maps', () => {
     ['two spawns', replaceAt(OFFICE_ROWS, 3, 8, '@')],
     ['no terminal', OFFICE_ROWS.map((row) => row.replace('T', '.'))],
     ['two terminals', replaceAt(OFFICE_ROWS, 3, 8, 'T')],
+    ['no control panel', OFFICE_ROWS.map((row) => row.replace('P', '.'))],
+    ['two control panels', replaceAt(OFFICE_ROWS, 3, 8, 'P')],
     ['no update box', OFFICE_ROWS.map((row) => row.replace('b', '.'))],
     ['two update boxes', replaceAt(OFFICE_ROWS, 3, 8, 'b')],
     ['no file icon', OFFICE_ROWS.map((row) => row.replace('f', '.'))],

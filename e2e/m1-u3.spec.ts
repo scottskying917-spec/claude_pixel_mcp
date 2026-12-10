@@ -1,11 +1,12 @@
 import { _electron as electron, expect, test, type ElectronApplication } from '@playwright/test';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { displayPath } from '../src/shared/data-paths.ts';
 import { findWindowsTerminal, switchTerminalCommand } from '../src/shared/launcher.ts';
+import { linkExists, terminalPrograms } from '../src/shared/system-exe.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const ELECTRON = createRequire(import.meta.url)('electron') as string;
@@ -32,15 +33,6 @@ test.afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const linkExists = (path: string) => {
-  try {
-    lstatSync(path);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 test('--launch --project opens the terminal in the project, then the office bound to it', async () => {
   const project = join(dir, 'my project; new-tab calc');
   mkdirSync(project);
@@ -56,7 +48,7 @@ test('--launch --project opens the terminal in the project, then the office boun
     await expect.poll(() => existsSync(record)).toBe(true);
     const { plan, cwd } = JSON.parse(readFileSync(record, 'utf8')) as { plan: { file: string; args: string[]; cwd: string }; cwd: string };
     expect(cwd).toBe(project);
-    expect(plan).toEqual({ ...switchTerminalCommand({ projectDir: project, wtPath: findWindowsTerminal(process.env, linkExists), controller: 'claude' }), cwd: project });
+    expect(plan).toEqual({ ...switchTerminalCommand({ system: terminalPrograms(), projectDir: project, wtPath: findWindowsTerminal(process.env, linkExists), controller: 'claude' }), cwd: project });
   });
 
   await test.step('launcher.json in the isolated userData remembers the project', () => {

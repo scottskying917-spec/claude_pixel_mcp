@@ -86,8 +86,8 @@ test('M11 the menu’s 「使用說明」 row opens the cabinet on the manual; a
     await expect.poll(async () => (await state()).modelMenu?.selectedController).toBe('claude');
     expect(await heading('model-switch-menu')).toMatchObject({ title: '切換主控', about: ABOUT.menu, role: 'about', inside: true });
     const lines = await page.locator('#model-switch-menu > div').allTextContents();
-    // Fourteen rows, eleven shown: 「一鍵設定」 and 「使用說明」 are two of the three below.
-    expect(lines.at(-2)).toBe('▼ 下面還有 3 個');
+    // Fifteen rows, eleven shown: 「新增模型」, 「一鍵設定」 and 「使用說明」 are three of the four below.
+    expect(lines.at(-2)).toBe('▼ 下面還有 4 個');
   });
 
   await test.step('↑ from the first model wraps to 「使用說明」, and the hint says Enter opens it', async () => {
@@ -111,6 +111,7 @@ test('M11 the menu’s 「使用說明」 row opens the cabinet on the manual; a
       '  AI 找我 · 角色什麼時候會走過來找你',
       '  分工板 · 決定多模型分工裡每個席位由誰做',
       '  第一次設定 · 一鍵設定：接上 Claude Code 和 agy',
+      '  登入模型 · 控制台和「新增模型」：登入 Claude、Gemini、ChatGPT、Grok',
       '  常見問題 · 角色不動、變灰、按鍵沒反應…',
     ]);
     expect(existsSync(record())).toBe(false);

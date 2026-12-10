@@ -8,6 +8,7 @@
 import type { PixelAgy, PixelEvent, PixelSubagent } from './formats.ts';
 import { controllerLook, lookOfModel } from './looks.ts';
 import { AGENT_TOOLS, BASH_TOOLS } from './model-detector.ts';
+import { agyModelOf } from './model-switch.ts';
 import { QUOTA_OUT, QUOTA_OUT_SWITCH, REPLY, SUBAGENT_FINISHED, SUBAGENT_STARTED, TURN_DONE, plainPhrase } from './plain-text.ts';
 import { UNKNOWN_QUOTA, countdownSec, normalizeAllQuotas, type QuotaInputs } from './quota-normalizer.ts';
 import {
@@ -607,7 +608,7 @@ export function applyPixelEvent(m: OfficeMachine, e: PixelEvent): void {
 }
 
 /**
- * Koru's wait raised by agy once Claude Code is in control goes, with no history entry and no call: agy has no
+ * Koru's wait raised by agy once Claude Code (or Codex) is in control goes, with no history entry and no call: agy has no
  * SessionEnd, so nothing else would end it. A Claude turn's wait stays for Claude's own reply or SessionEnd, and agy's
  * work takes the seat from it anyway. Run after a switch and after the startup replay. One case still differs after a
  * restart: an agy wait raised while Claude Code was already in control stays until something else replaces it in the
@@ -615,7 +616,7 @@ export function applyPixelEvent(m: OfficeMachine, e: PixelEvent): void {
  */
 export function releaseStaleWait(m: OfficeMachine): boolean {
   const activity = fixed(m, 'opus').activity;
-  if (activity?.state !== 'waiting_user' || !activity.fromAgy || m.controller !== 'claude') return false;
+  if (activity?.state !== 'waiting_user' || !activity.fromAgy || agyModelOf(m.controller) !== null) return false;
   fixed(m, 'opus').activity = null;
   m.seq++;
   return true;

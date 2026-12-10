@@ -1,9 +1,11 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, posix, win32 } from 'node:path';
 import { AGY_CONTROLLER_ROLE, AGY_ROLE_ENV } from './agy-hook.ts';
-import { HANDOFF_PROMPT, agyModelOf, parseClaudeLaunch, parseControllerId } from './model-switch.ts';
+import { ACCOUNTS, CMD_UNSAFE, envValue, findOnPath, isFullPath, lookupPath, type AccountAction, type AccountId } from './accounts.ts';
+import { HANDOFF_PROMPT, agyModelOf, parseClaudeLaunch, parseCodexLaunch, parseControllerId } from './model-switch.ts';
 import { launchChoiceFor } from './conversations.ts';
-import type { ClaudeLaunch, ControllerId, SwitchLaunchChoice } from './types.ts';
+import { terminalPrograms, type TerminalPrograms } from './system-exe.ts';
+import type { ClaudeLaunch, CodexLaunch, ControllerId, SwitchLaunchChoice } from './types.ts';
 
 /** A process to start: never a shell, the arguments go to it as an array. */
 export interface SpawnPlan {
@@ -24,50 +26,88 @@ function claudeFlags(choice: SwitchLaunchChoice, claude: ClaudeLaunch | null): s
 }
 
 /**
- * The controller's CLI in `projectDir`: a new Windows Terminal window when `wtPath` is set, else a new console window.
- * Claude Code runs `claudeCommand`, with `--model <alias> --effort <level>` when `claude` is set, then `--resume` (its
- * picker) or `--resume <id>` as `launch` asks. An agy model resumes a
- * conversation by its id, or starts a new one with the fixed hand-off prompt in single quotes, which PowerShell takes
- * literally. PowerShell first marks that agy as the controller for its hook (`PIXEL_OFFICE_AGY_ROLE`): set on the
- * command line, since a new wt window does not reliably get the caller's environment, and removed once agy exits, so a
- * `claude` typed later in the same `-NoExit` window does not pass it on. The folder reaches wt only as
- * `-d`; without wt it travels only as the spawn's cwd, never on a command line. Each title has a space, so Node quotes
- * it and `start` reads it as the title.
+ * Codex (第 4 點) on its own default model at the menu's effort, a root `-c` that its `resume` takes too: a new
+ * conversation with the fixed hand-off prompt in single quotes, which PowerShell takes literally, or its own picker.
  */
-export function switchTerminalCommand({ projectDir, wtPath, controller, claudeCommand = 'claude', launch = { kind: 'new' }, claude = null }: {
+function codexCommand(cli: string, choice: SwitchLaunchChoice, codex: CodexLaunch | null): string {
+  const effort = codex === null ? '' : ` -c model_reasoning_effort=${codex.effort}`;
+  return `${cli}${effort}${choice.kind === 'resume-picker' ? ' resume' : ` '${HANDOFF_PROMPT}'`}`;
+}
+
+/**
+ * `command` in a new PowerShell window in `projectDir`: Windows Terminal when `wtPath` is set, else a new console window.
+ * The folder reaches wt only as `-d`; without wt it travels only as the spawn's cwd, never on a command line. Each
+ * title has a space, or Node quotes it anyway, so `start` reads it as the title. cmd and PowerShell go by their full
+ * paths: `start` and wt would otherwise look in the project folder first (審查第 1 點).
+ */
+function shellWindow({ projectDir, wtPath, system, title, command }: { projectDir: string; wtPath: string | null; system: TerminalPrograms; title: string; command: string }): { file: string; args: string[] } {
+  const shell = [system.powershell, '-NoLogo', '-NoExit', '-Command', command];
+  // A detached child with ignored stdio gets NUL for its std handles, so PowerShell spawned directly
+  // could not take input. `start` opens a fresh console window whose handles are the console's own.
+  if (wtPath === null) return { file: system.cmd, args: ['/d', '/c', 'start', title, ...shell] };
+  return { file: wtPath, args: ['-w', 'new', '-d', projectDir, '--title', title, ...shell].map(wtArg) };
+}
+
+/** The typographic quotes PowerShell reads as quotes, and control characters: a path holding one is refused. */
+const POWERSHELL_UNSAFE = /[\u2018-\u201e\x00-\x1f]/;
+
+/** Why a program cannot run in a new window: not on PATH, or its path holds a character the command line cannot carry. */
+export type ProgramRefusal = 'missing' | 'unsafe';
+
+/**
+ * How a new PowerShell window calls `program` (審查第 6 點): `& '<full path>'` of the first match on PATH in PATHEXT
+ * order, so an npm CLI runs as its `.cmd` shim, never as the `.ps1` a Restricted execution policy refuses. A `'` in
+ * the path is doubled, as PowerShell's single quotes read it (第 2 輪第 1 點); cmd's `start` and wt pass it as is.
+ */
+export function powershellCall(program: string, env: Record<string, string | undefined>, exists: (path: string) => boolean): { ok: true; call: string } | { ok: false; reason: ProgramRefusal } {
+  const { path, pathext } = lookupPath(env);
+  const file = findOnPath(program, path, pathext, exists);
+  if (file === null) return { ok: false, reason: 'missing' };
+  if (POWERSHELL_UNSAFE.test(file) || CMD_UNSAFE.test(file)) return { ok: false, reason: 'unsafe' };
+  return { ok: true, call: `& '${file.replaceAll("'", "''")}'` };
+}
+
+/**
+ * The controller's CLI in `projectDir`, in a new window (`shellWindow`), called as `cli` says (its bare name when
+ * none is given). Claude Code runs with `--model <alias> --effort <level>` when `claude` is set, then `--resume` (its
+ * picker) or `--resume <id>` as `launch` asks. Codex runs as `codexCommand` says. An agy model resumes a conversation by its id, or starts a new one with the
+ * fixed hand-off prompt in single quotes, which PowerShell takes literally. PowerShell first marks that agy as the
+ * controller for its hook (`PIXEL_OFFICE_AGY_ROLE`): set on the command line, since a new wt window does not reliably
+ * get the caller's environment, and removed once agy exits, so a `claude` typed later in the same `-NoExit` window
+ * does not pass it on.
+ */
+export function switchTerminalCommand({ projectDir, wtPath, system, controller, cli, launch = { kind: 'new' }, claude = null, codex = null }: {
   projectDir: string;
   wtPath: string | null;
+  system: TerminalPrograms;
   controller: ControllerId;
-  claudeCommand?: string;
+  cli?: string;
   launch?: SwitchLaunchChoice;
   claude?: ClaudeLaunch | null;
+  codex?: CodexLaunch | null;
 }): { file: string; args: string[] } {
   // The types admit any `agy:<text>` and any id; only whitelisted ones may reach a command line, whoever calls this.
   if (parseControllerId(controller) === null) throw new Error(`invalid controller: ${JSON.stringify(controller)}`);
   const choice = launchChoiceFor(controller, launch);
   if (choice === null) throw new Error(`invalid launch for ${controller}: ${JSON.stringify(launch)}`);
   if (claude !== null && (controller !== 'claude' || parseClaudeLaunch(claude) === null)) throw new Error(`invalid Claude Code launch for ${controller}: ${JSON.stringify(claude)}`);
-  const model = agyModelOf(controller);
-  const title = model === null ? 'Claude Code' : `agy ${model}`;
-  const agy = choice.kind === 'resume' ? `agy --model ${model} --conversation ${choice.id}` : `agy --model ${model} -i '${HANDOFF_PROMPT}'`;
-  const command = model === null ? claudeCommand + claudeFlags(choice, claude) : `$env:${AGY_ROLE_ENV}='${AGY_CONTROLLER_ROLE}'; try { ${agy} } finally { Remove-Item Env:${AGY_ROLE_ENV} -ErrorAction SilentlyContinue }`;
-  const shell = ['powershell.exe', '-NoLogo', '-NoExit', '-Command', command];
-  // A detached child with ignored stdio gets NUL for its std handles, so PowerShell spawned directly
-  // could not take input. `start` opens a fresh console window whose handles are the console's own.
-  if (wtPath === null) return { file: 'cmd.exe', args: ['/d', '/c', 'start', title, ...shell] };
-  return { file: wtPath, args: ['-w', 'new', '-d', projectDir, '--title', title, ...shell].map(wtArg) };
+  if (codex !== null && (controller !== 'codex' || parseCodexLaunch(codex) === null)) throw new Error(`invalid Codex launch for ${controller}: ${JSON.stringify(codex)}`);
+  const window = { projectDir, wtPath, system };
+  if (controller === 'claude') return shellWindow({ ...window, title: 'Claude Code', command: (cli ?? 'claude') + claudeFlags(choice, claude) });
+  if (controller === 'codex') return shellWindow({ ...window, title: 'Codex ChatGPT', command: codexCommand(cli ?? 'codex', choice, codex) });
+  const model = agyModelOf(controller)!;
+  const agyCli = cli ?? 'agy';
+  const agy = choice.kind === 'resume' ? `${agyCli} --model ${model} --conversation ${choice.id}` : `${agyCli} --model ${model} -i '${HANDOFF_PROMPT}'`;
+  const command = `$env:${AGY_ROLE_ENV}='${AGY_CONTROLLER_ROLE}'; try { ${agy} } finally { Remove-Item Env:${AGY_ROLE_ENV} -ErrorAction SilentlyContinue }`;
+  return shellWindow({ ...window, title: `agy ${model}`, command });
 }
 
-/** Windows env names are case-insensitive; a plain copy of the env may spell them `Path` or `LocalAppData`. */
-const envValue = (env: Record<string, string | undefined>, name: string) =>
-  Object.entries(env).find(([key]) => key.toUpperCase() === name)?.[1];
-
-/** The `wt.exe` app alias, then one on PATH; null when neither exists. */
+/** The `wt.exe` app alias, then one on PATH; null when neither exists. Only full paths: never one in the current folder. */
 export function findWindowsTerminal(env: Record<string, string | undefined>, exists: (path: string) => boolean): string | null {
   const localAppData = envValue(env, 'LOCALAPPDATA');
   const pathDirs = (envValue(env, 'PATH') ?? '').split(';').map((dir) => dir.trim().replace(/^"(.*)"$/, '$1'));
   const dirs = [localAppData && win32.join(localAppData, 'Microsoft', 'WindowsApps'), ...pathDirs];
-  return dirs.filter((dir): dir is string => Boolean(dir)).map((dir) => win32.join(dir, 'wt.exe')).find(exists) ?? null;
+  return dirs.filter((dir): dir is string => typeof dir === 'string' && isFullPath(dir)).map((dir) => win32.join(dir, 'wt.exe')).find(exists) ?? null;
 }
 
 interface LaunchInput {
@@ -78,22 +118,51 @@ interface LaunchInput {
   exists: (path: string) => boolean;
 }
 
+/** The real plan, or in isolated mode the fake terminal (`PIXEL_OFFICE_TERMINAL`) handed that plan as JSON instead. */
+function throughFakeTerminal(real: SpawnPlan, { env, execPath }: Pick<LaunchInput, 'env' | 'execPath'>, needsFake: string | null): SpawnPlan {
+  const isolated = Boolean(env.PIXEL_OFFICE_DATA_DIR);
+  const fake = isolated && env.PIXEL_OFFICE_TERMINAL;
+  if (isolated && !fake && needsFake !== null) throw new Error(needsFake);
+  if (!fake) return real;
+  return { file: execPath, args: [fake, JSON.stringify({ file: real.file, args: real.args, cwd: real.cwd })], cwd: real.cwd, env: { ELECTRON_RUN_AS_NODE: '1' } };
+}
+
+const wtPathOf = ({ env, exists }: Pick<LaunchInput, 'env' | 'exists'>) => (env.PIXEL_OFFICE_DATA_DIR && env.PIXEL_OFFICE_NO_WT === '1' ? null : findWindowsTerminal(env, exists));
+
 /**
  * What the model switch, or `--launch` for Claude Code, starts for `controller` in `projectDir`: always a new window, never one already open.
+ * The CLI goes by the full path `powershellCall` finds, else by its bare name, which PowerShell looks up on PATH only.
  * Tests set three seams, honored only in isolated mode: `PIXEL_OFFICE_TERMINAL` (a Node script that receives
- * the real plan as JSON instead of running it), `PIXEL_OFFICE_CLAUDE_CMD` (runs in place of `claude`, never of agy)
- * and `PIXEL_OFFICE_NO_WT=1` (acts as if wt were missing).
+ * the real plan as JSON instead of running it), `PIXEL_OFFICE_CLAUDE_CMD` (runs in place of `claude`, never of agy or
+ * Codex) and `PIXEL_OFFICE_NO_WT=1` (acts as if wt were missing).
  */
-export function switchLaunchPlan({ projectDir, controller, launch, claude, env, execPath, exists }: LaunchInput & { controller: ControllerId; launch?: SwitchLaunchChoice; claude?: ClaudeLaunch | null }): SpawnPlan {
-  const isolated = Boolean(env.PIXEL_OFFICE_DATA_DIR);
-  const claudeCommand = (isolated && env.PIXEL_OFFICE_CLAUDE_CMD) || 'claude';
-  const wtPath = isolated && env.PIXEL_OFFICE_NO_WT === '1' ? null : findWindowsTerminal(env, exists);
-  const real = { ...switchTerminalCommand({ projectDir, wtPath, controller, claudeCommand, launch, claude }), cwd: projectDir };
-  const fake = isolated && env.PIXEL_OFFICE_TERMINAL;
-  // `agy -i` runs the hand-off prompt at once and spends quota; nothing stands in for it, so an isolated run must fake the terminal.
-  if (isolated && !fake && controller !== 'claude') throw new Error('isolated mode launches agy only through PIXEL_OFFICE_TERMINAL');
-  if (!fake) return { ...real, env: {} };
-  return { file: execPath, args: [fake, JSON.stringify(real)], cwd: projectDir, env: { ELECTRON_RUN_AS_NODE: '1' } };
+export function switchLaunchPlan(input: LaunchInput & { controller: ControllerId; launch?: SwitchLaunchChoice; claude?: ClaudeLaunch | null; codex?: CodexLaunch | null }): SpawnPlan {
+  const { projectDir, controller, launch, claude, codex, env, exists } = input;
+  const program = controller === 'claude' || controller === 'codex' ? controller : 'agy';
+  const fakeClaude = controller === 'claude' && env.PIXEL_OFFICE_DATA_DIR ? env.PIXEL_OFFICE_CLAUDE_CMD : undefined;
+  const found = powershellCall(program, env, exists);
+  const cli = fakeClaude || (found.ok ? found.call : program);
+  const real = { ...switchTerminalCommand({ projectDir, wtPath: wtPathOf(input), system: terminalPrograms(env, exists), controller, cli, launch, claude, codex }), cwd: projectDir, env: {} };
+  // `agy -i` and `codex '<prompt>'` run the hand-off prompt at once and spend quota; nothing stands in for them, so an isolated run must fake the terminal.
+  return throughFakeTerminal(real, input, controller === 'claude' ? null : `isolated mode launches ${controller === 'codex' ? 'Codex' : 'agy'} only through PIXEL_OFFICE_TERMINAL`);
+}
+
+/**
+ * The accounts window's terminal (第 4 點): the official command for `action` on `id`, in a new window in `homeDir`,
+ * never a project's (審查第 1 點). Only the fixed command lines of `ACCOUNTS` can run, their program (the CLI, or npm
+ * for Codex's install) by the full path `powershellCall` finds, or why it cannot run. An isolated run must fake the
+ * terminal, so a test never logs anyone in.
+ */
+export function accountLaunchPlan(input: Omit<LaunchInput, 'projectDir'> & { homeDir: string; id: AccountId; action: AccountAction }): { ok: true; plan: SpawnPlan } | { ok: false; reason: ProgramRefusal } {
+  const { id, action, homeDir, env, exists } = input;
+  const command = ACCOUNTS[id].actions[action];
+  if (command === undefined) throw new Error(`${id} has no ${action} command`);
+  const [program, ...args] = command.split(' ');
+  const cli = powershellCall(program, env, exists);
+  if (!cli.ok) return cli;
+  const window = { projectDir: homeDir, wtPath: wtPathOf(input), system: terminalPrograms(env, exists), title: `${ACCOUNTS[id].command} ${action}` };
+  const real = { ...shellWindow({ ...window, command: [cli.call, ...args].join(' ') }), cwd: homeDir, env: {} };
+  return { ok: true, plan: throughFakeTerminal(real, input, 'isolated mode opens the accounts terminal only through PIXEL_OFFICE_TERMINAL') };
 }
 
 /** What a launch opens: the folder (undefined: none yet), whether to ask for one first, and whether Claude Code opens there. */

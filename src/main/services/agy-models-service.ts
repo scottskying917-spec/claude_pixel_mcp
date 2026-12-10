@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import type { DataMode } from '../../shared/data-paths.ts';
 import { writeTextAtomic } from '../../shared/launcher.ts';
 import { parseAgyModels } from '../../shared/model-switch.ts';
+import { exeOnPath, linkExists } from '../../shared/system-exe.ts';
 import type { AgyModelEntry, AgyModelsSource } from '../../shared/types.ts';
 
 /** Resolves with agy's stdout. Injectable so tests never run agy. */
@@ -32,9 +33,12 @@ const TTL_MS = 5 * 60_000;
 /** A failed run is retried this soon, so one bad moment (agy not signed in yet, a slow start) does not hide agy for long. */
 const RETRY_MS = 30_000;
 
-export const runAgyModels: AgyModelsRunner = () =>
+/** agy by its full path on PATH, never a bare name the office's folder could answer (審查第 1 點). */
+export const runAgyModels = (env: NodeJS.ProcessEnv = process.env, exists: (path: string) => boolean = linkExists): Promise<string> =>
   new Promise((done, fail) => {
-    execFile('agy', ['models'], { timeout: 10_000, windowsHide: true }, (error, stdout) => (error ? fail(error) : done(stdout)));
+    const agy = exeOnPath('agy', env, exists);
+    if (agy === null) return fail(new Error('agy is not on PATH'));
+    execFile(agy, ['models'], { timeout: 10_000, windowsHide: true }, (error, stdout) => (error ? fail(error) : done(stdout)));
   });
 
 /** Every model in `path`; none when the file is missing or unreadable. */

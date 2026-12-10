@@ -49,6 +49,10 @@ const resumeRow = (c: ConversationEntry): ConversationRow => ({
 const NEW_AGY: ConversationRow = { key: 'new', choice: { kind: 'new' }, label: '開新對話（讀 STATE.md）' };
 const NEW_CLAUDE: ConversationRow = { key: 'new', choice: { kind: 'new' }, label: '開新對話' };
 const CLAUDE_PICKER: ConversationRow = { key: 'resume-picker', choice: { kind: 'resume-picker' }, label: '從 Claude 的對話清單挑…' };
+const CODEX_PICKER: ConversationRow = { key: 'resume-picker', choice: { kind: 'resume-picker' }, label: '從 Codex 的對話清單挑…' };
+
+/** Codex's second step (第 4 點): a new one with the hand-off prompt, or `codex resume`, its own list. Its files are never read. */
+export const CODEX_CONVERSATION_ROWS: readonly ConversationRow[] = [NEW_AGY, CODEX_PICKER];
 
 /** agy's second step, from this project's conversations newest first: the newest (the cursor starts there), a new one, five more. */
 export function agyConversationRows(list: readonly ConversationEntry[]): ConversationRow[] {
@@ -62,14 +66,17 @@ export function claudeConversationRows(list: readonly ConversationEntry[]): Conv
   return newest === undefined ? [NEW_CLAUDE, CLAUDE_PICKER] : [resumeRow(newest), NEW_CLAUDE, ...others.slice(0, CLAUDE_OTHERS).map(resumeRow), CLAUDE_PICKER];
 }
 
-/** `raw` rebuilt as a choice `controller` can start, its id a UUID; null for anything else. No choice means a new one. */
+/**
+ * `raw` rebuilt as a choice `controller` can start, its id a UUID; null for anything else. No choice means a new one.
+ * Claude Code and Codex have their own picker; Codex resumes nothing by id.
+ */
 export function launchChoiceFor(controller: ControllerId, raw: unknown): SwitchLaunchChoice | null {
   if (raw === undefined) return { kind: 'new' };
   if (typeof raw !== 'object' || raw === null) return null;
   const { kind, id } = raw as { kind?: unknown; id?: unknown };
   if (kind === 'new') return { kind: 'new' };
-  if (kind === 'resume-picker') return controller === 'claude' ? { kind } : null;
-  return kind === 'resume' && typeof id === 'string' && isValidConversationId(id) ? { kind: 'resume', id } : null;
+  if (kind === 'resume-picker') return controller === 'claude' || controller === 'codex' ? { kind } : null;
+  return kind === 'resume' && controller !== 'codex' && typeof id === 'string' && isValidConversationId(id) ? { kind: 'resume', id } : null;
 }
 
 /** `launchChoiceFor`, and an id to resume must be one the renderer was shown (`allowedIds`). */

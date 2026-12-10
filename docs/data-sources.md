@@ -62,6 +62,21 @@
   `- <模型 ID> exhausted_at=<ISO 8601> resets_at=<ISO 8601>`
 - 待決定：要讀**哪個專案**的 `.ai/STATE.md`。建議讀啟動器開 Claude Code 時所在資料夾的那一份。
 
+### Codex（ChatGPT）⚠️ 非官方格式（12/9 第 4 點）
+- Codex 沒有公開的額度 API。社群的做法：讀 `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` 裡最新一筆 `payload.type === "token_count"` 的事件，`rate_limits.primary` 是 5 小時窗、`secondary` 是每週窗，各有 `used_percent`、`window_minutes` 和重置時間（`resets_at` 秒數，或舊版的 `resets_in_seconds`）。
+- `codex exec` 寫的 `rate_limits` 可能是 `null`，所以辦公室會往前看最近 8 個檔案，每個只讀最後 512 KB。
+- 讀不到、格式不對，或最新一筆超過 24 小時，就顯示「未知」（灰色）。隔離模式讀 `<data dir>/codex-sessions/`，不碰真的 `~/.codex`。
+- 這個格式不是官方文件，Codex 改版可能會變：變了就是灰色，不會猜。
+
+### 登入狀態（模型帳號視窗，12/9 第 4 點）
+- 只在模型帳號視窗開著時檢查（每 5 秒一次，一次一個指令，每個最多 15 秒），加上還沒從選單選過主控之前，每次啟動檢查一次（照 Claude Code → agy → Codex 找第一個已登入的）。都不花 token。
+- Claude Code：`claude auth status --json`，只讀 `loggedIn`，其他欄位（email、組織、id）一律不讀、不存、不顯示。
+- agy：沒有登入狀態指令，用 `agy usage --json`：回 `"status": "SUCCESS"` 算已登入。
+- Codex：`codex login status`，結束碼 0 是已登入，1 是未登入。
+- Grok：`grok usage`，有回答算已登入；失敗訊息提到登入（login、unauthorized…）算未登入，其他算「讀不到」。
+- 每個指令都在家目錄執行（不是專案資料夾），一次一個，stdin 馬上關掉；逾時或輸出太多時連它開的子程序一起結束。只有 stdout 當 JSON 讀，stderr 只用來判斷「要求登入」。npm 裝的 CLI（`.cmd`）透過 System32 的 cmd 執行，路徑裡有 `%`、`!`、`"`、`^`、`&`、`|`、`<`、`>` 的不執行（算讀不到）。
+- 指令在 PATH 上找不到就是「沒有安裝」（只看完整路徑的 PATH 資料夾，不選 `.ps1`）。隔離模式只看 `PIXEL_OFFICE_PATH`，只透過 `PIXEL_OFFICE_STATUS_CMD` 這個測試腳本問登入，絕不執行真的 CLI。
+
 ### 額度的顯示規則（研究結論）
 - 剩 10% 以下變黃，用完變紅，頭上顯示重置倒數。
 - 資料過期或讀不到時顯示「未知」（灰色），不要沿用舊顏色。

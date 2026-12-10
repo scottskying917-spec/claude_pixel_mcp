@@ -13,7 +13,7 @@ import { BUILT_IN_TEMPLATES } from './workflow.ts';
 import { answerFindMe, applySnapshot, assignSpots, createWorld, dumpState, isWalkable, stepTarget, tickCreatures, walkFrame, type World } from './world.ts';
 
 const office = parseOffice(OFFICE_ROWS);
-const NO_QUOTA_INPUTS: QuotaInputs = { statusline: null, agyUsage: null, stateQuota: null };
+const NO_QUOTA_INPUTS: QuotaInputs = { statusline: null, agyUsage: null, stateQuota: null, codexUsage: null };
 const find = (ch: string): Tile => {
   const y = OFFICE_ROWS.findIndex((row) => row.includes(ch));
   return { x: OFFICE_ROWS[y].indexOf(ch), y };
@@ -203,6 +203,7 @@ describe('dumpState modelMenu', () => {
       busy: false,
       error: null,
       setupSelected: false,
+      accountsSelected: false,
       helpSelected: false,
     };
     world.modelMenu = structuredClone(menu);

@@ -59,6 +59,8 @@
         display: -webkit-box;
         -webkit-box-orient: vertical;
         -webkit-line-clamp: 2;
+        /* Codex's roles start a line of their own at Sonnet's desk (第 4 點). */
+        white-space: pre-line;
         overflow: hidden;
         pointer-events: none;
         user-select: none;
@@ -238,8 +240,35 @@
       #setup-window .error { color: #ff6b6b; }
       #setup-window .notice { color: #8ce99a; }
       #setup-window .hint { margin-top: 2px; }
+      /* The accounts window (12/9 第 4 點): like the setup window, over the middle of the office, never focused. */
+      #accounts-window {
+        position: absolute;
+        top: 104px;
+        left: 50%;
+        transform: translateX(-50%);
+        width: 880px;
+        padding: 6px 12px;
+        background: rgba(20, 18, 30, 0.94);
+        border: 3px solid #a070e0;
+        box-shadow: 3px 3px 0 #000;
+        color: #f4ecd8;
+        font: 13px/1.45 Consolas, "Microsoft JhengHei", ui-monospace, monospace;
+        pointer-events: none;
+        user-select: none;
+      }
+      #accounts-window[hidden] { display: none; }
+      /* An account is one screen line however long; a notice, an error or an info line wraps inside the border. */
+      #accounts-window > div { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+      #accounts-window > .notice, #accounts-window > .error, #accounts-window > .info { white-space: pre-wrap; overflow-wrap: anywhere; }
+      #accounts-window .title { color: #ffe066; }
+      #accounts-window .info, #accounts-window .hint { color: #b8b8c4; }
+      #accounts-window .selected { background: #4ecdc4; color: #14121e; }
+      #accounts-window .muted { color: #a8a8b4; }
+      #accounts-window .error { color: #ff6b6b; }
+      #accounts-window .notice { color: #8ce99a; }
+      #accounts-window .hint { margin-top: 2px; }
       /* Each window's second line says what it is for (12/9 第 5 點). */
-      #model-switch-menu .about, #find-me-log .about, #subagent-list .about, #file-cabinet .about, #workflow-board .about, #setup-window .about { color: #a9d6e5; }
+      #model-switch-menu .about, #find-me-log .about, #subagent-list .about, #file-cabinet .about, #workflow-board .about, #setup-window .about, #accounts-window .about { color: #a9d6e5; }
       /* The bottom right corner: the update banner over the find-me banner, stacked so they never overlap. */
       #corner-banners {
         position: absolute;
@@ -346,6 +375,7 @@
     <div id="file-cabinet" hidden></div>
     <div id="workflow-board" hidden></div>
     <div id="setup-window" hidden></div>
+    <div id="accounts-window" hidden></div>
     <div id="corner-banners">
       <div id="update-banner" hidden><span class="text"></span><span class="close" title="關閉，這次不再提醒">✕</span></div>
       <div id="find-me-banner" hidden></div>

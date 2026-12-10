@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -152,10 +152,33 @@ describe('default mode', () => {
   });
 });
 
-it('runAgyModels runs `agy models` directly, with no shell, a 10 s timeout and no window', async () => {
+it('runAgyModels runs `agy models` by its full path on PATH, with no shell, a 10 s timeout and no window', async () => {
   execFile.mockImplementation((_file, _args, _options, callback: (error: Error | null, stdout: string) => void) => callback(null, FIXTURE));
-  expect(await runAgyModels()).toBe(FIXTURE);
-  expect(execFile).toHaveBeenCalledWith('agy', ['models'], { timeout: 10_000, windowsHide: true }, expect.any(Function));
+  const env = { PATH: '.;C:\\tools' };
+  expect(await runAgyModels(env, (p) => p === 'C:\\tools\\agy.exe' || p === 'agy.exe')).toBe(FIXTURE);
+  expect(execFile).toHaveBeenCalledWith('C:\\tools\\agy.exe', ['models'], { timeout: 10_000, windowsHide: true }, expect.any(Function));
+});
+
+it('runAgyModels runs nothing when PATH has no agy (審查第 1 點: never a bare name)', async () => {
+  execFile.mockClear();
+  await expect(runAgyModels({ PATH: 'C:\\tools' }, () => false)).rejects.toThrow(/not on PATH/);
+  expect(execFile).not.toHaveBeenCalled();
+});
+
+it('runAgyModels finds an agy that is an app execution alias, a link existsSync calls missing (第 2 輪第 2 點)', async () => {
+  execFile.mockClear();
+  execFile.mockImplementation((_file, _args, _options, callback: (error: Error | null, stdout: string) => void) => callback(null, FIXTURE));
+  const bin = mkdtempSync(join(tmpdir(), 'pixel-office-alias-'));
+  try {
+    // A junction to nowhere stands in for the alias: lstat sees it, existsSync follows it and finds nothing.
+    const alias = join(bin, 'agy.exe');
+    symlinkSync(join(bin, 'nowhere'), alias, 'junction');
+    expect(existsSync(alias)).toBe(false);
+    expect(await runAgyModels({ PATH: bin })).toBe(FIXTURE);
+    expect(execFile).toHaveBeenCalledWith(alias, ['models'], expect.anything(), expect.any(Function));
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
 });
 
 describe('every model, for the menu and the workflow board (M8)', () => {

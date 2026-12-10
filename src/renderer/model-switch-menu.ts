@@ -3,8 +3,8 @@
  * focus or the mouse, so the scene's single keydown handler feeds it every key while it is open.
  * All text goes in with `textContent`: labels, warnings and errors come from the main process.
  * Two steps since 12/8: Enter on a model asks for its conversations; Enter on one of those opens the terminal.
- * Below the models, 「一鍵設定」 (12/9 第 1 點) and 「使用說明」 (12/9 第 5 點) close the menu and hand over to the setup
- * window or the manual.
+ * Below the models, 「新增模型」 (12/9 第 4 點), 「一鍵設定」 (第 1 點) and 「使用說明」 (第 5 點) close the menu and hand over
+ * to the accounts window, the setup window or the manual.
  * One row per model since 12/9 (第 2 點): ←→ picks the row's effort, and each row keeps its own while the menu is open.
  */
 import { effortLabel } from '../shared/model-switch.ts';
@@ -18,11 +18,13 @@ export type MenuApi = Pick<Window['pixelApi'], 'listModelOptions' | 'listConvers
 export const MENU_TEXT = {
   title: '切換主控',
   about: '選一個模型，開新的終端機接手目前的工作',
+  accounts: '新增模型（登入 Claude、Gemini、ChatGPT、Grok）',
   setup: '一鍵設定',
   help: '使用說明',
   loading: '讀取模型清單…',
   rescanning: '重新掃描模型…',
   modelHint: '↑↓ 選擇 · ←→ 強度 · Enter 下一步 · Esc 關閉',
+  accountsHint: '↑↓ 選擇 · Enter 打開模型帳號 · Esc 關閉',
   setupHint: '↑↓ 選擇 · Enter 打開一鍵設定 · Esc 關閉',
   helpHint: '↑↓ 選擇 · Enter 打開使用說明 · Esc 關閉',
   above: (n: number) => `▲ 上面還有 ${n} 個`,
@@ -97,6 +99,7 @@ type MenuEvent =
   | { type: 'open'; request: number; refresh: boolean }
   | { type: 'loaded'; request: number; data: ModelSwitchMenuData }
   | { type: 'load-failed'; request: number; error: string }
+  | { type: 'rows-checked'; rows: ModelSwitchMenuData['rows'] }
   | { type: 'conversations-loaded'; request: number; conv: ConversationMenuData }
   | { type: 'conversations-failed'; request: number; error: string }
   | { type: 'key'; action: MenuAction; request: number }
@@ -113,6 +116,12 @@ function reduce(state: MenuState, event: MenuEvent): MenuState {
       return { kind: 'ready', data: event.data, index: startIndex(event.data), efforts: event.data.rows.map((r) => r.start), error: null };
     case 'load-failed':
       return state.kind === 'loading' && state.request === event.request ? { kind: 'failed', error: event.error } : state;
+    case 'rows-checked': {
+      // The same rows with Codex's login checked again (第 4 點): the cursor and every effort stay where they are.
+      if (state.kind === 'closed' || state.kind === 'loading' || state.kind === 'failed') return state;
+      const same = event.rows.length === state.data.rows.length && event.rows.every((r, i) => r.key === state.data.rows[i].key);
+      return same ? { ...state, data: { ...state.data, rows: event.rows } } : state;
+    }
     case 'conversations-loaded':
       if (state.kind !== 'loading-conversations' || state.request !== event.request) return state;
       return { kind: 'conversations', ...modelStep(state), conv: event.conv, row: 0, error: null };
@@ -143,7 +152,7 @@ function startIndex(data: ModelSwitchMenuData): number {
 }
 
 /** The rows after the models, in order: each closes the menu and hands over to its window. */
-const EXTRA_ROWS = ['setup', 'help'] as const;
+const EXTRA_ROWS = ['accounts', 'setup', 'help'] as const;
 type ExtraRow = (typeof EXTRA_ROWS)[number];
 
 /** The extra row under the model step's cursor, or null on a model. */
@@ -176,7 +185,12 @@ function onKey(state: MenuState, action: MenuAction, request: number): MenuState
   }
   if (action === 'back') return { kind: 'closed' };
   if (state.kind !== 'ready') return state;
-  if (action === 'confirm') return extraRowOf(state) !== null ? { kind: 'closed' } : { kind: 'loading-conversations', ...modelStep(state), request };
+  if (action === 'confirm') {
+    if (extraRowOf(state) !== null) return { kind: 'closed' };
+    // A row that cannot start now (Codex logged out) says why and stays.
+    const blocked = state.data.rows[state.index]?.blocked ?? null;
+    return blocked !== null ? { ...state, error: blocked } : { kind: 'loading-conversations', ...modelStep(state), request };
+  }
   if (action === 'left' || action === 'right') return changeEffort(state, action);
   return { ...state, index: step(state.index, action, state.data.rows.length + EXTRA_ROWS.length) };
 }
@@ -199,6 +213,7 @@ function dumpMenu(state: MenuState): ModelMenuDump {
     selectedRow: conv ? conv.conv.rows[conv.row].key : null,
     busy: state.kind === 'busy',
     error: state.kind === 'failed' || state.kind === 'ready' || state.kind === 'conversations' ? state.error : null,
+    accountsSelected: shown !== null && extraRowOf(shown) === 'accounts',
     setupSelected: shown !== null && extraRowOf(shown) === 'setup',
     helpSelected: shown !== null && extraRowOf(shown) === 'help',
   };
@@ -207,24 +222,26 @@ function dumpMenu(state: MenuState): ModelMenuDump {
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
- * Runs the menu over the IPC; `show` gets every new state, and `openSetup` or `openHelp` runs once Enter on
- * 「一鍵設定」 or 「使用說明」 closed the menu.
+ * Runs the menu over the IPC; `show` gets every new state, and `openAccounts`, `openSetup` or `openHelp` runs once Enter
+ * on 「新增模型」, 「一鍵設定」 or 「使用說明」 closed the menu.
  */
 export class ModelSwitchMenu {
   private readonly api: MenuApi;
   private readonly show: (state: MenuState) => void;
   private readonly openSetup: () => void;
   private readonly openHelp: () => void;
+  private readonly openAccounts: () => void;
   private state: MenuState = { kind: 'closed' };
   private opens = 0;
   /** Numbers each conversation list asked for, so only the latest reply lands. */
   private requests = 0;
 
-  constructor(api: MenuApi, show: (state: MenuState) => void, openHelp: () => void, openSetup: () => void) {
+  constructor(api: MenuApi, show: (state: MenuState) => void, openHelp: () => void, openSetup: () => void, openAccounts: () => void = () => undefined) {
     this.api = api;
     this.show = show;
     this.openHelp = openHelp;
     this.openSetup = openSetup;
+    this.openAccounts = openAccounts;
   }
 
   get isOpen(): boolean {
@@ -245,8 +262,22 @@ export class ModelSwitchMenu {
     const request = ++this.opens;
     this.dispatch({ type: 'open', request, refresh });
     this.api.listModelOptions({ refresh }).then(
-      (data) => this.dispatch({ type: 'loaded', request, data }),
+      (data) => {
+        this.dispatch({ type: 'loaded', request, data });
+        if (data.codexChecking) this.awaitCodexCheck(request);
+      },
       (error: unknown) => this.dispatch({ type: 'load-failed', request, error: `could not read the model list: ${errorText(error)}` }),
+    );
+  }
+
+  /** Main checks Codex again behind the menu (第 4 點): its answer updates the rows of open `request`, if still up. */
+  private awaitCodexCheck(request: number): void {
+    this.api.listModelOptions({ waitCodex: true }).then(
+      (data) => {
+        if (request === this.opens) this.dispatch({ type: 'rows-checked', rows: data.rows });
+      },
+      // The last check's rows stay: a switch to Codex checks it again before it opens anything.
+      () => undefined,
     );
   }
 
@@ -260,6 +291,7 @@ export class ModelSwitchMenu {
     const chosen = now.kind === 'closed' || now.kind === 'loading' || now.kind === 'failed' ? null : chosenModel(now);
     if (before.kind === 'ready' && now.kind === 'loading-conversations' && chosen) this.listConversations(chosen, ++this.requests);
     const extra = before.kind === 'ready' && action === 'confirm' ? extraRowOf(before) : null;
+    if (extra === 'accounts') this.openAccounts();
     if (extra === 'setup') this.openSetup();
     if (extra === 'help') this.openHelp();
     if (before.kind === 'conversations' && now.kind === 'busy' && chosen) this.switchTo(chosen, now.conv.rows[now.row].choice);
@@ -272,8 +304,8 @@ export class ModelSwitchMenu {
     );
   }
 
-  private switchTo({ controller, claude }: ModelRowEffort, choice: SwitchLaunchChoice): void {
-    this.api.switchController(controller, choice, claude ?? undefined).then(
+  private switchTo({ controller, claude, codex }: ModelRowEffort, choice: SwitchLaunchChoice): void {
+    this.api.switchController(controller, choice, claude ?? undefined, codex ?? undefined).then(
       (result) => this.dispatch({ type: 'switched', result }),
       (error: unknown) => this.dispatch({ type: 'switched', result: { ok: false, error: errorText(error) } }),
     );
@@ -335,7 +367,7 @@ export function menuLines(state: MenuState): MenuLine[] {
     ...more(rows.length - to, MENU_TEXT.below),
     ...(data.warning === null ? [] : [{ role: 'warning', text: data.warning } as const]),
     ...(error === null ? [] : [{ role: 'error', text: error } as const]),
-    { role: 'hint', text: { setup: MENU_TEXT.setupHint, help: MENU_TEXT.helpHint, none: MENU_TEXT.modelHint }[extraRowOf(state) ?? 'none'] },
+    { role: 'hint', text: { accounts: MENU_TEXT.accountsHint, setup: MENU_TEXT.setupHint, help: MENU_TEXT.helpHint, none: MENU_TEXT.modelHint }[extraRowOf(state) ?? 'none'] },
   ];
 }
 

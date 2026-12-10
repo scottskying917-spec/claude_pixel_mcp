@@ -1,0 +1,165 @@
+{
+  "id": "creature_codex",
+  "name": "Tobi",
+  "concept": "ChatGPT's cat for Codex (12/9 第 4 點): a round silver-white kitten with pink-lined pointed ears, a white muzzle with a pink nose, an OpenAI-green collar, and a tail that curls up behind it",
+  "license": "CC-BY-4.0",
+  "size": [
+    16,
+    16
+  ],
+  "directions": [
+    "down",
+    "left",
+    "right",
+    "up"
+  ],
+  "palette": {
+    ".": "#00000000",
+    "K": "#16181D",
+    "O": "#2E323C",
+    "A": "#C3C8D2",
+    "B": "#E3E6EC",
+    "H": "#F7F8FA",
+    "C": "#FFFFFF",
+    "P": "#FF8FA8",
+    "W": "#FFFFFF",
+    "Y": "#10A37F"
+  },
+  "frames": {
+    "down_idle": {
+      "rows": [
+        "................",
+        "..OO........OO..",
+        "..OPAO....OAPO..",
+        "..OPAAOOOOAAPO..",
+        "..OAAAAAAAAAAO..",
+        ".OAAAAAAAAAAAAO.",
+        ".OAKWAAAAAAKWAO.",
+        ".OAKKAAAAAAKKAO.",
+        ".OBACCCPPCCCABO.",
+        "..OBCCCCCCCCBO..",
+        "...OOAYYYYAOO...",
+        "...OAABBBBAAO...",
+        "...OAABCCBAAO...",
+        "...OAAO..OAAO...",
+        "...KAAK..KAAK...",
+        "...KKKK..KKKK..."
+      ]
+    },
+    "down_step_a": {
+      "base": "down_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": "...OAABCCBAAO...",
+        "13": "...KAAK..OAAO...",
+        "14": "...KKKK..KAAK...",
+        "15": ".........KKKK..."
+      }
+    },
+    "down_step_b": {
+      "base": "down_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": "...OAABCCBAAO...",
+        "13": "...OAAO..KAAK...",
+        "14": "...KAAK..KKKK...",
+        "15": "...KKKK........."
+      }
+    },
+    "left_idle": {
+      "rows": [
+        "................",
+        "....OO..OO......",
+        "...OPAOOAPO.....",
+        "...OAAAAAAO.....",
+        "..OAAAAAAAAO....",
+        ".OAKWAAAAAAO....",
+        ".OAKKAAAAAAO....",
+        "OCCPAAAAAAAO....",
+        ".OCCCAAAAAO.....",
+        "..OOYYYAAOO..OO.",
+        "...OAAAAAAAOOAO.",
+        "...OABBBBAAAAO..",
+        "...OABCCBAAAO...",
+        "....OAO..OAO....",
+        "....KAK..KAK....",
+        "....KKK..KKK...."
+      ]
+    },
+    "left_step_a": {
+      "base": "left_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": "...OABCCBAAAO...",
+        "13": "...OAO....OAO...",
+        "14": "..KAK......KAK..",
+        "15": "..KKK......KKK.."
+      }
+    },
+    "left_step_b": {
+      "base": "left_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": "...OABCCBAAAO...",
+        "13": "....OAO.OAO.....",
+        "14": "....KAK.KAK.....",
+        "15": "....KKK.KKK....."
+      }
+    },
+    "right_idle": {
+      "mirror": "left_idle"
+    },
+    "right_step_a": {
+      "mirror": "left_step_a"
+    },
+    "right_step_b": {
+      "mirror": "left_step_b"
+    },
+    "up_idle": {
+      "rows": [
+        "................",
+        "..OO........OO..",
+        "..OAAO....OAAO..",
+        "..OAAAOOOOAAAO..",
+        "..OAAAAAAAAAAO..",
+        ".OAAAAAAAAAAAAO.",
+        ".OAHAAAAAAAAHAO.",
+        ".OAAAAAAAAAAAAO.",
+        ".OBAAAAAAAAAABO.",
+        "..OBAAAAAAAABO..",
+        "...OOYYYYYYOO...",
+        "...OAABBBBAAO...",
+        "...OAAAOOAAAO...",
+        "...OAAO..OAAO...",
+        "...KAAK..KAAK...",
+        "...KKKK..KKKK..."
+      ]
+    },
+    "up_step_a": {
+      "base": "up_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": "...OAAAOOAAAO...",
+        "13": "...KAAK..OAAO...",
+        "14": "...KKKK..KAAK...",
+        "15": ".........KKKK..."
+      }
+    },
+    "up_step_b": {
+      "base": "up_idle",
+      "body_bob_y": -1,
+      "bob_end_row": 11,
+      "patch": {
+        "12": "...OAAAOOAAAO...",
+        "13": "...OAAO..KAAK...",
+        "14": "...KAAK..KKKK...",
+        "15": "...KKKK........."
+      }
+    }
+  }
+}

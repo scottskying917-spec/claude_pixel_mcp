@@ -258,6 +258,7 @@ describe('exhausted', () => {
           fetchedAtMs: T0,
         },
         stateQuota: [],
+        codexUsage: null,
       },
       T0,
     );
@@ -282,6 +283,7 @@ describe('exhausted', () => {
           statusline: { updated_at: new Date(T0).toISOString(), rate_limits: { five_hour: { used_percentage: used, resets_at: (T0 + 90 * SEC) / 1000 } } },
           agyUsage: null,
           stateQuota: [],
+          codexUsage: null,
         },
         T0,
       );
@@ -584,6 +586,7 @@ describe('setController', () => {
       fetchedAtMs: T0,
     },
     stateQuota: [],
+    codexUsage: null,
   };
 
   it('starts on Claude Code', () => {
@@ -731,6 +734,7 @@ describe('AI 找我: who comes to find the player (D2)', () => {
         statusline: { updated_at: new Date(T0).toISOString(), rate_limits: { five_hour: { used_percentage: 100 - remainingPct, resets_at: resetsAt / 1000 } } },
         agyUsage: null,
         stateQuota: [],
+        codexUsage: null,
       },
       T0,
     );
@@ -841,6 +845,7 @@ describe('AI 找我: who comes to find the player (D2)', () => {
             fetchedAtMs: T0,
           },
           stateQuota: [],
+          codexUsage: null,
         },
         T0,
       );
@@ -1475,7 +1480,7 @@ describe("agy's own hook (plan G3)", () => {
     it('after a switch to another agy model, its new conversation works on Koru, turn after turn, not held by the old wait', () => {
       const o = agyOffice({ controller: AGY_OPUS });
       o.turn(CONTROLLER);
-      setController(o.m, 'agy:gemini-4-neon-high', { statusline: null, agyUsage: null, stateQuota: null }, T0 + 5 * SEC);
+      setController(o.m, 'agy:gemini-4-neon-high', { statusline: null, agyUsage: null, stateQuota: null, codexUsage: null }, T0 + 5 * SEC);
       expect(o.state(5 * SEC, 'opus')).toBe('waiting_user');
       o.feedAgy(6 * SEC, agyPreInvocation(0, 1, OTHER_AGY), CONTROLLER);
       expect(o.creature(6 * SEC, 'opus')).toMatchObject({ state: 'working', task: '思考中' });
@@ -1530,7 +1535,7 @@ describe("agy's own hook (plan G3)", () => {
   });
 
   describe("a wait from the tool that is no longer in control is released (agy has no SessionEnd)", () => {
-    const inputs = { statusline: null, agyUsage: null, stateQuota: null };
+    const inputs = { statusline: null, agyUsage: null, stateQuota: null, codexUsage: null };
 
     it("switching back to Claude Code frees Koru from agy's wait, and Claude's new session works on it", () => {
       const o = agyOffice({ controller: AGY_OPUS });
@@ -1591,7 +1596,7 @@ describe("agy's own hook (plan G3)", () => {
 });
 
 describe('looks: each creature looks like the model it runs (12/9 第 3 點)', () => {
-  const NO_INPUTS = { statusline: null, agyUsage: null, stateQuota: null };
+  const NO_INPUTS = { statusline: null, agyUsage: null, stateQuota: null, codexUsage: null };
   const looks = (o: ReturnType<typeof office>, offsetMs: number) => Object.fromEntries(o.snapshot(offsetMs).creatures.map((c) => [c.instanceId, c.look]));
 
   it('starts every fixed creature in its own look', () => {

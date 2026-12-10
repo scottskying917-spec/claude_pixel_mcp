@@ -44,6 +44,8 @@ const FONT: Readonly<Record<string, Bitmap>> = {
   '?': ['###', '..#', '.##', '...', '.#.'],
   A: ['.#.', '#.#', '###', '#.#', '#.#'],
   G: ['.##', '#..', '#.#', '#.#', '.##'],
+  P: ['##.', '#.#', '##.', '#..', '#..'],
+  T: ['###', '.#.', '.#.', '.#.', '.#.'],
   Y: ['#.#', '#.#', '.#.', '.#.', '.#.'],
 };
 
@@ -101,6 +103,7 @@ const DEPTH = 10_000;
 const BAR_WIDTH = 14;
 const BAR_HEIGHT = 4;
 const AGY_TEAL = 0x4ecdc4;
+const CODEX_GREEN = 0x8ce99a;
 
 function drawBitmap(g: Phaser.GameObjects.Graphics, bitmap: Bitmap, x: number, y: number, color?: number): void {
   bitmap.forEach((row, dy) => {
@@ -242,7 +245,10 @@ export class CreatureOverlay {
         g.fillStyle(bar.color).fillRect(left + 1, y + 3, Math.ceil(bar.fill * inner), BAR_HEIGHT - 2);
       }
       // Left of the bar, on the floor beside the desk: clear of the face, the bar and the cues over the head.
-      if (badge === 'agy') drawLabel(g, 'AGY', x - BAR_WIDTH / 2 - 2 - (textWidth('AGY') + 2), y + 1, AGY_TEAL);
+      if (badge !== null) {
+        const text = badge === 'agy' ? 'AGY' : 'GPT';
+        drawLabel(g, text, x - BAR_WIDTH / 2 - 2 - (textWidth(text) + 2), y + 1, badge === 'agy' ? AGY_TEAL : CODEX_GREEN);
+      }
     }
 
     // Around the feet: the head layer is moved with the sprite.

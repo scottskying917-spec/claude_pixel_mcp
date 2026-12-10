@@ -9,6 +9,7 @@ import { MODEL_IDS, type FindMeEvent, type Look, type OfficeSnapshot, type Updat
 import { bannerShown, updateBannerText, updateStartable } from '../shared/update.ts';
 import type { Visits } from '../shared/visits.ts';
 import { answerFindMe, applySnapshot, createWorld, dumpState } from '../shared/world.ts';
+import { AccountsWindow, accountsLines } from './accounts-window.ts';
 import { FileCabinet, cabinetLines } from './file-cabinet.ts';
 import { FindMeLogView, logLines } from './find-me-log-view.ts';
 import { BANNER_MS, countFindMe } from './find-me.ts';
@@ -44,7 +45,8 @@ window.pixelApi.onSnapshot(show);
 void window.pixelApi.getSnapshot().then(show);
 
 const menuEl = document.getElementById('model-switch-menu')!;
-// 「使用說明」 in the menu closes it and opens the cabinet on the manual; 「一鍵設定」 closes it and opens the setup window.
+// 「使用說明」 in the menu closes it and opens the cabinet on the manual; 「一鍵設定」 the setup window; 「新增模型」 the
+// accounts window (12/9 第 4 點).
 const menu: ModelSwitchMenu = new ModelSwitchMenu(
   window.pixelApi,
   (state) => {
@@ -53,6 +55,7 @@ const menu: ModelSwitchMenu = new ModelSwitchMenu(
   },
   () => cabinet.open('manual'),
   () => setupWindow.open(),
+  () => accountsWindow.open(),
 );
 
 const logEl = document.getElementById('find-me-log')!;
@@ -75,6 +78,12 @@ const setupEl = document.getElementById('setup-window')!;
 const setupWindow: SetupWindow = new SetupWindow(window.pixelApi, (state) => {
   renderLines(setupEl, setupLines(state));
   world.setup = setupWindow.dump();
+});
+
+const accountsEl = document.getElementById('accounts-window')!;
+const accountsWindow: AccountsWindow = new AccountsWindow(window.pixelApi, (state) => {
+  renderLines(accountsEl, accountsLines(state));
+  world.accounts = accountsWindow.dump();
 });
 
 const subagentsEl = document.getElementById('subagent-list')!;
@@ -263,6 +272,7 @@ const scene = new OfficeScene({
   cabinet,
   board,
   setup: setupWindow,
+  accounts: accountsWindow,
   visits,
   idle: idleSettings(window.pixelApi.isolated, window.pixelApi.idleArgs),
   names,

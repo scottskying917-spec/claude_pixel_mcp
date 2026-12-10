@@ -16,7 +16,7 @@ describe('manualChapters', () => {
   it('has every chapter, in order, each with a title, a summary and a body', () => {
     const chapters = manualChapters(realName);
     expect(chapters.map((c) => c.id)).toEqual([...MANUAL_CHAPTER_IDS]);
-    expect(chapters.map((c) => c.title)).toEqual(['怎麼走路', '辦公室裡的東西', '角色和顏色', 'AI 找我', '分工板', '第一次設定', '常見問題']);
+    expect(chapters.map((c) => c.title)).toEqual(['怎麼走路', '辦公室裡的東西', '角色和顏色', 'AI 找我', '分工板', '第一次設定', '登入模型', '常見問題']);
     for (const c of chapters) {
       expect(c.title.trim()).not.toBe('');
       expect(c.summary.trim()).not.toBe('');

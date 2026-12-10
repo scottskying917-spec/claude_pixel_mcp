@@ -1,4 +1,5 @@
-import type { CabinetListData, CabinetReadResult, ClaudeLaunch, ControllerId, ConversationMenuData, CustomSoundData, FindMeEntry, FindMeEvent, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot, OfficeStateDump, SwitchLaunchChoice, UpdateState } from '../shared/types.ts';
+import type { AccountAction, AccountId, AccountStatus } from '../shared/accounts.ts';
+import type { CabinetListData, CabinetReadResult, ClaudeLaunch, CodexLaunch, ControllerId, ConversationMenuData, CustomSoundData, FindMeEntry, FindMeEvent, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot, OfficeStateDump, SwitchLaunchChoice, UpdateState } from '../shared/types.ts';
 import type { SetupData, SetupItemId, SetupResult } from '../shared/setup.ts';
 import type { Assignment, ExpiryChoice, WorkflowBoardData, WorkflowResult, WorkflowStatus } from '../shared/workflow.ts';
 
@@ -18,14 +19,18 @@ declare global {
       /** Returns the unsubscribe function. */
       onSnapshot(listener: (snapshot: OfficeSnapshot) => void): () => void;
       /** The model switch menu's rows and the bound folder's name; `refresh` runs `agy models` again, past main's cache (12/9 D7). */
-      listModelOptions(options?: { refresh?: boolean }): Promise<ModelSwitchMenuData>;
+      listModelOptions(options?: { refresh?: boolean; waitCodex?: boolean }): Promise<ModelSwitchMenuData>;
       /** The second step for `controller` (12/8): Claude Code's three ways in, or agy's conversations by id. */
       listConversations(controller: ControllerId): Promise<ConversationMenuData>;
       /**
        * Opens a new terminal for `controller` in the bound project, as `choice` asks (none: a new conversation), Claude Code with
-       * `claude`'s model and effort (none: its own defaults); on success Opus's quota source follows it.
+       * `claude`'s model and effort, Codex with `codex`'s effort (none: their own defaults); on success Opus's quota source follows it.
        */
-      switchController(controller: ControllerId, choice?: SwitchLaunchChoice, claude?: ClaudeLaunch): Promise<ModelSwitchResult>;
+      switchController(controller: ControllerId, choice?: SwitchLaunchChoice, claude?: ClaudeLaunch, codex?: CodexLaunch): Promise<ModelSwitchResult>;
+      /** Every account's CLI and login, checked now (12/9 第 4 點); only the accounts window asks. */
+      checkAccounts(): Promise<AccountStatus[]>;
+      /** Opens a new terminal running the official command for `action` on `id`, after the window asked. */
+      runAccountAction(id: AccountId, action: AccountAction): Promise<{ ok: true } | { ok: false; error: string }>;
       /** A creature coming to find the player (`toast`: it was Tier 1). Returns the unsubscribe function. */
       onFindMe(listener: (event: FindMeEvent) => void): () => void;
       /** The find-me log, newest first, at most 100. */

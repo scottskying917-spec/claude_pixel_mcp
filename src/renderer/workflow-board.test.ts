@@ -19,6 +19,7 @@ function boardData(over: Partial<WorkflowBoardData> = {}): WorkflowBoardData {
         label: optionLabel(o),
         available: !o.id.includes('hydrogen'),
         quota: { group: o.id.startsWith('agy:') ? 'gemini' : o.id === 'grok' ? 'grok' : 'claude-code', weeklyPct: o.id.startsWith('agy:') ? 7 : 85, pausedUntilMs: o.id === 'agy:gemini-4-neon-high' ? PAUSED_UNTIL : null },
+        note: null,
       })),
     })),
     active: null,
@@ -126,12 +127,15 @@ describe('the draft', () => {
     t.press('ArrowLeft');
     t.press('ArrowLeft');
     t.press('ArrowLeft');
+    expect(t.dump()!.draft!.analysis).toBe('codex');
+    t.press('ArrowLeft');
     expect(t.dump()!.draft!.analysis).toBe('sub:sonnet-high');
     expect(t.text()[2]).toBe('流程：分析 Sonnet → 實作 主控 → 審查 Neon／高風險 Neon');
   });
 
   it('Enter on a role writes the draft with its expiry; the reply shows what was written and how it takes effect', async () => {
     const t = await opened();
+    t.press('ArrowLeft');
     t.press('ArrowLeft');
     t.press('Enter');
     expect(t.dump()).toMatchObject({ busy: true });
@@ -273,5 +277,23 @@ describe('loading', () => {
     const t = await opened(boardData({ warning: '分工設定檔（workflow.json）讀不懂，已略過', controllerLabel: 'agy · Claude Opus 5.5 (High)' }));
     expect(t.lines()).toContainEqual({ role: 'warning', text: '分工設定檔（workflow.json）讀不懂，已略過' });
     expect(t.text()[3]).toContain('agy · Claude Opus 5.5 (High)（用門口的電腦切換）：agy 不讀這份分工');
+  });
+
+  it('a Codex controller says Codex does not read the rules (第 4 點)', async () => {
+    const t = await opened(boardData({ controllerLabel: 'ChatGPT · Codex' }));
+    expect(t.text()[3]).toContain('ChatGPT · Codex（用門口的電腦切換）：Codex 不讀這份分工');
+  });
+
+  it('an option main notes as unusable (Codex not installed) is grayed with the reason, still selectable, with a warning', async () => {
+    const data = boardData();
+    const withNote = { ...data, roles: data.roles.map((r) => ({ ...r, options: r.options.map((o) => (o.id === 'codex' ? { ...o, note: '（Codex 沒有安裝）' } : o)) })) };
+    const t = await opened(withNote);
+    t.press('ArrowLeft');
+    expect(t.dump()!.draft!.analysis).toBe('codex');
+    const analysis = t.lines()[4];
+    expect(analysis.role).toBe('selected paused');
+    expect(analysis.text).toContain('Codex（唯讀）');
+    expect(analysis.text).toContain('（Codex 沒有安裝）');
+    expect(t.text()).toContain(BOARD_TEXT.noteWarning);
   });
 });

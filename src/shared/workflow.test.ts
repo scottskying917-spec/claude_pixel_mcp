@@ -26,7 +26,10 @@ import {
   quotaResetCall,
   quotaText,
   renderWorkflowRules,
+  shortName,
+  weeklyReading,
   resetTimeOf,
+  runnerNote,
   stampAt,
   statusOf,
   trackQuotaResets,
@@ -191,6 +194,7 @@ const inputs = (over: Partial<WorkflowQuotaInputs> = {}): WorkflowQuotaInputs =>
   statusline: statusline(15),
   agyUsage: { data: usage({ weekly: 0.07, weeklyReset: '2026-12-12T22:23:00Z' }), fetchedAtMs: NOW },
   boundQuota: null,
+  codexUsage: null,
   ...over,
 });
 
@@ -386,5 +390,52 @@ describe('desk labels (12/9 第 3 點)', () => {
   it("names an agy model that looks unlike its desk: Carbon at Neon's; Hydrogen roles go to Hydrogen's desk", () => {
     const custom = { ...STANDARD_ASSIGNMENT, review: 'agy:gemini-4-carbon-high', risky_review: 'agy:gemini-4-neon-xhigh', google: 'agy:gemini-4-hydrogen-high', x: 'websearch', bulk_read: 'sub:haiku-medium' } as const;
     expect(deskLabels(custom)).toEqual({ opus: '主控：X', neon: '分析、審查(Carbon)、高風險', hydrogen: 'Google', grok: '', sonnet: '讀檔(Haiku)' });
+  });
+});
+
+describe('Codex on the board (12/9 第 4 點 L6, L7)', () => {
+  const CODEX_AT = Date.parse('2026-12-09T05:00:00Z');
+  const codexUsage = { atMs: CODEX_AT, primary: { usedPercent: 40, resetsAtMs: NOW + HOUR }, secondary: { usedPercent: 91, resetsAtMs: NOW + 30 * HOUR } };
+
+  it('is offered only where reading is the work, last, as Codex（唯讀）', () => {
+    const where = WORKFLOW_ROLES.filter((role) => ROLE_OPTIONS[role].some((o) => o.id === 'codex'));
+    expect(where).toEqual(['analysis', 'review', 'risky_review', 'bulk_read']);
+    for (const role of where) expect(ROLE_OPTIONS[role].at(-1)).toMatchObject({ id: 'codex', label: 'Codex（唯讀）' });
+    expect(shortName({ kind: 'codex' })).toBe('Codex');
+  });
+
+  it('writes how to call it read-only into the rules file, with the fallback when its quota runs out', () => {
+    const text = renderWorkflowRules({ active: active({ ...CLAUDE_ONLY, review: 'codex', analysis: 'codex' }), templateName: null, utcOffsetMin: 0 });
+    expect(text).toContain('| 階段 3 程式碼審查（一般） | Codex（唯讀） | Codex：`codex exec -s read-only "<prompt>"`，材料放 `.ai/`，只讀；審查格式照 review.schema.json |');
+    expect(text).toContain('Codex：`codex exec -s read-only "<prompt>"`，材料放 `.ai/`，只讀；它不改檔，主控把結果寫進 .ai/plan.md');
+    expect(text).toContain('- Codex 只讀、不改檔。');
+    expect(text).toContain('agy 或 Codex 當主控時不讀');
+    // CLAUDE.md's review order has no Codex, so its fallback never says "the next one" (審查第 9 點).
+    expect(text).toContain('Codex 回報額度用完（quota）或重試後仍逾時時，這份分工沒用 Gemini，直接用 Claude 子代理（Sonnet）。');
+    const withGemini = renderWorkflowRules({ active: active({ ...template('standard').assignment, review: 'codex' }), templateName: null, utcOffsetMin: 0 });
+    expect(withGemini).toContain('Codex 回報額度用完（quota）或重試後仍逾時時，從 CLAUDE.md「額度備援」程式碼審查順序的第一順位開始。');
+    expect(`${text}${withGemini}`).not.toMatch(/Codex[^\n]*程式碼審查順序的下一順位/);
+    expect(renderWorkflowRules({ active: active(CLAUDE_ONLY), templateName: null, utcOffsetMin: 0 })).not.toContain('- Codex 只讀');
+  });
+
+  it('puts its roles on a line of their own at Melo\'s (Sonnet\'s) desk, first', () => {
+    expect(deskLabels({ ...CLAUDE_ONLY, review: 'codex', bulk_read: 'codex' }).sonnet).toBe('Codex：審查、讀檔\n高風險(Fable)');
+    expect(deskLabels({ ...STANDARD_ASSIGNMENT, risky_review: 'codex' }).sonnet).toBe('Codex：高風險');
+  });
+
+  it('spends the codex group, whose weekly reading comes from the newest rollout, and goes unknown when old', () => {
+    expect(quotaGroupOf({ kind: 'codex' }, 'claude')).toBe('codex');
+    expect(quotaGroupOf({ kind: 'controller' }, 'codex')).toBe('codex');
+    expect(optionQuota(optionOf('review', 'codex')!.runner, 'claude', groupQuotas(inputs({ codexUsage }), NOW), null, NOW)).toMatchObject({ group: 'codex', weeklyPct: 9 });
+    expect(groupQuotas(inputs({ codexUsage: { ...codexUsage, atMs: NOW - 25 * HOUR } }), NOW).codex.weeklyPct).toBeNull();
+    expect(weeklyReading(inputs({ codexUsage }), 'codex')).toMatchObject({ remainingPct: 9 });
+    expect(weeklyReading(inputs(), 'codex')).toBeNull();
+  });
+
+  it('notes a Codex option that cannot run now, and nothing else', () => {
+    expect(runnerNote({ kind: 'codex' }, { installed: false, login: 'unknown' })).toBe('（Codex 沒有安裝）');
+    expect(runnerNote({ kind: 'codex' }, { installed: true, login: 'logged_out' })).toBe('（Codex 沒有登入）');
+    expect(runnerNote({ kind: 'codex' }, { installed: true, login: 'unknown' })).toBeNull();
+    expect(runnerNote({ kind: 'grok' }, { installed: false, login: 'logged_out' })).toBeNull();
   });
 });

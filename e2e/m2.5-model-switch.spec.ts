@@ -1,10 +1,11 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DEMO_AGY, DEMO_CLAUDE, DEMO_SNIPPETS, seedDemoConversations } from '../fixtures/conversation-fixtures.ts';
 import { findWindowsTerminal, switchTerminalCommand } from '../src/shared/launcher.ts';
+import { linkExists, terminalPrograms } from '../src/shared/system-exe.ts';
 import { OFFICE_ROWS, parseOffice } from '../src/shared/office.ts';
 import type { ClaudeLaunch, ControllerId, CreatureDump, Effort, ModelId, SwitchLaunchChoice, Tile } from '../src/shared/types.ts';
 
@@ -24,7 +25,8 @@ const FIXTURE_MODELS = [
   { key: 'agy:gemini-4-hydrogen', efforts: ['low', 'medium', 'high', 'xhigh'] },
   ...['gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator', 'gemini-pro-orchestrator-argon'].map((id) => ({ key: `agy:${id}`, efforts: [null] })),
 ];
-const SETUP_INDEX = FIXTURE_MODELS.length;
+const ACCOUNTS_INDEX = FIXTURE_MODELS.length;
+const SETUP_INDEX = ACCOUNTS_INDEX + 1;
 const HELP_INDEX = SETUP_INDEX + 1;
 const rowOf = (key: string) => FIXTURE_MODELS.findIndex((m) => m.key === key);
 /** The time a walking key needs to finish its step, or to prove it did nothing. */
@@ -37,15 +39,6 @@ let record: string;
 let env: Record<string, string>;
 let app: ElectronApplication | undefined;
 let page: Page;
-
-const linkExists = (path: string) => {
-  try {
-    lstatSync(path);
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 function emit(args: string[]): void {
   const r = spawnSync(process.execPath, [join(ROOT, 'scripts', 'emit.ts'), ...args], { env: { ...process.env, PIXEL_OFFICE_DATA_DIR: dataDir }, encoding: 'utf8' });
@@ -69,7 +62,7 @@ const savedController = () => JSON.parse(readFileSync(controllerFile(), 'utf8'))
 const terminal = () => JSON.parse(readFileSync(record, 'utf8')) as { plan: { file: string; args: string[]; cwd: string }; cwd: string };
 /** What the real terminal would run, in `at`: the project, or where a resumed Claude Code conversation started. */
 const realPlan = (controller: ControllerId, launch?: SwitchLaunchChoice, at = project, claude: ClaudeLaunch | null = null) => ({
-  ...switchTerminalCommand({ projectDir: at, wtPath: findWindowsTerminal(process.env, linkExists), controller, launch, claude }),
+  ...switchTerminalCommand({ system: terminalPrograms(), projectDir: at, wtPath: findWindowsTerminal(process.env, linkExists), controller, launch, claude }),
   cwd: at,
 });
 const shot = (name: string) => page.screenshot({ path: join(SHOTS, `${name}.png`) });
@@ -185,6 +178,7 @@ test('M2.5-U3 the terminal and M open the menu; an open menu takes every key; on
       selectedRow: null,
       busy: false,
       error: null,
+      accountsSelected: false,
       setupSelected: false,
       helpSelected: false,
     });
@@ -192,8 +186,8 @@ test('M2.5-U3 the terminal and M open the menu; an open menu takes every key; on
     await expect(menuBox()).toContainText('專案 switch project; demo');
     await expect(menuBox().locator('.selected')).toHaveText(/^▶ Claude Code · Opus +◀ Medium ▶（目前）$/);
     const text = await menuBox().textContent();
-    // Eleven of the fourteen rows show; the last three (an Orchestrator, 「一鍵設定」 and 「使用說明」) scroll in with the cursor.
-    for (const name of ['Claude Code · Fable', 'agy · Gemini 4 Hydrogen', 'agy · Orchestrator (Carbon)', '▼ 下面還有 3 個', '↑↓ 選擇 · ←→ 強度 · Enter 下一步 · Esc 關閉']) expect(text).toContain(name);
+    // Eleven of the fifteen rows show; the last four (an Orchestrator, 「新增模型」, 「一鍵設定」 and 「使用說明」) scroll in with the cursor.
+    for (const name of ['Claude Code · Fable', 'agy · Gemini 4 Hydrogen', 'agy · Orchestrator (Carbon)', '▼ 下面還有 4 個', '↑↓ 選擇 · ←→ 強度 · Enter 下一步 · Esc 關閉']) expect(text).toContain(name);
     expect(text).not.toContain('agy · Orchestrator (Argon)');
     expect(text).not.toMatch(/\((Low|Medium|High|XHigh)\)/);
     expect(text).not.toContain(dir);
@@ -260,6 +254,8 @@ test('M2.5-U3 the terminal and M open the menu; an open menu takes every key; on
     expect(await menu()).toMatchObject({ selectedIndex: 8, selectedModel: 'agy:gemini-4-hydrogen', selectedEffort: 'high', selectedController: 'agy:gemini-4-hydrogen-high' });
     for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown');
     await page.waitForTimeout(SETTLE_MS);
+    expect(await menu()).toMatchObject({ selectedIndex: ACCOUNTS_INDEX, selectedModel: null, selectedController: null, accountsSelected: true }); // 「新增模型」 (12/9 第 4 點)
+    await press('ArrowDown');
     expect(await menu()).toMatchObject({ selectedIndex: SETUP_INDEX, selectedModel: null, selectedController: null, setupSelected: true }); // 「一鍵設定」 (12/9 第 1 點)
     await press('ArrowDown');
     expect(await menu()).toMatchObject({ selectedIndex: HELP_INDEX, selectedModel: null, selectedController: null, helpSelected: true }); // 「使用說明」 (12/9 第 5 點)
@@ -377,9 +373,11 @@ test('M2.5-U3 without wt the switch opens a console window with the project only
     await choose('agy:gemini-4-neon', 'xhigh');
     await expect.poll(() => existsSync(record)).toBe(true);
     const { plan, cwd } = terminal();
-    expect(plan).toEqual({ ...switchTerminalCommand({ projectDir: project, wtPath: null, controller: AGY_NEON }), cwd: project });
-    expect(plan.file).toBe('cmd.exe');
-    expect(plan.args.slice(0, 5)).toEqual(['/d', '/c', 'start', 'agy gemini-4-neon-xhigh', 'powershell.exe']);
+    expect(plan).toEqual({ ...switchTerminalCommand({ system: terminalPrograms(), projectDir: project, wtPath: null, controller: AGY_NEON }), cwd: project });
+    // By full path, never a bare name the project folder could answer (審查第 1 點).
+    expect(plan.file).toMatch(/^[A-Z]:\\.+\\System32\\cmd\.exe$/i);
+    expect(plan.args.slice(0, 4)).toEqual(['/d', '/c', 'start', 'agy gemini-4-neon-xhigh']);
+    expect(plan.args[4]).toMatch(/^[A-Z]:\\.+\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i);
     expect(plan.args.at(-1)).toContain('agy --model gemini-4-neon-xhigh -i ');
     expect(plan.args.filter((a) => a.includes('switch project'))).toEqual([]);
     expect(cwd).toBe(project);

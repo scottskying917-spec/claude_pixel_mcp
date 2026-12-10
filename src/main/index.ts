@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, Notification } from 'electron';
 import { spawn } from 'node:child_process';
-import { appendFileSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { appendFileSync, readdirSync, readFileSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { cabinetSpec } from '../shared/cabinet.ts';
@@ -10,15 +10,18 @@ import { packagedAgyHookSnippet, packagedHookSnippet } from '../shared/hook-snip
 import { idleArgs } from '../shared/idle-settings.ts';
 import { redactHome } from '../shared/redact.ts';
 import { checkDataDir, formatDoctor, runDoctor, type FsReader } from '../shared/doctor.ts';
-import { launchTarget, loadLastProject, relaunchArgs, sameFolder, saveLastProject, switchLaunchPlan, writeTextAtomic, type SpawnPlan } from '../shared/launcher.ts';
+import { ACCOUNTS, controllerOfAccount, defaultAgyModel, isAccountAction, isAccountId, pickDefaultController, refusedProgramText, type AccountStatus } from '../shared/accounts.ts';
+import { accountLaunchPlan, launchTarget, loadLastProject, relaunchArgs, sameFolder, saveLastProject, switchLaunchPlan, writeTextAtomic, type SpawnPlan } from '../shared/launcher.ts';
 import { startMode } from '../shared/start-mode.ts';
 import type { SetupResult } from '../shared/setup.ts';
 import { STATUSLINE_SCRIPT } from '../shared/statusline.ts';
-import type { ClaudeLaunch, ControllerId, FindMeEntry, OfficeStateDump, SwitchLaunchChoice, UpdateState } from '../shared/types.ts';
+import { linkExists } from '../shared/system-exe.ts';
+import type { ClaudeLaunch, CodexLaunch, ControllerId, FindMeEntry, OfficeStateDump, SwitchLaunchChoice, UpdateState } from '../shared/types.ts';
 import { parseManifest } from '../shared/manifest.ts';
+import { createAccountsService, type AccountsService } from './services/accounts-service.ts';
 import { createAgyConversationsService } from './services/agy-conversations-service.ts';
 import { createClaudeConversationsService } from './services/claude-conversations-service.ts';
-import { createAgyModelsService } from './services/agy-models-service.ts';
+import { createAgyModelsService, type AgyModelsService } from './services/agy-models-service.ts';
 import { listCabinet, readCabinetItem } from './services/cabinet-reader.ts';
 import { loadController, saveController } from './services/controller-store.ts';
 import { createCustomSoundReader, type CustomSoundReader } from './services/custom-sound.ts';
@@ -164,6 +167,26 @@ function setupTarget(): SetupTarget | null {
   return { exe, script: join(APP_ROOT, 'dist-electron', 'hook', STATUSLINE_SCRIPT) };
 }
 
+let accountsService: AccountsService | undefined;
+/** The one accounts service (12/9 第 4 點): the real CLIs in default mode, the test's fakes in isolated mode; each runs in the home folder. */
+function accounts(): AccountsService {
+  accountsService ??= createAccountsService({ env: process.env, cwd: dataDir ?? HOME, exists: linkExists, execPath: process.execPath });
+  return accountsService;
+}
+
+/**
+ * A start with no `controller.json` (L4): the first of Claude Code, agy and Codex that is logged in takes over the
+ * office's display and the menu's starting row (`pickDefaultController`). Nothing is saved and no terminal opens;
+ * Claude Code, or none, changes nothing. A switch made meanwhile wins.
+ */
+async function showDefaultController(controllerFile: string, office: OfficeStore, agyModels: AgyModelsService): Promise<void> {
+  const controller = await pickDefaultController(
+    (id) => accounts().checkOne(id),
+    async (id) => controllerOfAccount(id, id === 'agy' ? defaultAgyModel((await agyModels.load()).all.map((m) => m.id)) : null),
+  );
+  if (controller !== null && controller !== 'claude' && !loadController(controllerFile).found && office.snapshot().controller === 'claude') office.setController(controller, null);
+}
+
 let setupService: SetupService | undefined;
 /** The one setup service: the user's home in default mode, the data dir's `home` in isolated mode. */
 function setup(): SetupService {
@@ -227,9 +250,12 @@ function startStore(projectDir: string | undefined, { notify }: { notify: boolea
     knownProject,
     // Isolated runs never open a dialog: it would block a test.
     pickProject: dataDir ? undefined : () => pickProject(launcherFile),
-    openTerminal: (controller: ControllerId, dir: string, launch: SwitchLaunchChoice, claude: ClaudeLaunch | null) =>
-      spawnTerminal(switchLaunchPlan({ projectDir: dir, controller, launch, claude, env: process.env, execPath: process.execPath, exists: linkExists })),
+    openTerminal: (controller: ControllerId, dir: string, launch: SwitchLaunchChoice, claude: ClaudeLaunch | null, codex: CodexLaunch | null) =>
+      spawnTerminal(switchLaunchPlan({ projectDir: dir, controller, launch, claude, codex, env: process.env, execPath: process.execPath, exists: linkExists })),
     savedClaude: saved.claude,
+    savedCodex: saved.codex,
+    codexAccount: () => accounts().known('codex'),
+    checkCodex: () => accounts().checkOne('codex'),
     persist: (next) => saveController(controllerFile, next),
     store: { snapshot: () => office.snapshot(), setController: (controller, claude) => office.setController(controller, claude) },
   });
@@ -241,12 +267,15 @@ function startStore(projectDir: string | undefined, { notify }: { notify: boolea
     agyModels: () => agyModels.load(),
     quotaInputs: () => office.quotaInputs(),
     controller: () => office.snapshot().controller,
+    codexAccount: () => accounts().known('codex'),
     notify: notify ? (calls) => findMe.notify(calls) : undefined,
     onStatus: (status) => broadcast('office:workflow', status),
     onError: (error) => warn(`workflow: ${(error as Error).message}`),
   });
   workflow = board;
   app.once('before-quit', () => board.close());
+  // `--dump-state` reports what is saved, and runs no status command.
+  if (notify && !saved.found) void office.initialLoad().then(() => showDefaultController(controllerFile, office, agyModels)).catch((error: unknown) => warn(`default controller: ${(error as Error).message}`));
   return office;
 }
 
@@ -302,9 +331,29 @@ ipcMain.handle('office:get-snapshot', async () => {
 
 // The menu (U3) asks for its rows, then for a controller's conversations (12/8), then for one controller id and a
 // launch choice. Every other argument is ignored: the renderer never names a folder, a command or a prompt.
-ipcMain.handle('model-switch:list', (_event, options: unknown) => requireSwitch().list({ refresh: (options as { refresh?: unknown } | null | undefined)?.refresh === true }));
+ipcMain.handle('model-switch:list', (_event, options: unknown) => {
+  const asked = options as { refresh?: unknown; waitCodex?: unknown } | null | undefined;
+  return requireSwitch().list({ refresh: asked?.refresh === true, waitCodex: asked?.waitCodex === true });
+});
 ipcMain.handle('model-switch:conversations', (_event, controller: unknown) => requireSwitch().conversations(controller));
-ipcMain.handle('model-switch:select', (_event, controller: unknown, choice: unknown, claude: unknown) => requireSwitch().select(controller, choice, claude));
+ipcMain.handle('model-switch:select', (_event, controller: unknown, choice: unknown, claude: unknown, codex: unknown) => requireSwitch().select(controller, choice, claude, codex));
+
+// The accounts window (12/9 第 4 點): it asks for every account's state while it is open, and for a terminal that runs
+// one official command. Main checks both names; the renderer never names a command or a folder.
+ipcMain.handle('accounts:check', (): Promise<AccountStatus[]> => accounts().check());
+ipcMain.handle('accounts:run', async (_event, id: unknown, action: unknown): Promise<{ ok: true } | { ok: false; error: string }> => {
+  if (!isAccountId(id) || !isAccountAction(action) || ACCOUNTS[id].actions[action] === undefined) return { ok: false, error: 'not an action of the accounts window' };
+  // In the home folder, never a project's (審查第 1 點); isolated runs stay in the data dir.
+  try {
+    const launch = accountLaunchPlan({ id, action, homeDir: dataDir ?? HOME, env: process.env, execPath: process.execPath, exists: linkExists });
+    if (!launch.ok) return { ok: false, error: refusedProgramText(id, action, launch.reason) };
+    const opened = await spawnTerminal(launch.plan);
+    return opened ? { ok: true } : { ok: false, error: '開不了終端機' };
+  } catch (error) {
+    warn(`accounts terminal: ${(error as Error).message}`);
+    return { ok: false, error: '開不了終端機' };
+  }
+});
 
 // The workflow board (M8): the renderer asks for the board, and sends an assignment, an expiry choice or a template id.
 // Main checks every one of them; the renderer never names a file or a model id outside the fixed options.
@@ -470,16 +519,6 @@ function openOffice(projectDir: string | undefined): void {
     void startUpdates();
   });
 }
-
-/** `wt.exe` is an app execution alias: `existsSync` follows the link and reports false, `lstat` sees it. */
-const linkExists = (path: string) => {
-  try {
-    lstatSync(path);
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 /** Starts the terminal detached; resolves true once it started, false (with a warning) if it failed. */
 function spawnTerminal({ file, args, cwd, env }: SpawnPlan): Promise<boolean> {

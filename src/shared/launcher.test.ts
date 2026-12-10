@@ -2,15 +2,20 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { ClaudeLaunch, ControllerId, SwitchLaunchChoice } from './types.ts';
-import { findWindowsTerminal, launchTarget, loadLastProject, relaunchArgs, sameFolder, saveLastProject, switchLaunchPlan, switchTerminalCommand } from './launcher.ts';
+import type { ClaudeLaunch, CodexLaunch, ControllerId, SwitchLaunchChoice } from './types.ts';
+import type { AccountAction, AccountId } from './accounts.ts';
+import { accountLaunchPlan, findWindowsTerminal, launchTarget, loadLastProject, relaunchArgs, sameFolder, saveLastProject, switchLaunchPlan, switchTerminalCommand } from './launcher.ts';
+import { HANDOFF_PROMPT } from './model-switch.ts';
+import { terminalPrograms } from './system-exe.ts';
 
 /** Claude Code, as --launch opens it. */
-const claudeTerminal = (opts: { projectDir: string; wtPath: string | null; claudeCommand?: string }) => switchTerminalCommand({ ...opts, controller: 'claude' });
+const claudeTerminal = (opts: { projectDir: string; wtPath: string | null; cli?: string }) => switchTerminalCommand({ system: SYSTEM, ...opts, controller: 'claude' });
 const claudePlan = (opts: Omit<Parameters<typeof switchLaunchPlan>[0], 'controller'>) => switchLaunchPlan({ ...opts, controller: 'claude' });
 
 const WT = 'C:\\Apps\\WindowsApps\\wt.exe';
-const shell = (command = 'claude') => ['powershell.exe', '-NoLogo', '-NoExit', '-Command', command];
+/** cmd and PowerShell where an env with no SystemRoot puts them: `C:\\Windows`. */
+const SYSTEM = terminalPrograms({}, () => false);
+const shell = (command = 'claude') => [SYSTEM.powershell, '-NoLogo', '-NoExit', '-Command', command];
 
 describe('switchTerminalCommand for Claude Code', () => {
   it('opens a new Windows Terminal window in the project, running claude in PowerShell', () => {
@@ -26,8 +31,8 @@ describe('switchTerminalCommand for Claude Code', () => {
   });
 
   it('without wt, opens a new console window with `start`; the folder goes only to cwd, never into the command', () => {
-    const { file, args } = claudeTerminal({ projectDir: 'C:\\work\\a;b %PATH% & calc', wtPath: null, claudeCommand: 'echo hi' });
-    expect({ file, args }).toEqual({ file: 'cmd.exe', args: ['/d', '/c', 'start', 'Claude Code', 'powershell.exe', '-NoLogo', '-NoExit', '-Command', 'echo hi'] });
+    const { file, args } = claudeTerminal({ projectDir: 'C:\\work\\a;b %PATH% & calc', wtPath: null, cli: 'echo hi' });
+    expect({ file, args }).toEqual({ file: SYSTEM.cmd, args: ['/d', '/c', 'start', 'Claude Code', SYSTEM.powershell, '-NoLogo', '-NoExit', '-Command', 'echo hi'] });
     expect(args.join(' ')).not.toContain('work');
   });
 });
@@ -47,6 +52,10 @@ describe('findWindowsTerminal', () => {
     expect(findWindowsTerminal({ LocalAppData: 'C:\\L' }, (p) => p === 'C:\\L\\Microsoft\\WindowsApps\\wt.exe')).toBe('C:\\L\\Microsoft\\WindowsApps\\wt.exe');
     expect(findWindowsTerminal({ Path: 'C:\\bin; "C:\\Program Files\\wt" ' }, (p) => p === 'C:\\Program Files\\wt\\wt.exe')).toBe('C:\\Program Files\\wt\\wt.exe');
   });
+
+  it('never looks in a folder that is not a full path, which Windows reads against the current folder (審查第 1 點)', () => {
+    expect(findWindowsTerminal({ LOCALAPPDATA: 'Local', PATH: '.;bin' }, () => true)).toBeNull();
+  });
 });
 
 describe('switchLaunchPlan for Claude Code', () => {
@@ -62,12 +71,12 @@ describe('switchLaunchPlan for Claude Code', () => {
     const plan = claudePlan({ ...base, env: { ...seams, PIXEL_OFFICE_DATA_DIR: 'C:\\data' } });
     expect(plan).toMatchObject({ file: 'C:\\electron.exe', cwd: projectDir, env: { ELECTRON_RUN_AS_NODE: '1' } });
     expect(plan.args[0]).toBe('C:\\fake.js');
-    expect(JSON.parse(plan.args[1])).toEqual({ ...claudeTerminal({ projectDir, wtPath: WT, claudeCommand: 'echo hi' }), cwd: projectDir });
+    expect(JSON.parse(plan.args[1])).toEqual({ ...claudeTerminal({ projectDir, wtPath: WT, cli: 'echo hi' }), cwd: projectDir });
   });
 
   it('in isolated mode without a fake terminal starts the real one with the stand-in command', () => {
     const plan = claudePlan({ ...base, env: { PIXEL_OFFICE_DATA_DIR: 'C:\\data', PIXEL_OFFICE_CLAUDE_CMD: 'echo hi' } });
-    expect(plan).toEqual({ ...claudeTerminal({ projectDir, wtPath: null, claudeCommand: 'echo hi' }), cwd: projectDir, env: {} });
+    expect(plan).toEqual({ ...claudeTerminal({ projectDir, wtPath: null, cli: 'echo hi' }), cwd: projectDir, env: {} });
   });
 
   it('PIXEL_OFFICE_NO_WT forces the console fallback, but only in isolated mode', () => {
@@ -107,7 +116,7 @@ describe('switchTerminalCommand', () => {
   const projectDir = 'C:\\Users\\demo\\work\\my project';
   /** PowerShell marks the agy as the controller for as long as it runs; wt reads `;` as its own separator, so its copy says `\;`. */
   const agyShell = (id: string, separator = ';') => [
-    'powershell.exe',
+    SYSTEM.powershell,
     '-NoLogo',
     '-NoExit',
     '-Command',
@@ -115,33 +124,28 @@ describe('switchTerminalCommand', () => {
   ];
 
   it('for an agy model opens a new wt window titled after the model, running agy with the fixed hand-off prompt', () => {
-    expect(switchTerminalCommand({ projectDir, wtPath: WT, controller: 'agy:claude-opus-5-5-high' })).toEqual({
+    expect(switchTerminalCommand({ system: SYSTEM, projectDir, wtPath: WT, controller: 'agy:claude-opus-5-5-high' })).toEqual({
       file: WT,
       args: ['-w', 'new', '-d', projectDir, '--title', 'agy claude-opus-5-5-high', ...agyShell('claude-opus-5-5-high', '\\;')],
     });
   });
 
   it('escapes `;` for wt in the folder and in the command that marks the controller', () => {
-    const { args } = switchTerminalCommand({ projectDir: 'C:\\work\\switch project; demo', wtPath: WT, controller: 'agy:claude-sonnet-5-5-high' });
+    const { args } = switchTerminalCommand({ system: SYSTEM, projectDir: 'C:\\work\\switch project; demo', wtPath: WT, controller: 'agy:claude-sonnet-5-5-high' });
     expect(args[3]).toBe('C:\\work\\switch project\\; demo');
     expect(args.slice(4)).toEqual(['--title', 'agy claude-sonnet-5-5-high', ...agyShell('claude-sonnet-5-5-high', '\\;')]);
   });
 
   it('without wt, starts a titled console window; the folder goes only to cwd', () => {
-    const { file, args } = switchTerminalCommand({ projectDir: 'C:\\work\\a;b %PATH% & calc', wtPath: null, controller: 'agy:claude-opus-5-5-high' });
-    expect({ file, args }).toEqual({ file: 'cmd.exe', args: ['/d', '/c', 'start', 'agy claude-opus-5-5-high', ...agyShell('claude-opus-5-5-high')] });
+    const { file, args } = switchTerminalCommand({ system: SYSTEM, projectDir: 'C:\\work\\a;b %PATH% & calc', wtPath: null, controller: 'agy:claude-opus-5-5-high' });
+    expect({ file, args }).toEqual({ file: SYSTEM.cmd, args: ['/d', '/c', 'start', 'agy claude-opus-5-5-high', ...agyShell('claude-opus-5-5-high')] });
     expect(args.join(' ')).not.toContain('work');
   });
 
   it.each(['agy:claude-opus;calc', 'agy:x&calc', 'agy:gpt-5-high', 'agy:', 'agy:claude-opus\n'])('refuses the unchecked controller %j before it reaches a command line', (controller) => {
     for (const wtPath of [WT, null]) {
-      expect(() => switchTerminalCommand({ projectDir, wtPath, controller: controller as ControllerId })).toThrow(/invalid controller/);
+      expect(() => switchTerminalCommand({ system: SYSTEM, projectDir, wtPath, controller: controller as ControllerId })).toThrow(/invalid controller/);
     }
-  });
-
-  it('never lets the claude stand-in replace agy', () => {
-    const { args } = switchTerminalCommand({ projectDir, wtPath: null, controller: 'agy:claude-opus-5-5-high', claudeCommand: 'echo hi' });
-    expect(args.at(-1)).toMatch(/^\$env:PIXEL_OFFICE_AGY_ROLE='controller'; try \{ agy --model claude-opus-5-5-high -i '/);
   });
 });
 
@@ -153,7 +157,7 @@ describe('switchLaunchPlan', () => {
 
   it('outside isolated mode ignores every seam and starts the real terminal with agy', () => {
     expect(switchLaunchPlan({ ...base, controller, env: { ...seams, PIXEL_OFFICE_NO_WT: '1' } })).toEqual({
-      ...switchTerminalCommand({ projectDir, wtPath: WT, controller }),
+      ...switchTerminalCommand({ system: SYSTEM, projectDir, wtPath: WT, controller }),
       cwd: projectDir,
       env: {},
     });
@@ -163,7 +167,7 @@ describe('switchLaunchPlan', () => {
     const plan = switchLaunchPlan({ ...base, controller, env: { ...seams, PIXEL_OFFICE_DATA_DIR: 'C:\\data' } });
     expect(plan).toMatchObject({ file: 'C:\\electron.exe', cwd: projectDir, env: { ELECTRON_RUN_AS_NODE: '1' } });
     expect(plan.args[0]).toBe('C:\\fake.js');
-    expect(JSON.parse(plan.args[1])).toEqual({ ...switchTerminalCommand({ projectDir, wtPath: WT, controller }), cwd: projectDir });
+    expect(JSON.parse(plan.args[1])).toEqual({ ...switchTerminalCommand({ system: SYSTEM, projectDir, wtPath: WT, controller }), cwd: projectDir });
   });
 
   it('in isolated mode without the fake terminal refuses agy, so no test ever launches the real agy', () => {
@@ -174,15 +178,15 @@ describe('switchLaunchPlan', () => {
 
   it('PIXEL_OFFICE_NO_WT in isolated mode hands the fake terminal the console fallback', () => {
     const plan = switchLaunchPlan({ ...base, controller, env: { ...seams, PIXEL_OFFICE_DATA_DIR: 'C:\\data', PIXEL_OFFICE_NO_WT: '1' } });
-    expect(JSON.parse(plan.args[1])).toEqual({ ...switchTerminalCommand({ projectDir, wtPath: null, controller }), cwd: projectDir });
+    expect(JSON.parse(plan.args[1])).toEqual({ ...switchTerminalCommand({ system: SYSTEM, projectDir, wtPath: null, controller }), cwd: projectDir });
   });
 });
 
 describe('switchTerminalCommand with a launch choice (12/8)', () => {
   const projectDir = 'C:\\Users\\demo\\work\\my project';
   const ID = 'a0000000-0000-4000-8000-000000000004';
-  const command = (controller: ControllerId, launch: SwitchLaunchChoice, wtPath: string | null = WT, claudeCommand?: string) =>
-    switchTerminalCommand({ projectDir, wtPath, controller, claudeCommand, launch }).args.at(-1);
+  const command = (controller: ControllerId, launch: SwitchLaunchChoice, wtPath: string | null = WT, cli?: string) =>
+    switchTerminalCommand({ system: SYSTEM, projectDir, wtPath, controller, cli, launch }).args.at(-1);
 
   it('resumes an agy conversation by id, marked as the controller, with no hand-off prompt, in wt and without it', () => {
     for (const [wtPath, separator] of [[WT, '\\;'], [null, ';']] as const) {
@@ -191,7 +195,7 @@ describe('switchTerminalCommand with a launch choice (12/8)', () => {
   });
 
   it('keeps the hand-off prompt for a new agy conversation, which is also the default', () => {
-    const fresh = switchTerminalCommand({ projectDir, wtPath: WT, controller: 'agy:claude-opus-5-5-high' });
+    const fresh = switchTerminalCommand({ system: SYSTEM, projectDir, wtPath: WT, controller: 'agy:claude-opus-5-5-high' });
     expect(command('agy:claude-opus-5-5-high', { kind: 'new' })).toBe(fresh.args.at(-1));
     expect(fresh.args.at(-1)).toContain(" -i '讀 .ai/STATE.md");
   });
@@ -227,7 +231,7 @@ describe('switchTerminalCommand with Claude Code\'s model and effort (12/9 D1)',
   const projectDir = 'C:\\Users\\demo\\work\\my project';
   const ID = 'c0000000-0000-4000-8000-000000000001';
   const claude = (launch: SwitchLaunchChoice, wtPath: string | null, launchClaude: ClaudeLaunch | null) =>
-    switchTerminalCommand({ projectDir, wtPath, controller: 'claude', launch, claude: launchClaude });
+    switchTerminalCommand({ system: SYSTEM, projectDir, wtPath, controller: 'claude', launch, claude: launchClaude });
 
   it('adds --model and --effort before the resume flags, in wt and without it', () => {
     for (const wtPath of [WT, null]) {
@@ -249,7 +253,7 @@ describe('switchTerminalCommand with Claude Code\'s model and effort (12/9 D1)',
     ['claude', { model: 'opus; calc', effort: 'high' }],
     ['claude', { model: 'opus', effort: 'high --dangerously-skip-permissions' }],
   ] as const)('refuses %s with %j before it reaches a command line', (controller, launchClaude) => {
-    expect(() => switchTerminalCommand({ projectDir, wtPath: WT, controller, claude: launchClaude as ClaudeLaunch })).toThrow(/invalid Claude Code launch/);
+    expect(() => switchTerminalCommand({ system: SYSTEM, projectDir, wtPath: WT, controller, claude: launchClaude as ClaudeLaunch })).toThrow(/invalid Claude Code launch/);
   });
 
   it('switchLaunchPlan passes it on to the real plan and to the fake terminal, with the stand-in command', () => {
@@ -258,6 +262,132 @@ describe('switchTerminalCommand with Claude Code\'s model and effort (12/9 D1)',
     const env = { PIXEL_OFFICE_DATA_DIR: 'C:\\data', PIXEL_OFFICE_TERMINAL: 'C:\\fake.js', PIXEL_OFFICE_CLAUDE_CMD: 'node fake-claude.js', PATH: 'C:\\Apps\\WindowsApps' };
     const plan = switchLaunchPlan({ ...base, env, launch: { kind: 'resume', id: ID } });
     expect(JSON.parse(plan.args[1]).args.at(-1)).toBe(`node fake-claude.js --model opus --effort max --resume ${ID}`);
+  });
+});
+
+describe('Codex as the controller (12/9 第 4 點 L5)', () => {
+  const projectDir = 'C:\\Users\\demo\\work\\my project';
+  const codex = (launch: SwitchLaunchChoice, codexLaunch: CodexLaunch | null, wtPath: string | null = WT) =>
+    switchTerminalCommand({ system: SYSTEM, projectDir, wtPath, controller: 'codex', launch, codex: codexLaunch });
+
+  it('starts Codex on its own default model at the effort, with the hand-off prompt or its own picker; no -m', () => {
+    for (const wtPath of [WT, null]) {
+      expect(codex({ kind: 'new' }, { effort: 'xhigh' }, wtPath).args.at(-1)).toBe(`codex -c model_reasoning_effort=xhigh '${HANDOFF_PROMPT}'`);
+      expect(codex({ kind: 'resume-picker' }, { effort: 'low' }, wtPath).args.at(-1)).toBe('codex -c model_reasoning_effort=low resume');
+    }
+    expect(codex({ kind: 'new' }, null).args.at(-1)).toMatch(/^codex '/);
+    expect(codex({ kind: 'new' }, { effort: 'high' }).args.at(-1)).not.toContain(' -m ');
+    expect(codex({ kind: 'new' }, null).args.slice(0, 6)).toEqual(['-w', 'new', '-d', projectDir, '--title', 'Codex ChatGPT']);
+    expect(codex({ kind: 'new' }, null, null).args.slice(0, 4)).toEqual(['/d', '/c', 'start', 'Codex ChatGPT']);
+  });
+
+  it.each([
+    ['codex', { kind: 'resume', id: 'a0000000-0000-4000-8000-000000000004' }, null],
+    ['codex', { kind: 'continue' }, null],
+    ['codex', { kind: 'new' }, { effort: 'max' }],
+    ['codex', { kind: 'new' }, { effort: 'high; calc' }],
+    ['claude', { kind: 'new' }, { effort: 'high' }],
+  ] as const)('refuses %s with %j and %j before it reaches a command line', (controller, launch, codexLaunch) => {
+    expect(() => switchTerminalCommand({ system: SYSTEM, projectDir, wtPath: WT, controller, launch: launch as SwitchLaunchChoice, codex: codexLaunch as CodexLaunch | null })).toThrow(/invalid/);
+  });
+
+  it('switchLaunchPlan hands Codex to the fake terminal in isolated mode and refuses without it', () => {
+    const base = { projectDir, execPath: 'C:\\electron.exe', exists: (p: string) => p === WT, controller: 'codex' as const, codex: { effort: 'medium' } as const };
+    const env = { PIXEL_OFFICE_DATA_DIR: 'C:\\data', PIXEL_OFFICE_TERMINAL: 'C:\\fake.js', PIXEL_OFFICE_CLAUDE_CMD: 'node fake-claude.js', PATH: 'C:\\Apps\\WindowsApps' };
+    expect(JSON.parse(switchLaunchPlan({ ...base, env }).args[1]).args.at(-1)).toMatch(/^codex -c model_reasoning_effort=medium '/);
+    expect(() => switchLaunchPlan({ ...base, env: { PIXEL_OFFICE_DATA_DIR: 'C:\\data' } })).toThrow(/Codex only through PIXEL_OFFICE_TERMINAL/);
+  });
+});
+
+describe('accountLaunchPlan (12/9 第 4 點 L3)', () => {
+  const homeDir = 'C:\\Users\\demo';
+  const NPM = 'C:\\Users\\demo\\AppData\\Roaming\\npm';
+  /** An npm folder as npm fills it: each CLI as a `.ps1` beside its `.cmd` shim. */
+  const onDisk = new Set([WT, `${NPM}\\codex.ps1`, `${NPM}\\codex.cmd`, `${NPM}\\claude.ps1`, `${NPM}\\claude.cmd`, 'C:\\nodejs\\npm.ps1', 'C:\\nodejs\\npm.cmd', 'C:\\bin\\agy.exe']);
+  const base = { homeDir, execPath: 'C:\\electron.exe', exists: (p: string) => onDisk.has(p) };
+  const env = { PATH: `C:\\Apps\\WindowsApps;${NPM};C:\\nodejs;C:\\bin`, PATHEXT: '.COM;.EXE;.BAT;.CMD;.PS1' };
+
+  it('opens a new window in the home folder, calling the CLI by its full path, the .cmd shim before the .ps1', () => {
+    const plan = accountLaunchPlan({ ...base, id: 'codex', action: 'login', env });
+    expect(plan).toEqual({ ok: true, plan: { file: WT, args: ['-w', 'new', '-d', homeDir, '--title', 'codex login', ...shell(`& '${NPM}\\codex.cmd' login`)], cwd: homeDir, env: {} } });
+    const command = (id: AccountId, action: AccountAction) => {
+      const launch = accountLaunchPlan({ ...base, id, action, env });
+      return launch.ok ? launch.plan.args.at(-1) : launch.reason;
+    };
+    expect(command('codex', 'install')).toBe("& 'C:\\nodejs\\npm.cmd' install -g @openai/codex");
+    expect(command('claude', 'logout')).toBe(`& '${NPM}\\claude.cmd' auth logout`);
+    expect(command('agy', 'login')).toBe("& 'C:\\bin\\agy.exe'");
+  });
+
+  it('carries a \' in the path as PowerShell reads it, doubled inside the single quotes (第 2 輪第 1 點)', () => {
+    const dir = "C:\\Users\\O'Brien\\AppData\\Roaming\\npm";
+    const exists = (p: string) => p === `${dir}\\codex.cmd`;
+    const launch = accountLaunchPlan({ ...base, exists, id: 'codex', action: 'login', env: { PATH: dir } });
+    expect(launch.ok && launch.plan.args.at(-1)).toBe("& 'C:\\Users\\O''Brien\\AppData\\Roaming\\npm\\codex.cmd' login");
+  });
+
+  it('says missing when PATH has no such program, and unsafe when its path holds a typographic quote, a control character or a character cmd reads', () => {
+    expect(accountLaunchPlan({ ...base, id: 'grok', action: 'login', env })).toEqual({ ok: false, reason: 'missing' });
+    expect(accountLaunchPlan({ ...base, id: 'codex', action: 'install', env: { PATH: NPM } })).toEqual({ ok: false, reason: 'missing' });
+    for (const dir of ['C:\\100%', 'C:\\a&b', 'C:\\a\u2019b', 'C:\\a\u201cb', 'C:\\a\tb']) {
+      const exists = (p: string) => p === `${dir}\\grok.exe`;
+      expect(accountLaunchPlan({ ...base, exists, id: 'grok', action: 'login', env: { PATH: dir } }), dir).toEqual({ ok: false, reason: 'unsafe' });
+    }
+  });
+
+  it('refuses an action the account has no command for', () => {
+    expect(() => accountLaunchPlan({ ...base, id: 'agy', action: 'logout', env })).toThrow(/no logout/);
+    expect(() => accountLaunchPlan({ ...base, id: 'grok', action: 'install', env })).toThrow(/no install/);
+  });
+
+  it('in isolated mode finds the CLI on PIXEL_OFFICE_PATH and goes only through the fake terminal, refusing without it', () => {
+    const isolated = { PIXEL_OFFICE_DATA_DIR: 'C:\\data', PIXEL_OFFICE_TERMINAL: 'C:\\fake.js', PIXEL_OFFICE_NO_WT: '1', PIXEL_OFFICE_PATH: 'C:\\data\\bin', PATH: env.PATH };
+    const exists = (p: string) => p === 'C:\\data\\bin\\grok.cmd';
+    const launch = accountLaunchPlan({ ...base, exists, id: 'grok', action: 'login', env: isolated });
+    if (!launch.ok) throw new Error(`refused: ${launch.reason}`);
+    expect(launch.plan).toMatchObject({ file: 'C:\\electron.exe', env: { ELECTRON_RUN_AS_NODE: '1' } });
+    expect(JSON.parse(launch.plan.args[1])).toEqual({ file: SYSTEM.cmd, args: ['/d', '/c', 'start', 'grok login', ...shell("& 'C:\\data\\bin\\grok.cmd' login")], cwd: homeDir });
+    expect(accountLaunchPlan({ ...base, id: 'codex', action: 'login', env: isolated })).toEqual({ ok: false, reason: 'missing' });
+    expect(() => accountLaunchPlan({ ...base, exists, id: 'grok', action: 'login', env: { PIXEL_OFFICE_DATA_DIR: 'C:\\data', PIXEL_OFFICE_PATH: 'C:\\data\\bin' } })).toThrow(/PIXEL_OFFICE_TERMINAL/);
+  });
+});
+
+describe('every terminal starts cmd and PowerShell by full path (審查第 1 點)', () => {
+  const projectDir = 'C:\\work\\demo';
+  const system = 'C:\\WINDOWS';
+  const onDisk = new Set([`${system}\\System32\\cmd.exe`, `${system}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`, WT]);
+  const exists = (p: string) => onDisk.has(p);
+
+  it.each([
+    ['claude', null],
+    ['codex', null],
+    ['agy:gemini-4-neon-high', null],
+    ['claude', WT],
+    ['agy:gemini-4-neon-high', WT],
+  ] as const)('%s with wt %s: no bare cmd or PowerShell, whatever runs', (controller, wt) => {
+    const env = { SystemRoot: system, PATH: wt === null ? '' : 'C:\\Apps\\WindowsApps' };
+    const plan = switchLaunchPlan({ projectDir, execPath: 'C:\\electron.exe', exists, env, controller });
+    expect(plan.file).toBe(wt ?? `${system}\\System32\\cmd.exe`);
+    expect(plan.args).toContain(`${system}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`);
+    expect([plan.file, ...plan.args].filter((arg) => /^(cmd|powershell)(\.exe)?$/i.test(arg))).toEqual([]);
+  });
+
+  it('starts a full path whatever SystemRoot, LOCALAPPDATA and PATH say, relative ones and a wt in them included (第 2 輪第 4 點)', () => {
+    const odd = [{}, { SystemRoot: 'Windows' }, { SystemRoot: '.', LOCALAPPDATA: 'AppData', PATH: '.;Apps;C:\\npm' }, { SystemRoot: '\\Windows', PATH: 'wt' }];
+    for (const env of odd) {
+      for (const controller of ['claude', 'codex', 'agy:gemini-4-neon-high'] as const) {
+        const plan = switchLaunchPlan({ projectDir, execPath: 'C:\\electron.exe', exists: () => true, env, controller });
+        expect(plan.file, `${controller} ${JSON.stringify(env)}`).toMatch(/^[A-Za-z]:\\/);
+      }
+    }
+  });
+
+  it('the model switch calls the CLI by the full path PATH gives, the .cmd shim before the .ps1, else by its bare name', () => {
+    const NPM = 'C:\\npm';
+    const withCodex = (p: string) => exists(p) || p === `${NPM}\\codex.cmd` || p === `${NPM}\\codex.ps1`;
+    const env = { SystemRoot: system, PATH: NPM, PATHEXT: '.PS1;.CMD' };
+    expect(switchLaunchPlan({ projectDir, execPath: 'x', exists: withCodex, env, controller: 'codex', codex: { effort: 'high' } }).args.at(-1)).toMatch(/^& 'C:\\npm\\codex\.cmd' -c model_reasoning_effort=high '/);
+    expect(switchLaunchPlan({ projectDir, execPath: 'x', exists, env, controller: 'claude' }).args.at(-1)).toBe('claude');
   });
 });
 

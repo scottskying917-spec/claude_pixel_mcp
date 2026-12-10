@@ -13,9 +13,12 @@ export function lookOfModel(model: string): Look | null {
   return LOOKS.find((look) => words.includes(look)) ?? (words.includes('gemini') ? 'neon' : null);
 }
 
-/** The controller's desk: Claude Code's model as last started from the menu (Opus with none), or agy's model. */
-export const controllerLook = (controller: ControllerId, claude: ClaudeLaunch | null): Look =>
-  controller === 'claude' ? (claude?.model ?? 'opus') : (lookOfModel(controller.slice('agy:'.length)) ?? 'neon');
+/** The controller's desk: Claude Code's model as last started from the menu (Opus with none), Codex, or agy's model. */
+export function controllerLook(controller: ControllerId, claude: ClaudeLaunch | null): Look {
+  if (controller === 'claude') return claude?.model ?? 'opus';
+  if (controller === 'codex') return 'codex';
+  return lookOfModel(controller.slice('agy:'.length)) ?? 'neon';
+}
 
 /** The sprite sheet a look is drawn with; its manifest entry names the creature. */
 export const spriteKey = (look: Look): string => `creature_${look}`;

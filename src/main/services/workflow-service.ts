@@ -7,7 +7,7 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { displayPath } from '../../shared/data-paths.ts';
 import { writeTextAtomic } from '../../shared/launcher.ts';
-import { agyModelOf } from '../../shared/model-switch.ts';
+import { agyModelOf, type CodexAccount } from '../../shared/model-switch.ts';
 import type { AgyModelEntry, ControllerId, FindMeCall } from '../../shared/types.ts';
 import {
   BUILT_IN_TEMPLATES,
@@ -30,6 +30,7 @@ import {
   quotaResetCall,
   renderWorkflowRules,
   resetTimeOf,
+  runnerNote,
   sameLowQuotas,
   statusOf,
   templateLabel,
@@ -58,6 +59,8 @@ export interface WorkflowServiceDeps {
   agyModels(): Promise<{ all: AgyModelEntry[] }>;
   quotaInputs(): WorkflowQuotaInputs;
   controller(): ControllerId;
+  /** Whether Codex is on PATH, and its login as last checked (第 4 點): a Codex option says why it may not run. */
+  codexAccount(): CodexAccount;
   /** Absent (`--dump-state`): the service only reads; it never writes a file or raises a call. */
   notify?(calls: FindMeCall[]): void;
   /** The written workflow changed. */
@@ -125,6 +128,7 @@ export function createWorkflowService({
   agyModels,
   quotaInputs,
   controller,
+  codexAccount,
   notify,
   onStatus,
   onError,
@@ -174,16 +178,18 @@ export function createWorkflowService({
     const groups = groupQuotas(inputs, nowMs);
     const current = controller();
     const agyModel = agyModelOf(current);
+    const codex = codexAccount();
     const rulesOnDisk = existsSync(rulesFile);
     const rulesWarning = file.active === null ? (rulesOnDisk ? WORKFLOW_TEXT.rulesOrphaned : null) : rulesOnDisk ? null : WORKFLOW_TEXT.rulesMissing;
     const warnings = [rulesWarning, fileWarning, all.length === 0 ? WORKFLOW_TEXT.noAgy : null].filter((w): w is string => w !== null);
     return {
-      controllerLabel: agyModel === null ? 'Claude Code' : `agy · ${all.find((m) => m.id === agyModel)?.name ?? agyModel}`,
+      controllerLabel: current === 'codex' ? 'ChatGPT · Codex' : agyModel === null ? 'Claude Code' : `agy · ${all.find((m) => m.id === agyModel)?.name ?? agyModel}`,
       roles: WORKFLOW_ROLES.map((role) => ({
         role,
         options: ROLE_OPTIONS[role].map((o) => {
           const model = agyModelOfOption(o);
-          return { id: o.id, label: optionLabel(o), available: model === null || listed.has(model), quota: optionQuota(o.runner, current, groups, inputs.boundQuota, nowMs) };
+          const note = runnerNote(o.runner, codex);
+          return { id: o.id, label: optionLabel(o), available: model === null || listed.has(model), quota: optionQuota(o.runner, current, groups, inputs.boundQuota, nowMs), note };
         }),
       })),
       active: file.active,

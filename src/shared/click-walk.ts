@@ -4,7 +4,7 @@
  * (a visitor, an idle walker) is still caught.
  */
 import { tileAt, OFFICE_HEIGHT, OFFICE_WIDTH, type Office } from './office.ts';
-import { isAdjacentToBoard, isAdjacentToCabinet, isAdjacentToFile, isAdjacentToTerminal, isByDoor, isByUpdateBox, reach } from './proximity.ts';
+import { isAdjacentToBoard, isAdjacentToCabinet, isAdjacentToConsole, isAdjacentToFile, isAdjacentToTerminal, isByDoor, isByUpdateBox, reach } from './proximity.ts';
 import type { ClickTarget, Facing, ObjectKind, Tile } from './types.ts';
 import { facingOf, findPathToAny } from './visits.ts';
 import { playerBlockers, type World } from './world.ts';
@@ -22,10 +22,11 @@ interface MapObject {
 /**
  * Each object: the tiles it covers, where the player stands to use it (the same tiles Enter works from), and when it is
  * there. The update box's own tile is left out, as it blocks the way while it stands, and so are the doors, where
- * subagents walk out. The control panel (第 4 點) gets a row here.
+ * subagents walk out.
  */
 const OBJECTS: Readonly<Record<ObjectKind, MapObject>> = {
   terminal: { tiles: (o) => [o.terminal], standsBy: isAdjacentToTerminal },
+  console: { tiles: (o) => [o.console], standsBy: isAdjacentToConsole },
   file: { tiles: (o) => [o.file], standsBy: isAdjacentToFile },
   cabinet: { tiles: (o) => o.cabinet, standsBy: isAdjacentToCabinet },
   board: { tiles: (o) => o.board, standsBy: isAdjacentToBoard },

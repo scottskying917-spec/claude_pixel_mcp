@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { OFFICE_HEIGHT, OFFICE_ROWS, OFFICE_WIDTH, parseOffice, tileAt } from './office.ts';
-import { findInspectedCreature, inspectPopup, isAdjacentToBoard, isAdjacentToCabinet, isAdjacentToFile, isAdjacentToTerminal, isByUpdateBox } from './proximity.ts';
+import { findInspectedCreature, inspectPopup, isAdjacentToBoard, isAdjacentToCabinet, isAdjacentToConsole, isAdjacentToFile, isAdjacentToTerminal, isByUpdateBox } from './proximity.ts';
 import type { ActivityState, Facing, ModelId, Tile } from './types.ts';
 import { createWorld, type World } from './world.ts';
 
@@ -163,6 +163,17 @@ describe('isAdjacentToTerminal', () => {
   it('is false diagonally, two tiles away, on the terminal itself, and at spawn', () => {
     for (const tile of [{ x: x - 1, y: y - 1 }, { x: x + 1, y: y - 1 }, { x, y: y - 2 }, { x: x - 2, y }, { x, y }, office.spawn]) {
       expect(isAdjacentToTerminal(office, tile), JSON.stringify(tile)).toBe(false);
+    }
+  });
+});
+
+describe('isAdjacentToConsole (12/9 第 4 點)', () => {
+  const { x, y } = office.console;
+
+  it('is true beside the control panel only, never diagonally, on it, or beside the terminal', () => {
+    for (const tile of [{ x, y: y - 1 }, { x: x - 1, y }, { x: x + 1, y }]) expect(isAdjacentToConsole(office, tile), JSON.stringify(tile)).toBe(true);
+    for (const tile of [{ x: x - 1, y: y - 1 }, { x, y }, { x: x - 2, y }, { x: office.terminal.x + 1, y: office.terminal.y }, office.spawn]) {
+      expect(isAdjacentToConsole(office, tile), JSON.stringify(tile)).toBe(false);
     }
   });
 });

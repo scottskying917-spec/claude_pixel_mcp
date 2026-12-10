@@ -68,6 +68,11 @@ export interface DataPaths {
   agyDataDir: string;
   /** Claude Code's conversation records (`<key>/<id>.jsonl`), read only, for the same step. The data dir's `claude-projects` in isolated mode. Not a doctor source. */
   claudeProjectsDir: string;
+  /**
+   * Codex's session logs (12/9 第 4 點 L7), read only for its quota: `~/.codex/sessions`, the data dir's `codex-sessions`
+   * in isolated mode. Not a doctor source.
+   */
+  codexSessionsDir: string;
   /** The AI 找我 log (M3 D4), next to the app's other files. Not a doctor source. */
   findMeLog: string;
   /** Folder where optional custom sound (`find-me-sound.wav|mp3|ogg`) lives: dataDir in isolated mode, userData in default. */
@@ -116,6 +121,7 @@ export function resolveDataPaths({ dataDir, homeDir, userDataDir, projectDir }: 
       agyModels: join(dataDir, 'agy-models.txt'),
       agyDataDir: join(dataDir, 'agy'),
       claudeProjectsDir: join(dataDir, 'claude-projects'),
+      codexSessionsDir: join(dataDir, 'codex-sessions'),
       findMeLog: join(dataDir, 'find-me.jsonl'),
       customSoundDir: dataDir,
       workflowFile: join(dataDir, 'workflow.json'),
@@ -136,6 +142,7 @@ export function resolveDataPaths({ dataDir, homeDir, userDataDir, projectDir }: 
     agyModels: join(userDataDir, 'agy-models.txt'),
     agyDataDir: join(homeDir, '.gemini', 'antigravity-cli'),
     claudeProjectsDir: join(homeDir, '.claude', 'projects'),
+    codexSessionsDir: join(homeDir, '.codex', 'sessions'),
     findMeLog: join(userDataDir, 'find-me.jsonl'),
     customSoundDir: userDataDir,
     workflowFile: join(userDataDir, 'workflow.json'),

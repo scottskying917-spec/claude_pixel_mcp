@@ -1,7 +1,7 @@
 import * as Phaser from 'phaser';
 import { clickTarget, planRoute } from '../shared/click-walk.ts';
 import { TILES, TILE_SIZE, type Office } from '../shared/office.ts';
-import { inspectPopup, isAdjacentToBoard, isAdjacentToCabinet, isAdjacentToFile, isAdjacentToTerminal, isByDoor, isByUpdateBox } from '../shared/proximity.ts';
+import { inspectPopup, isAdjacentToBoard, isAdjacentToCabinet, isAdjacentToConsole, isAdjacentToFile, isAdjacentToTerminal, isByDoor, isByUpdateBox } from '../shared/proximity.ts';
 import type { CreatureKey, Facing, ModelId, ObjectKind, Tile } from '../shared/types.ts';
 import { createIdle } from '../shared/idle.ts';
 import { idleRng, type IdleSettings } from '../shared/idle-settings.ts';
@@ -9,6 +9,7 @@ import { facingOf, sendHome, type Visits } from '../shared/visits.ts';
 import { STEP_MS } from '../shared/motion.ts';
 import { currentDeskLabels, shownLook, stepTarget, tickCreatures, walkFrame, type World } from '../shared/world.ts';
 import { showFrame, tileToPixel } from './actor.ts';
+import { opensAccounts, type AccountsWindow } from './accounts-window.ts';
 import { CreatureOverlay, drawMonitor } from './creature-overlay.ts';
 import { opensCabinet, type FileCabinet } from './file-cabinet.ts';
 import { opensLog, type FindMeLogView } from './find-me-log-view.ts';
@@ -27,7 +28,10 @@ const KEY_FACING: Readonly<Record<string, Facing>> = { ArrowDown: 'down', ArrowL
 
 const cssColor = (color: number) => `#${color.toString(16).padStart(6, '0')}`;
 
-/** The model switch menu, the log, the subagent list, the file cabinet, the workflow board and the setup window: only one is ever open, and an open one takes every key. */
+/**
+ * The model switch menu, the log, the subagent list, the file cabinet, the workflow board, the setup window and the
+ * accounts window: only one is ever open, and an open one takes every key.
+ */
 interface SceneWindow {
   readonly isOpen: boolean;
   open(): void;
@@ -54,6 +58,48 @@ const TERMINAL_ART = [
   '.kkkkkkkkkkkkkk.',
 ];
 const TERMINAL_PALETTE: Readonly<Record<string, string>> = { '.': cssColor(TILES['.'].color), k: '#23212e', c: '#5ee8f0', b: '#1f7f8c', w: '#f4ecd8' };
+
+/**
+ * The control panel (12/9 第 4 點), an arcade-style console on the floor: a slanted panel of coloured buttons and a
+ * joystick over a cabinet base, unlike the terminal's monitor.
+ */
+const CONSOLE_ART = [
+  '................',
+  '..kkkkkkkkkkkk..',
+  '..kggggggggggk..',
+  '..kgddddddddgk..',
+  '..kgdlldllddgk..',
+  '..kgddddddddgk..',
+  '..kggggggggggk..',
+  '.kkkkkkkkkkkkkk.',
+  '.kmmmmmmmmmmmmk.',
+  '.kmrmmymmbmmskk.',
+  '.kmmmmmmmmmmsmk.',
+  '.kkkkkkkkkkkkkk.',
+  '..kppppppppppk..',
+  '..kpkkkkkkkkpk..',
+  '..kppppppppppk..',
+  '..kkkkkkkkkkkk..',
+];
+const CONSOLE_PALETTE: Readonly<Record<string, string>> = {
+  '.': cssColor(TILES['.'].color),
+  k: '#23212e',
+  g: '#8a8a96',
+  d: '#1d3b2a',
+  l: '#6bd88a',
+  m: '#4a4458',
+  r: '#e05050',
+  y: '#ffe066',
+  b: '#4ecdc4',
+  s: '#c8c8d0',
+  p: '#6a6278',
+};
+
+/** The floor tiles drawn with a picture of their own: the terminal and the control panel. */
+const TILE_ART: ReadonlyMap<string, readonly [readonly string[], Readonly<Record<string, string>>]> = new Map([
+  ['terminal', [TERMINAL_ART, TERMINAL_PALETTE]],
+  ['console', [CONSOLE_ART, CONSOLE_PALETTE]],
+]);
 
 /** The new version, a gift box with a red ribbon and bow, drawn over the floor ('.' stays clear) while one waits. */
 const UPDATE_BOX_ART = [
@@ -113,6 +159,8 @@ export interface OfficeSceneParts {
   board: WorkflowBoard;
   /** One-click setup (12/9 第 1 點): opened by main's say-so at start, or from the model menu. */
   setup: SetupWindow;
+  /** The accounts window (12/9 第 4 點): opened at the control panel, or from the model menu's 「新增模型」. */
+  accounts: AccountsWindow;
   /** Started by 「AI 找我」 pushes; the scene walks them every frame. */
   visits: Visits;
   /** When idle creatures doze or head for the pantry (M4 D5), and the dice they roll. */
@@ -143,6 +191,7 @@ export class OfficeScene extends Phaser.Scene {
   private readonly cabinet: FileCabinet;
   private readonly board: WorkflowBoard;
   private readonly setup: SetupWindow;
+  private readonly accounts: AccountsWindow;
   private readonly windows: readonly SceneWindow[];
   private readonly visits: Visits;
   private readonly idle: IdleSettings;
@@ -168,7 +217,7 @@ export class OfficeScene extends Phaser.Scene {
    */
   private readonly seenKeys = new WeakSet<KeyboardEvent>();
 
-  constructor({ office, world, popup, menu, log, subagents, overflowLabel, deskLabels, cabinet, board, setup, visits, idle, names, labelLayer, speechLayer, onReady, onUpdateBox }: OfficeSceneParts) {
+  constructor({ office, world, popup, menu, log, subagents, overflowLabel, deskLabels, cabinet, board, setup, accounts, visits, idle, names, labelLayer, speechLayer, onReady, onUpdateBox }: OfficeSceneParts) {
     super('office');
     this.office = office;
     this.world = world;
@@ -181,7 +230,8 @@ export class OfficeScene extends Phaser.Scene {
     this.cabinet = cabinet;
     this.board = board;
     this.setup = setup;
-    this.windows = [menu, log, subagents, cabinet, board, setup];
+    this.accounts = accounts;
+    this.windows = [menu, log, subagents, cabinet, board, setup, accounts];
     this.visits = visits;
     this.idle = idle;
     this.rng = idleRng(idle);
@@ -231,6 +281,7 @@ export class OfficeScene extends Phaser.Scene {
       if (opensLog(event, !player.moving && isAdjacentToFile(this.office, player.tile))) return this.openWindow(this.log);
       if (opensCabinet(event, !player.moving && isAdjacentToCabinet(this.office, player.tile))) return this.openWindow(this.cabinet);
       if (opensBoard(event, !player.moving && isAdjacentToBoard(this.office, player.tile))) return this.openWindow(this.board);
+      if (opensAccounts(event, !player.moving && isAdjacentToConsole(this.office, player.tile))) return this.openWindow(this.accounts);
       if (opensSubagentList(event, !player.moving && this.overflow() > 0 && isByDoor(this.office, player.tile))) return this.openWindow(this.subagents);
       if (isConfirm(event) && !event.repeat && !hasModifier(event) && !player.moving && this.updateBoxStands() && isByUpdateBox(this.office, player.tile)) return this.onUpdateBox();
       const facing = KEY_FACING[event.key];
@@ -377,6 +428,13 @@ export class OfficeScene extends Phaser.Scene {
     this.board.open(true);
   }
 
+  /** Opens the accounts window (the menu's 「新增模型」 closed the menu first), unless a window is open. */
+  openAccounts(): void {
+    if (this.openOne()) return;
+    this.dropInput();
+    this.accounts.open();
+  }
+
   /** Opens the setup window (main asked at start), unless a window is open. */
   openSetup(): void {
     if (this.openOne()) return;
@@ -407,7 +465,7 @@ export class OfficeScene extends Phaser.Scene {
   private use(kind: ObjectKind): void {
     if (kind === 'update_box') return this.onUpdateBox();
     if (kind === 'terminal') return this.openMenu(true);
-    this.openWindow({ file: this.log, door: this.subagents, cabinet: this.cabinet, board: this.board }[kind]);
+    this.openWindow({ file: this.log, door: this.subagents, cabinet: this.cabinet, board: this.board, console: this.accounts }[kind]);
   }
 
   /**
@@ -526,10 +584,12 @@ export class OfficeScene extends Phaser.Scene {
     TILE_CHARS.forEach((ch, i) => {
       sheet.context.fillStyle = cssColor(TILES[ch].color);
       sheet.context.fillRect(i * TILE_SIZE, 0, TILE_SIZE, TILE_SIZE);
-      if (TILES[ch].kind !== 'terminal') return;
-      TERMINAL_ART.forEach((row, y) =>
+      const art = TILE_ART.get(TILES[ch].kind);
+      if (!art) return;
+      const [rows, palette] = art;
+      rows.forEach((row, y) =>
         [...row].forEach((px, x) => {
-          sheet.context.fillStyle = TERMINAL_PALETTE[px];
+          sheet.context.fillStyle = palette[px];
           sheet.context.fillRect(i * TILE_SIZE + x, y, 1, 1);
         }),
       );

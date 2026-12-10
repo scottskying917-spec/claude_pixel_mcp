@@ -5,7 +5,8 @@ import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseStatusline } from '../shared/formats.ts';
 import { encodeWrap, findGitBash } from '../shared/statusline.ts';
-import { killTree, runShell, runStatusline, statuslineStatePath, writeTextAtomicSync, type StatuslineContext } from './statusline-run.ts';
+import { killTree } from '../shared/system-exe.ts';
+import { runShell, runStatusline, statuslineStatePath, writeTextAtomicSync, type StatuslineContext } from './statusline-run.ts';
 
 const ENTRY = resolve(import.meta.dirname, 'pixel-statusline.ts');
 const NOW = new Date('2026-12-10T02:00:00Z');

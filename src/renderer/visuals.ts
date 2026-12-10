@@ -78,10 +78,16 @@ export const ZZZ: readonly string[] = [
   '.kkkkkkkkkk.',
 ];
 
-/** The mark beside a creature's quota bar: `agy` on Opus while an agy model has taken over, so its bar reads agy's quota. */
-export type CreatureBadge = 'agy' | null;
+/**
+ * The mark beside a creature's quota bar on the controller's desk: `agy` while an agy model has taken over, `codex`
+ * while Codex has (第 4 點), so its bar reads that quota.
+ */
+export type CreatureBadge = 'agy' | 'codex' | null;
 
-export const creatureBadge = (id: ModelId, controller: ControllerId): CreatureBadge => (id === 'opus' && controller !== 'claude' ? 'agy' : null);
+export const creatureBadge = (id: ModelId, controller: ControllerId): CreatureBadge => (id !== 'opus' || controller === 'claude' ? null : controller === 'codex' ? 'codex' : 'agy');
+
+/** The card's line for Codex at the controller's desk: the office has no Codex hook yet (第 4 點). */
+export const CODEX_NO_HOOK = 'Codex 的進度要等之後接上 hook';
 
 const DAY_SEC = 86_400;
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -121,6 +127,7 @@ export function popupLines(popup: PopupDump, name: string): string[] {
   const lines = [
     [name, ...who].join(' · '),
     STATE_LABEL[popup.state],
+    popup.look === 'codex' && popup.subagent === null ? CODEX_NO_HOOK : null,
     popup.task,
     popup.project === null ? null : `專案：${popup.project}`,
     popup.elapsedSec === null ? null : `已跑 ${formatDuration(popup.elapsedSec)}`,

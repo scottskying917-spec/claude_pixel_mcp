@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CODEX_CONVERSATION_ROWS,
   HANDOFF_SNIPPET,
   NO_MESSAGE,
   agyConversationRows,
@@ -123,6 +124,13 @@ describe('validateLaunchChoice', () => {
       expect(validateLaunchChoice(controller, { kind: 'resume', id: id(4) }, allowed)).toEqual({ kind: 'resume', id: id(4) });
     }
     expect(validateLaunchChoice('claude', { kind: 'resume-picker' }, allowed)).toEqual({ kind: 'resume-picker' });
+  });
+
+  it('lets Codex start new or open its own list, and resume nothing by id (第 4 點)', () => {
+    expect(validateLaunchChoice('codex', { kind: 'new' }, allowed)).toEqual({ kind: 'new' });
+    expect(validateLaunchChoice('codex', { kind: 'resume-picker' }, allowed)).toEqual({ kind: 'resume-picker' });
+    expect(validateLaunchChoice('codex', { kind: 'resume', id: id(4) }, allowed)).toBeNull();
+    expect(CODEX_CONVERSATION_ROWS.map((r) => r.choice)).toEqual([{ kind: 'new' }, { kind: 'resume-picker' }]);
   });
 
   it('rebuilds the choice, so no extra field travels on', () => {

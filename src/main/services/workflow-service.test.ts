@@ -30,7 +30,7 @@ const usage = (weekly: number, reset = RESET): AgyUsage => ({
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'pixel-office-workflow-'));
   clock = NOW;
-  quota = { statusline: null, agyUsage: { data: usage(0.6), fetchedAtMs: NOW }, boundQuota: null };
+  quota = { statusline: null, agyUsage: { data: usage(0.6), fetchedAtMs: NOW }, boundQuota: null, codexUsage: null };
   models = ALL;
   calls = [];
   statuses = [];
@@ -48,6 +48,7 @@ const service = (over: Partial<WorkflowServiceDeps> = {}) =>
     agyModels: async () => ({ all: models }),
     quotaInputs: () => quota,
     controller: () => 'claude',
+    codexAccount: () => ({ installed: false, login: 'unknown' }),
     notify: (c) => void calls.push(...c),
     onStatus: (s) => void statuses.push(s),
     onError: (e) => void errors.push(e),
@@ -103,6 +104,15 @@ describe('the board’s data', () => {
 
   it('names an agy controller with agy’s own model name', async () => {
     expect((await service({ controller: () => 'agy:claude-opus-5-5-high' }).get()).controllerLabel).toBe('agy · Claude Opus 5.5 (High)');
+  });
+
+  it('names Codex as the controller, and notes each Codex option while Codex is missing or logged out (第 4 點)', async () => {
+    expect((await service({ controller: () => 'codex' }).get()).controllerLabel).toBe('ChatGPT · Codex');
+    const notes = async (codex: ReturnType<WorkflowServiceDeps['codexAccount']>) =>
+      (await service({ codexAccount: () => codex }).get()).roles.flatMap((r) => r.options.filter((o) => o.note !== null).map((o) => `${r.role} ${o.id} ${o.note}`));
+    expect(await notes({ installed: false, login: 'unknown' })).toEqual(['analysis', 'review', 'risky_review', 'bulk_read'].map((role) => `${role} codex （Codex 沒有安裝）`));
+    expect(await notes({ installed: true, login: 'logged_out' })).toHaveLength(4);
+    expect(await notes({ installed: true, login: 'logged_in' })).toEqual([]);
   });
 });
 

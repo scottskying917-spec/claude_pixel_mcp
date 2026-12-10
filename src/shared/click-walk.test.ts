@@ -28,6 +28,7 @@ describe('clickTarget', () => {
 
   it('picks each object on any of its tiles', () => {
     expect(click(office.terminal)).toEqual({ kind: 'terminal' });
+    expect(click(office.console)).toEqual({ kind: 'console' });
     expect(click(office.file)).toEqual({ kind: 'file' });
     for (const tile of office.cabinet) expect(click(tile)).toEqual({ kind: 'cabinet' });
     for (const tile of office.board) expect(click(tile)).toEqual({ kind: 'board' });

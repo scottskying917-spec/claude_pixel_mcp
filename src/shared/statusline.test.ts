@@ -110,4 +110,8 @@ describe('findGitBash', () => {
     expect(findGitBash(env, on('C:\\Program Files\\Git\\bin\\bash.exe'))).toBe('C:\\Program Files\\Git\\bin\\bash.exe');
     expect(findGitBash(env, on())).toBeNull();
   });
+
+  it('skips a PATH folder that is not a full path: the status line runs in a project folder (審查第 1 點)', () => {
+    expect(findGitBash({ PATH: '.;Git\\cmd' }, on('git.exe', 'bash.exe', 'Git\\cmd\\git.exe', 'Git\\bin\\bash.exe'))).toBeNull();
+  });
 });

@@ -3,7 +3,7 @@ import { DEMO_HOME, FAKE_KEY, GROK_COMMAND, bashOutput, permissionRequest, postT
 import { hookPayloadToPixelEvent } from '../shared/model-detector.ts';
 import { applyPixelEvent, buildOfficeSnapshot, createOfficeMachine } from '../shared/state-machine.ts';
 import { MONITOR_COLORS, type PopupDump, type ProjectSnapshot, type TaskHistoryEntry } from '../shared/types.ts';
-import { MONITOR_SCREEN, PROJECT_LABEL_MAX_CHARS, STATE_CUE, STATE_LABEL, creatureBadge, formatDuration, labelLeft, popupLines, projectHud, projectLabel, quotaBar } from './visuals.ts';
+import { CODEX_NO_HOOK, MONITOR_SCREEN, PROJECT_LABEL_MAX_CHARS, STATE_CUE, STATE_LABEL, creatureBadge, formatDuration, labelLeft, popupLines, projectHud, projectLabel, quotaBar } from './visuals.ts';
 
 describe('STATE_CUE', () => {
   it('gives each busy state its own cue, idle none, and exhausted the countdown', () => {
@@ -65,6 +65,11 @@ describe('popupLines', () => {
 
   it('shows name and model, the state and the task in plain Chinese, elapsed time and quota', () => {
     expect(popupLines(neon, 'Prizu')).toEqual(['Prizu · neon', '工作中', 'Neon：審查卡片白話計畫', '已跑 00:01:05', '額度 8%']);
+  });
+
+  it('says Codex\'s progress waits for its hook, on the controller wearing the Codex look (第 4 點)', () => {
+    expect(popupLines({ ...neon, id: 'opus', look: 'codex', state: 'idle', task: null, elapsedSec: null }, 'Tobi')).toContain(CODEX_NO_HOOK);
+    expect(popupLines(neon, 'Prizu')).not.toContain(CODEX_NO_HOOK);
   });
 
   it('says 閒置中 for an idle creature, with no task or elapsed time', () => {
@@ -190,6 +195,7 @@ describe('creatureBadge', () => {
     expect(creatureBadge('opus', 'agy:claude-opus-5-5-high')).toBe('agy');
     expect(creatureBadge('opus', 'agy:claude-sonnet-5-5-low')).toBe('agy');
     expect(creatureBadge('opus', 'claude')).toBeNull();
+    expect(creatureBadge('opus', 'codex')).toBe('codex');
     for (const id of ['neon', 'hydrogen', 'grok', 'sonnet'] as const) expect(creatureBadge(id, 'agy:claude-opus-5-5-high')).toBeNull();
   });
 });

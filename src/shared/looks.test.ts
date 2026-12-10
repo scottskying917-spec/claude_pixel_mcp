@@ -25,6 +25,8 @@ describe('controllerLook', () => {
     expect(controllerLook('claude', { model: 'haiku', effort: 'low' })).toBe('haiku');
     expect(controllerLook('agy:claude-sonnet-5-5-high', { model: 'haiku', effort: 'low' })).toBe('sonnet');
     expect(controllerLook('agy:some-model', null)).toBe('neon');
+    expect(controllerLook('codex', { model: 'haiku', effort: 'low' })).toBe('codex');
+    expect(spriteKey('codex')).toBe('creature_codex');
     expect(spriteKey('carbon')).toBe('creature_carbon');
   });
 });

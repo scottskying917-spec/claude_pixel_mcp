@@ -284,6 +284,34 @@ describe('controller', () => {
   });
 });
 
+describe('Codex quota (12/9 第 4 點 L7)', () => {
+  /** A rollout under the data dir's codex-sessions, as Codex writes them under ~/.codex/sessions. */
+  function writeRollout(weeklyUsed: number): void {
+    const day = join(data, 'codex-sessions', '2026', '12', '10');
+    mkdirSync(day, { recursive: true });
+    const limits = { primary: { used_percent: 10, resets_at: (Date.now() + 60 * MINUTE) / 1000 }, secondary: { used_percent: weeklyUsed, resets_at: (Date.now() + 3 * 24 * 60 * MINUTE) / 1000 } };
+    writeFileSync(join(day, 'rollout-test.jsonl'), `${JSON.stringify({ timestamp: iso(Date.now()), type: 'event_msg', payload: { type: 'token_count', rate_limits: limits } })}\n`);
+  }
+
+  it('reads the data dir\'s sessions at start; the controller seat shows it only while Codex is the controller', async () => {
+    writeFileSync(join(data, 'statusline-state.json'), statusline(40));
+    writeRollout(75);
+    const first = await start(isolated(), { tickMs: 60_000 }).initialLoad();
+    expect(creature(first, 'opus').quota.remainingPct).toBe(60);
+    store!.setController('codex', null);
+    expect(creature(latest(), 'opus').quota.remainingPct).toBe(25);
+    expect(creature(latest(), 'sonnet').quota.remainingPct).toBe(60);
+  });
+
+  it('polls the sessions again, so a newer reading shows with no file watch', async () => {
+    writeRollout(75);
+    await start(isolated(), { tickMs: 50, codexPollMs: 30, controller: 'codex' }).initialLoad();
+    expect(creature(latest(), 'opus').quota.remainingPct).toBe(25);
+    writeRollout(95);
+    await expect.poll(() => creature(latest(), 'opus').quota.remainingPct).toBe(5);
+  });
+});
+
 describe('background jobs', () => {
   const bash = { tool_name: 'Bash', run_in_background: true, detected_model: 'neon' as const };
   const launch = (outputPath: string) =>

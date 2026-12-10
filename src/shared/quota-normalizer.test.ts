@@ -148,7 +148,7 @@ describe('normalizeGrokQuota', () => {
 
 describe('normalizeAllQuotas', () => {
   it('gives Neon and Hydrogen one shared quota, and Opus and Sonnet another', () => {
-    const all = normalizeAllQuotas({ statusline: statusline(20, 30), agyUsage: { data: agy(0, 0.5), fetchedAtMs: NOW }, stateQuota: [] }, NOW);
+    const all = normalizeAllQuotas({ statusline: statusline(20, 30), agyUsage: { data: agy(0, 0.5), fetchedAtMs: NOW }, stateQuota: [], codexUsage: null }, NOW);
     expect(all.neon).toBe(all.hydrogen);
     expect(all.neon.status).toBe('exhausted');
     expect(all.opus).toBe(all.sonnet);
@@ -235,7 +235,7 @@ describe('normalizeAgyClaudeQuota', () => {
 
 describe('normalizeAllQuotas with a controller (D1)', () => {
   // agy() holds a Claude group at 0% left until 02:00, and a Gemini group at 50%.
-  const inputs = { statusline: statusline(20, 30), agyUsage: { data: agy(0.5, 0.5), fetchedAtMs: NOW }, stateQuota: [] };
+  const inputs = { statusline: statusline(20, 30), agyUsage: { data: agy(0.5, 0.5), fetchedAtMs: NOW }, stateQuota: [], codexUsage: null };
 
   it("moves only Opus to agy's Claude group while agy is the controller, and back for Claude Code", () => {
     const claude = normalizeAllQuotas(inputs, NOW);
@@ -261,7 +261,7 @@ describe('normalizeAllQuotas with a controller (D1)', () => {
   });
 
   it('shows Opus gray under agy when agy has no Claude data, even with statusline quota left', () => {
-    const fixture = { statusline: statusline(20, 30), agyUsage: { data: parseAgyUsage(demo('agy-usage.json')), fetchedAtMs: NOW }, stateQuota: [] };
+    const fixture = { statusline: statusline(20, 30), agyUsage: { data: parseAgyUsage(demo('agy-usage.json')), fetchedAtMs: NOW }, stateQuota: [], codexUsage: null };
     expect(QUOTA_COLOR[normalizeAllQuotas(fixture, NOW, 'agy:claude-sonnet-5-5-high').opus.status]).toBe('gray');
     expect(QUOTA_COLOR[normalizeAllQuotas(fixture, NOW, 'claude').opus.status]).toBe('normal');
   });

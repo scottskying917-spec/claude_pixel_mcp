@@ -25,7 +25,11 @@ import type { WorkflowQuotaInputs } from '../../shared/workflow.ts';
 import { AGY_POLL_MS, pollAgy, runAgyUsage, type AgyRunner } from '../watchers/agy-poller.ts';
 import { createEventsTailer, type TailerOptions } from '../watchers/events-tailer.ts';
 import { readTextOrNull, watchFile, withRetry, type WatchOptions } from '../watchers/file-watcher.ts';
+import { readCodexUsage } from './codex-usage-reader.ts';
 import { createProjectQuotas } from './project-quotas.ts';
+
+/** How often Codex's session logs are read for its quota (第 4 點 L7): files only, never Codex itself. */
+export const CODEX_POLL_MS = 60_000;
 
 export interface OfficeStoreOptions {
   paths: DataPaths;
@@ -47,6 +51,7 @@ export interface OfficeStoreOptions {
   /** At most one push per this many ms (10 Hz). */
   minPushMs?: number;
   agyPollMs?: number;
+  codexPollMs?: number;
   /** A background job's output is complete once non-empty and unchanged this long. */
   outputQuietMs?: number;
   watch?: WatchOptions;
@@ -114,6 +119,7 @@ export function startOfficeStore({
   tickMs = 1000,
   minPushMs = 100,
   agyPollMs = AGY_POLL_MS,
+  codexPollMs = CODEX_POLL_MS,
   outputQuietMs = 2000,
   watch,
   tailer: tailerOptions,
@@ -123,7 +129,7 @@ export function startOfficeStore({
   const m = createOfficeMachine({ boundProject });
   // Every project's STATE.md feeds Grok's quota; isolated mode reads none outside the data dir (M4 D7).
   const projects = createProjectQuotas({ homeDir, bound: { name: boundProject, file: sources.state }, confineTo: paths.mode === 'isolated' ? paths.dataDir : null });
-  const inputs: QuotaInputs = { statusline: null, agyUsage: null, stateQuota: null };
+  const inputs: QuotaInputs = { statusline: null, agyUsage: null, stateQuota: null, codexUsage: null };
   applyController(m, controller, inputs, Date.now(), claude);
   const eventsPath = sources.events!;
   const tailer = createEventsTailer({ path: eventsPath, prevPath: join(dirname(eventsPath), 'events.prev.jsonl'), ...tailerOptions });
@@ -179,6 +185,9 @@ export function startOfficeStore({
     async agyUsage() {
       const usage = await readSource(sources.agyUsage, parseAgyUsage);
       inputs.agyUsage = usage && { data: usage.value, fetchedAtMs: usage.mtimeMs };
+    },
+    async codexUsage() {
+      inputs.codexUsage = await readCodexUsage(paths.codexSessionsDir).catch(() => null);
     },
   };
 
@@ -243,6 +252,9 @@ export function startOfficeStore({
     await readProjects();
   });
 
+  const codexPoll = setInterval(() => void reloadQuota(loaders.codexUsage)().then(changed), codexPollMs);
+  closers.push(() => clearInterval(codexPoll));
+
   if (paths.mode === 'default') {
     const agyFile = sources.agyUsage!;
     // The poll writes agy's answer to the cached file; the watcher above reads it like any other source.
@@ -254,7 +266,7 @@ export function startOfficeStore({
   }
 
   const first = (async () => {
-    await Promise.all([loaders.statusline(), loaders.agyUsage()]);
+    await Promise.all([loaders.statusline(), loaders.agyUsage(), loaders.codexUsage()]);
     await readEvents();
     await readProjects();
     // Replayed work whose deadline passed while the office was closed ends now, not on the first tick, and so does a
@@ -293,7 +305,7 @@ export function startOfficeStore({
       applyController(m, next, inputs, Date.now(), nextClaude);
       changed();
     },
-    quotaInputs: () => ({ statusline: inputs.statusline, agyUsage: inputs.agyUsage, boundQuota: projects.boundLines() }),
+    quotaInputs: () => ({ statusline: inputs.statusline, agyUsage: inputs.agyUsage, codexUsage: inputs.codexUsage, boundQuota: projects.boundLines() }),
     get unparsableEvents() {
       return tailer.unparsable;
     },

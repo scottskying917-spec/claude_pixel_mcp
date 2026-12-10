@@ -1,6 +1,7 @@
 // Sandboxed preloads cannot load ES modules, so this file compiles to CommonJS (index.cjs).
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
-import type { CabinetListData, CabinetReadResult, ClaudeLaunch, ControllerId, ConversationMenuData, CustomSoundData, FindMeEntry, FindMeEvent, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot, SwitchLaunchChoice, UpdateState } from '../shared/types.ts';
+import type { AccountAction, AccountId, AccountStatus } from '../shared/accounts.ts';
+import type { CabinetListData, CabinetReadResult, ClaudeLaunch, CodexLaunch, ControllerId, ConversationMenuData, CustomSoundData, FindMeEntry, FindMeEvent, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot, SwitchLaunchChoice, UpdateState } from '../shared/types.ts';
 import type { SetupData, SetupItemId, SetupResult } from '../shared/setup.ts';
 import type { Assignment, ExpiryChoice, WorkflowBoardData, WorkflowResult, WorkflowStatus } from '../shared/workflow.ts';
 
@@ -24,13 +25,20 @@ contextBridge.exposeInMainWorld('pixelApi', {
     ipcRenderer.on('office:snapshot', relay);
     return () => ipcRenderer.removeListener('office:snapshot', relay);
   },
-  /** The model switch menu's rows; `refresh` asks main to run `agy models` again, past its cache (12/9 D7). */
-  listModelOptions: (options?: { refresh?: boolean }): Promise<ModelSwitchMenuData> => ipcRenderer.invoke('model-switch:list', options),
+  /**
+   * The model switch menu's rows; `refresh` asks main to run `agy models` again, past its cache (12/9 D7), and
+   * `waitCodex` answers once the Codex check behind the last list is done (第 4 點).
+   */
+  listModelOptions: (options?: { refresh?: boolean; waitCodex?: boolean }): Promise<ModelSwitchMenuData> => ipcRenderer.invoke('model-switch:list', options),
   /** The menu's second step for `controller`: which conversation to open (12/8). */
   listConversations: (controller: ControllerId): Promise<ConversationMenuData> => ipcRenderer.invoke('model-switch:conversations', controller),
-  /** Opens a new terminal for `controller` in the bound project, as `choice` asks, Claude Code as `claude` says; main checks all three and ignores anything else. */
-  switchController: (controller: ControllerId, choice?: SwitchLaunchChoice, claude?: ClaudeLaunch): Promise<ModelSwitchResult> =>
-    ipcRenderer.invoke('model-switch:select', controller, choice, claude),
+  /** Opens a new terminal for `controller` in the bound project, as `choice` asks, Claude Code as `claude` says, Codex as `codex` says; main checks all four and ignores anything else. */
+  switchController: (controller: ControllerId, choice?: SwitchLaunchChoice, claude?: ClaudeLaunch, codex?: CodexLaunch): Promise<ModelSwitchResult> =>
+    ipcRenderer.invoke('model-switch:select', controller, choice, claude, codex),
+  /** Every account's CLI and login, checked now (12/9 第 4 點). */
+  checkAccounts: (): Promise<AccountStatus[]> => ipcRenderer.invoke('accounts:check'),
+  /** Opens a new terminal running the official command for `action` on `id`; main refuses any other pair. */
+  runAccountAction: (id: AccountId, action: AccountAction): Promise<{ ok: true } | { ok: false; error: string }> => ipcRenderer.invoke('accounts:run', id, action),
   /** A creature coming to find the player. Returns the unsubscribe function. */
   onFindMe(listener: (event: FindMeEvent) => void): () => void {
     const relay = (_event: IpcRendererEvent, event: FindMeEvent) => listener(event);

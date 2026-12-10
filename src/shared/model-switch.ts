@@ -2,7 +2,8 @@
  * The model switch menu's rules (plan correction 15, M2.5): how `agy models` lines become rows (12/9 第 2 點),
  * and which controller ids and Claude Code launches are safe to start. No Node or DOM imports: main and renderer share it.
  */
-import { CLAUDE_MODELS, EFFORTS, type AgyModelEntry, type ClaudeLaunch, type ClaudeModel, type ControllerId, type CreatureSnapshot, type Effort, type FindMeEntry, type ModelRowEffort, type ModelSwitchRow, type NormalizedQuota, type OfficeSnapshot } from './types.ts';
+import type { LoginState } from './accounts.ts';
+import { CLAUDE_MODELS, CODEX_EFFORTS, EFFORTS, type AgyModelEntry, type ClaudeLaunch, type ClaudeModel, type CodexEffort, type CodexLaunch, type ControllerId, type CreatureSnapshot, type Effort, type FindMeEntry, type ModelRowEffort, type ModelSwitchRow, type NormalizedQuota, type OfficeSnapshot } from './types.ts';
 
 /**
  * What a new agy session is told to do. Fixed text, never user input. It holds none of `'"\`;%&|<>^$`,
@@ -45,11 +46,22 @@ const CLAUDE_LABEL: Readonly<Record<ClaudeModel, string>> = { opus: 'Opus', sonn
  */
 const CLAUDE_START: Effort = 'medium';
 const AGY_START: Effort = 'high';
+/** Codex's own default reasoning effort. */
+const CODEX_START: CodexEffort = 'medium';
 
 export const effortLabel = (effort: Effort): string => EFFORT_LABEL[effort];
 
 const isEffort = (value: unknown): value is Effort => (EFFORTS as readonly unknown[]).includes(value);
 const isClaudeModel = (value: unknown): value is ClaudeModel => (CLAUDE_MODELS as readonly unknown[]).includes(value);
+
+const isCodexEffort = (value: unknown): value is CodexEffort => (CODEX_EFFORTS as readonly unknown[]).includes(value);
+
+/** A whitelisted Codex effort from outside (the renderer, `controller.json`); null for anything else. */
+export function parseCodexLaunch(raw: unknown): CodexLaunch | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const { effort } = raw as { effort?: unknown };
+  return isCodexEffort(effort) ? { effort } : null;
+}
 
 /** A whitelisted Claude Code model and effort from outside (the renderer, `controller.json`); null for anything else. */
 export function parseClaudeLaunch(raw: unknown): ClaudeLaunch | null {
@@ -58,12 +70,22 @@ export function parseClaudeLaunch(raw: unknown): ClaudeLaunch | null {
   return isClaudeModel(model) && isEffort(effort) ? { model, effort } : null;
 }
 
-/** What the menu marks current and starts on: the controller, and for Claude Code the model and effort it last started with. */
+/** What the menu marks current and starts on: the controller, and for Claude Code and Codex the launch each last started with. */
 export interface CurrentModel {
   controller: ControllerId;
   /** Null when Claude Code last started without one (before 12/9): its own default, Opus at Medium. */
   claude: ClaudeLaunch | null;
+  /** Null when Codex never started from the menu: it starts on Medium. */
+  codex: CodexLaunch | null;
 }
+
+/** What the menu knows of Codex: whether it is on PATH, and its login as last checked (第 4 點). */
+export interface CodexAccount {
+  installed: boolean;
+  login: LoginState;
+}
+
+export const CODEX_LOGIN_FIRST = 'ChatGPT（Codex）還沒登入：先選下面的「新增模型」登入';
 
 /** The effort to start on: `wanted` when the row has it, else the row's first. */
 const startAt = (efforts: readonly ModelRowEffort[], wanted: (e: ModelRowEffort) => boolean) => Math.max(0, efforts.findIndex(wanted));
@@ -71,32 +93,51 @@ const startAt = (efforts: readonly ModelRowEffort[], wanted: (e: ModelRowEffort)
 function claudeRow(model: ClaudeModel, current: CurrentModel): ModelSwitchRow {
   const saved = current.controller === 'claude' ? (current.claude ?? { model: 'opus', effort: CLAUDE_START }) : null;
   const isCurrent = saved?.model === model;
-  const efforts = EFFORTS.map((effort): ModelRowEffort => ({ effort, controller: 'claude', claude: { model, effort } }));
+  const efforts = EFFORTS.map((effort): ModelRowEffort => ({ effort, controller: 'claude', claude: { model, effort }, codex: null }));
   const effort = isCurrent ? saved.effort : CLAUDE_START;
-  return { key: `claude:${model}`, label: `Claude Code · ${CLAUDE_LABEL[model]}`, efforts, start: startAt(efforts, (e) => e.effort === effort), current: isCurrent };
+  return { key: `claude:${model}`, label: `Claude Code · ${CLAUDE_LABEL[model]}`, efforts, start: startAt(efforts, (e) => e.effort === effort), current: isCurrent, blocked: null };
 }
 
 /**
- * The switch menu's rows (D2): Claude Code's four aliases, each at every effort; then agy's models, one row per id
- * minus its effort suffix, named as agy names it less the trailing 「 (High)」: `claude-*` ones, `gemini-*` ones, then
- * those listed without an effort (the Orchestrators), each group in agy's order and its efforts lowest first.
+ * Codex's row (第 4 點): its own default model at each effort, on the effort it last started with. Marked and blocked
+ * while its last check said it is logged out.
  */
-export function buildModelRows(agyModels: readonly AgyModelEntry[], current: CurrentModel): ModelSwitchRow[] {
+function codexRow(current: CurrentModel, account: CodexAccount): ModelSwitchRow {
+  const efforts = CODEX_EFFORTS.map((effort): ModelRowEffort => ({ effort, controller: 'codex', claude: null, codex: { effort } }));
+  const effort = current.codex?.effort ?? CODEX_START;
+  const loggedOut = account.login === 'logged_out';
+  return {
+    key: 'codex',
+    label: `ChatGPT · Codex（預設模型）${loggedOut ? '（未登入）' : ''}`,
+    efforts,
+    start: startAt(efforts, (e) => e.effort === effort),
+    current: current.controller === 'codex',
+    blocked: loggedOut ? CODEX_LOGIN_FIRST : null,
+  };
+}
+
+/**
+ * The switch menu's rows (D2): Claude Code's four aliases, each at every effort; Codex once it is installed (第 4 點);
+ * then agy's models, one row per id minus its effort suffix, named as agy names it less the trailing 「 (High)」:
+ * `claude-*` ones, `gemini-*` ones, then those listed without an effort (the Orchestrators), each group in agy's order
+ * and its efforts lowest first.
+ */
+export function buildModelRows(agyModels: readonly AgyModelEntry[], current: CurrentModel, codex: CodexAccount = { installed: false, login: 'unknown' }): ModelSwitchRow[] {
   const grouped = new Map<string, { name: string; efforts: (ModelRowEffort & { effort: Effort })[] }>();
   const plain: ModelSwitchRow[] = [];
   const row = (key: string, name: string, efforts: ModelRowEffort[]): ModelSwitchRow => {
     const now = efforts.findIndex((e) => e.controller === current.controller);
-    return { key: `agy:${key}`, label: `agy · ${name}`, efforts, start: now >= 0 ? now : startAt(efforts, (e) => e.effort === AGY_START), current: now >= 0 };
+    return { key: `agy:${key}`, label: `agy · ${name}`, efforts, start: now >= 0 ? now : startAt(efforts, (e) => e.effort === AGY_START), current: now >= 0, blocked: null };
   };
   for (const { id, name } of agyModels) {
     const controller: ControllerId = `${AGY_PREFIX}${id}`;
     const match = EFFORT_SUFFIX.exec(id);
     if (match === null) {
-      plain.push(row(id, name, [{ effort: null, controller, claude: null }]));
+      plain.push(row(id, name, [{ effort: null, controller, claude: null, codex: null }]));
       continue;
     }
     const group = grouped.get(match[1]) ?? { name: name.replace(EFFORT_NAME, '') || name, efforts: [] };
-    group.efforts.push({ effort: match[2] as Effort, controller, claude: null });
+    group.efforts.push({ effort: match[2] as Effort, controller, claude: null, codex: null });
     grouped.set(match[1], group);
   }
   const effortRows = [...grouped].map(([base, { name, efforts }]) =>
@@ -104,18 +145,18 @@ export function buildModelRows(agyModels: readonly AgyModelEntry[], current: Cur
   );
   // A stable sort keeps agy's order within each part.
   const claudeFirst = effortRows.sort((a, b) => Number(!a.key.startsWith('agy:claude-')) - Number(!b.key.startsWith('agy:claude-')));
-  return [...CLAUDE_MODELS.map((model) => claudeRow(model, current)), ...claudeFirst, ...plain];
+  return [...CLAUDE_MODELS.map((model) => claudeRow(model, current)), ...(codex.installed ? [codexRow(current, codex)] : []), ...claudeFirst, ...plain];
 }
 
-/** `claude`, or `agy:` plus a whitelisted model id; null for anything else. */
+/** `claude`, `codex`, or `agy:` plus a whitelisted model id; null for anything else. */
 export function parseControllerId(value: unknown): ControllerId | null {
-  if (value === 'claude') return value;
+  if (value === 'claude' || value === 'codex') return value;
   if (typeof value !== 'string' || !value.startsWith(AGY_PREFIX)) return null;
   return isValidAgyModelId(value.slice(AGY_PREFIX.length)) ? (value as ControllerId) : null;
 }
 
-/** The agy model a controller runs, or null for Claude Code. */
-export const agyModelOf = (controller: ControllerId): string | null => (controller === 'claude' ? null : controller.slice(AGY_PREFIX.length));
+/** The agy model a controller runs, or null for Claude Code and Codex. */
+export const agyModelOf = (controller: ControllerId): string | null => (controller.startsWith(AGY_PREFIX) ? controller.slice(AGY_PREFIX.length) : null);
 
 /** A menu choice from the renderer: a valid controller id whose agy model is one agy listed. */
 export function validateControllerSelection(raw: unknown, allowedModelIds: ReadonlySet<string>): ControllerId | null {

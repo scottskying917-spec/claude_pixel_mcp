@@ -1,3 +1,4 @@
+import type { AccountId, AccountAction, LoginState } from './accounts.ts';
 import type { SetupItemId, SetupStatus } from './setup.ts';
 import type { WorkflowBoardDump, WorkflowStatus } from './workflow.ts';
 
@@ -6,10 +7,10 @@ export type ModelId = (typeof MODEL_IDS)[number];
 
 /**
  * What a creature looks like (12/9 第 3 點): the model it runs now, whatever desk it sits at. One vendor is one animal
- * in its own colours: Claude's owls, Gemini's snakes, Grok. Each fixed creature's own model is a look too, and every
- * look's sprite is `creature_<look>`.
+ * in its own colours: Claude's owls, Gemini's snakes, Grok, and ChatGPT's Codex (第 4 點). Each fixed creature's own
+ * model is a look too, and every look's sprite is `creature_<look>`.
  */
-export const LOOKS = ['opus', 'sonnet', 'haiku', 'fable', 'neon', 'hydrogen', 'carbon', 'grok'] as const;
+export const LOOKS = ['opus', 'sonnet', 'haiku', 'fable', 'neon', 'hydrogen', 'carbon', 'grok', 'codex'] as const;
 export type Look = (typeof LOOKS)[number];
 
 /** The creatures that take work through a Bash command (`agy -p`, `grok -p`). */
@@ -77,8 +78,11 @@ export interface NormalizedQuota {
 
 // ---- Model switch (M2.5) ----
 
-/** Who takes over the work: Claude Code, or agy running one of its `claude-*` or `gemini-*` models. Parse with `parseControllerId`. */
-export type ControllerId = 'claude' | `agy:${string}`;
+/**
+ * Who takes over the work: Claude Code, Codex (ChatGPT, 12/9 第 4 點), or agy running one of its `claude-*` or `gemini-*`
+ * models. Parse with `parseControllerId`.
+ */
+export type ControllerId = 'claude' | 'codex' | `agy:${string}`;
 
 /** One `claude-*` or `gemini-*` line of `agy models`, its id already through the whitelist. */
 export interface AgyModelEntry {
@@ -104,13 +108,27 @@ export interface ClaudeLaunch {
   effort: Effort;
 }
 
+/** Codex's `model_reasoning_effort` levels, lowest first (12/9 第 4 點). */
+export const CODEX_EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const;
+export type CodexEffort = (typeof CODEX_EFFORTS)[number];
+
+/**
+ * How Codex starts on a switch: `codex -c model_reasoning_effort=<effort>`, on its own default model. It travels beside
+ * the controller `codex`. Parse with `parseCodexLaunch`.
+ */
+export interface CodexLaunch {
+  effort: CodexEffort;
+}
+
 /** What Enter on a menu row starts at one of its efforts. */
 export interface ModelRowEffort {
   /** Null for an agy model listed without an effort, such as an Orchestrator. */
   effort: Effort | null;
   controller: ControllerId;
-  /** Claude Code's model and effort; null for agy. */
+  /** Claude Code's model and effort; null for agy and Codex. */
   claude: ClaudeLaunch | null;
+  /** Codex's effort; null for the others. */
+  codex: CodexLaunch | null;
 }
 
 /** One model in the menu (D2): a Claude Code alias, or one agy model id minus its effort suffix. */
@@ -125,13 +143,15 @@ export interface ModelSwitchRow {
   start: number;
   /** The controller runs this model. */
   current: boolean;
+  /** Why Enter cannot start it now (Codex not logged in, 第 4 點); null when it can. Shown as the menu's error. */
+  blocked: string | null;
 }
 
 export type AgyModelsSource = 'live' | 'cache' | 'fixture' | 'unavailable';
 
 /** What the main process gives the renderer to draw the menu. */
 export interface ModelSwitchMenuData {
-  /** Claude Code's four aliases, then agy's models (`buildModelRows`). */
+  /** Claude Code's four aliases, Codex when it is installed, then agy's models (`buildModelRows`). */
   rows: ModelSwitchRow[];
   /** The bound folder's name only, never its full path; null when no project is bound. */
   projectName: string | null;
@@ -142,6 +162,8 @@ export interface ModelSwitchMenuData {
   preferAgyOpus: boolean;
   /** Main was asked to run `agy models` again, past its cache (D7). Isolated mode reads its file either way. */
   rescanned: boolean;
+  /** Codex's row shows a logged-out check that main is checking again; the list with `waitCodex` has its answer (第 2 輪第 3 點). */
+  codexChecking: boolean;
 }
 
 export type ModelSwitchResult = { ok: true; controller: ControllerId } | { ok: false; error: string };
@@ -168,7 +190,9 @@ export interface ModelMenuDump {
   /** A switch is under way. */
   busy: boolean;
   error: string | null;
-  /** The model step's cursor is on 「一鍵設定」, the row below the models (12/9 第 1 點). */
+  /** The model step's cursor is on 「新增模型」, the row below the models (12/9 第 4 點). */
+  accountsSelected: boolean;
+  /** The model step's cursor is on 「一鍵設定」, below 「新增模型」 (12/9 第 1 點). */
   setupSelected: boolean;
   /** The model step's cursor is on its last row, 「使用說明」, below 「一鍵設定」 (12/9 第 5 點). */
   helpSelected: boolean;
@@ -177,9 +201,9 @@ export interface ModelMenuDump {
 // ---- Resuming a conversation on a switch (12/8) ----
 
 /**
- * How the new terminal starts the controller: `new` (agy sends the hand-off prompt), `resume` one listed conversation
- * by id (Claude Code `--resume <id>`, agy `--conversation <id>`), or, for Claude Code only, `resume-picker`
- * (`claude --resume`, its own list).
+ * How the new terminal starts the controller: `new` (agy and Codex send the hand-off prompt), `resume` one listed
+ * conversation by id (Claude Code `--resume <id>`, agy `--conversation <id>`), or, for Claude Code and Codex,
+ * `resume-picker` (`claude --resume`, `codex resume`: their own lists).
  */
 export type SwitchLaunchChoice = { kind: 'new' } | { kind: 'resume-picker' } | { kind: 'resume'; id: string };
 
@@ -462,9 +486,9 @@ export type UpdateDump = UpdateState & { bannerShown: boolean };
 
 /**
  * A thing on the map the player can use by standing next to it. `door`: the doors while 「+N」 shows over them, which
- * open the subagent list (12/9 第 3 點). The control panel (第 4 點) joins this list.
+ * open the subagent list (12/9 第 3 點). `console`: the control panel that opens the accounts window (第 4 點).
  */
-export type ObjectKind = 'terminal' | 'file' | 'cabinet' | 'board' | 'update_box' | 'door';
+export type ObjectKind = 'terminal' | 'file' | 'cabinet' | 'board' | 'update_box' | 'door' | 'console';
 
 /** What a left click on the office picked: the player walks there, then uses it (an object) or faces it (a creature). */
 export type ClickTarget = { kind: ObjectKind } | { kind: 'creature'; key: CreatureKey } | { kind: 'floor'; tile: Tile };
@@ -510,6 +534,8 @@ export interface OfficeStateDump {
   workflow: WorkflowStatus | null;
   /** The one-click setup window (12/9 第 1 點); null while closed. */
   setup: SetupWindowDump | null;
+  /** The accounts window (12/9 第 4 點); null while closed. */
+  accounts: AccountsWindowDump | null;
 }
 
 /** The setup window as a test sees it: the step, each item, the cursor, and what the last write did. */
@@ -529,5 +555,20 @@ export interface SetupWindowDump {
   changed: SetupItemId[];
   backups: string[];
   errors: string[];
+  error: string | null;
+}
+
+/** The accounts window as a test sees it (12/9 第 4 點): the step, each account, the cursor, and what it says. */
+export interface AccountsWindowDump {
+  /** `list` shows the accounts; `confirm` asks before a terminal opens; `busy` waits for it to open. */
+  step: 'loading' | 'failed' | 'list' | 'confirm' | 'busy';
+  /** The account under the cursor; null while loading or failed. */
+  row: AccountId | null;
+  accounts: { id: AccountId; installed: boolean; login: LoginState }[];
+  /** The action the confirm or busy step is for. */
+  action: AccountAction | null;
+  /** How many status checks have answered since the window opened. */
+  checks: number;
+  notice: string | null;
   error: string | null;
 }
