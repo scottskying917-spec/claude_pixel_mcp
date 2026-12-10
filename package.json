@@ -1,6 +1,6 @@
 {
   "name": "claude-pixel-office",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "A pixel office that shows what your AI models are doing and how much quota they have left.",
   "author": "scottskying917-spec",
   "license": "MIT",
