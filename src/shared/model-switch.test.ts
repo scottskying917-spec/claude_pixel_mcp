@@ -3,20 +3,35 @@ import { describe, expect, it } from 'vitest';
 import {
   HANDOFF_PROMPT,
   agyModelOf,
-  buildModelOptions,
+  buildModelRows,
   isValidAgyModelId,
-  menuModels,
   opensModelMenu,
   prefersAgyOpus,
   parseAgyModels,
+  parseClaudeLaunch,
   parseControllerId,
   validateControllerSelection,
 } from './model-switch.ts';
 
 const FIXTURE = readFileSync(new URL('../../fixtures/demo-data/agy-models.txt', import.meta.url), 'utf8');
 const CLAUDE_IDS = ['claude-opus-5-5-low', 'claude-opus-5-5-medium', 'claude-opus-5-5-high', 'claude-sonnet-5-5-low', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-high'];
-/** What the menu offers from the fixture (12/8): Opus, Sonnet, Neon and Carbon, each at Medium then High. */
-const MENU_IDS = ['claude-opus-5-5-medium', 'claude-opus-5-5-high', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-high', 'gemini-4-neon-medium', 'gemini-4-neon-high', 'gemini-4-carbon-medium', 'gemini-4-carbon-high'];
+/** The menu's rows from the fixture (12/9 D2): Claude Code's four, agy's Claude models, Gemini with efforts, then the Orchestrators. */
+const ROW_KEYS = [
+  'claude:opus',
+  'claude:sonnet',
+  'claude:haiku',
+  'claude:fable',
+  'agy:claude-opus-5-5',
+  'agy:claude-sonnet-5-5',
+  'agy:gemini-4-neon',
+  'agy:gemini-4-carbon',
+  'agy:gemini-4-hydrogen',
+  'agy:gemini-pro-orchestrator-neon',
+  'agy:gemini-pro-orchestrator',
+  'agy:gemini-pro-orchestrator-argon',
+];
+const ON_CLAUDE = { controller: 'claude', claude: null } as const;
+const entries = (ids: string[]) => ids.map((id) => ({ id, name: id }));
 
 describe('HANDOFF_PROMPT', () => {
   it('holds no character that wt, cmd or PowerShell would read (D6)', () => {
@@ -29,7 +44,7 @@ describe('HANDOFF_PROMPT', () => {
 
 describe('isValidAgyModelId', () => {
   it('accepts claude-* and gemini-* ids of lowercase letters, digits and dashes', () => {
-    for (const id of [...CLAUDE_IDS, ...MENU_IDS, 'gemini-pro-orchestrator']) expect(isValidAgyModelId(id), id).toBe(true);
+    for (const id of [...CLAUDE_IDS, ...parseAgyModels(FIXTURE).map((m) => m.id)]) expect(isValidAgyModelId(id), id).toBe(true);
   });
 
   it.each([
@@ -101,43 +116,124 @@ describe('parseAgyModels', () => {
   });
 });
 
-describe('menuModels (12/8)', () => {
-  it('offers Opus, Sonnet, Neon and Carbon at Medium and High, in that order', () => {
-    const menu = menuModels(parseAgyModels(FIXTURE));
-    expect(menu.map((m) => m.id)).toEqual(MENU_IDS);
-    expect(menu.at(-1)).toEqual({ id: 'gemini-4-carbon-high', name: 'Gemini 4 Carbon (High)' });
+describe('buildModelRows (12/9 第 2 點)', () => {
+  const rows = buildModelRows(parseAgyModels(FIXTURE), ON_CLAUDE);
+  const row = (key: string) => rows.find((r) => r.key === key)!;
+
+  it('drops only the effort from agy\'s name: another parenthesis stays, so two models never share a label', () => {
+    const named = buildModelRows(
+      [
+        { id: 'gemini-5-neon-high', name: 'Gemini 5 Neon (Preview) (High)' },
+        { id: 'gemini-5-neon-low', name: 'Gemini 5 Neon (Preview) (low)' },
+        { id: 'gemini-5-argon-high', name: 'Gemini 5 (Argon)' },
+      ],
+      ON_CLAUDE,
+    );
+    expect(named.filter((r) => r.key.startsWith('agy:')).map((r) => r.label)).toEqual(['agy · Gemini 5 Neon (Preview)', 'agy · Gemini 5 (Argon)']);
   });
 
-  it('drops Low, XHigh, Hydrogen, the orchestrators and other models, and orders the rest whatever agy order is', () => {
-    const shuffled = [...parseAgyModels(FIXTURE)].reverse();
-    expect(menuModels(shuffled).map((m) => m.id)).toEqual(MENU_IDS);
-    const extra = ['gemini-4-neon-xhigh', 'gemini-4-hydrogen-high', 'gemini-pro-orchestrator-neon', 'claude-opus-5-5-low', 'claude-haiku-5-5-high', 'claude-opus-5-5-higher'];
-    expect(menuModels(extra.map((id) => ({ id, name: id })))).toEqual([]);
+  it('gives Claude Code four rows, then one per agy model, Claude first, Gemini next, those without an effort last', () => {
+    expect(rows.map((r) => r.key)).toEqual(ROW_KEYS);
+    expect(rows.map((r) => r.label)).toEqual([
+      'Claude Code · Opus',
+      'Claude Code · Sonnet',
+      'Claude Code · Haiku',
+      'Claude Code · Fable',
+      'agy · Claude Opus 5.5',
+      'agy · Claude Sonnet 5.5',
+      'agy · Gemini 4 Neon',
+      'agy · Gemini 4 Carbon',
+      'agy · Gemini 4 Hydrogen',
+      'agy · Orchestrator (Neon)',
+      'agy · Orchestrator (Carbon)',
+      'agy · Orchestrator (Argon)',
+    ]);
   });
 
-  it('takes version numbers as dash-separated digit groups, for Claude and Gemini alike', () => {
-    const ids = ['claude-opus---high', 'claude-opus-5--5-high', 'claude-sonnet-5-high', 'gemini-4-5-neon-high', 'gemini--neon-high'];
-    expect(menuModels(ids.map((id) => ({ id, name: id }))).map((m) => m.id)).toEqual(['claude-sonnet-5-high', 'gemini-4-5-neon-high']);
+  it('offers every model agy lists exactly once', () => {
+    const offered = rows.flatMap((r) => r.efforts.map((e) => e.controller)).filter((c) => c !== 'claude');
+    expect(offered.sort()).toEqual(parseAgyModels(FIXTURE).map((m) => `agy:${m.id}`).sort());
   });
 
-  it('keeps a newer version beside the old one, so a model agy renames never empties the menu', () => {
-    const ids = ['claude-opus-5-5-high', 'claude-opus-6-0-high', 'claude-opus-6-0-medium'];
-    expect(menuModels(ids.map((id) => ({ id, name: id }))).map((m) => m.id)).toEqual(['claude-opus-6-0-medium', 'claude-opus-5-5-high', 'claude-opus-6-0-high']);
+  it('gives each Claude Code row every effort, each starting Claude Code with its alias and that effort', () => {
+    expect(row('claude:sonnet').efforts).toEqual(
+      (['low', 'medium', 'high', 'xhigh', 'max'] as const).map((effort) => ({ effort, controller: 'claude', claude: { model: 'sonnet', effort } })),
+    );
+  });
+
+  it('orders an agy row\'s efforts lowest first whatever agy\'s order, each its own model id', () => {
+    expect(row('agy:gemini-4-neon').efforts).toEqual(
+      (['low', 'medium', 'high', 'xhigh'] as const).map((effort) => ({ effort, controller: `agy:gemini-4-neon-${effort}`, claude: null })),
+    );
+  });
+
+  it('gives a model listed without an effort (an Orchestrator) a row of its own with nothing to choose', () => {
+    expect(row('agy:gemini-pro-orchestrator')).toMatchObject({ efforts: [{ effort: null, controller: 'agy:gemini-pro-orchestrator', claude: null }], start: 0 });
+  });
+
+  it('starts Claude Code rows on Medium (its own default) and agy rows on High, or their first effort without one', () => {
+    const starts = Object.fromEntries(rows.map((r) => [r.key, r.efforts[r.start].effort]));
+    expect(starts).toMatchObject({ 'claude:opus': 'medium', 'claude:fable': 'medium', 'agy:claude-opus-5-5': 'high', 'agy:gemini-4-hydrogen': 'high' });
+    expect(buildModelRows(entries(['gemini-4-x-low', 'gemini-4-x-medium']), ON_CLAUDE)[4]).toMatchObject({ key: 'agy:gemini-4-x', start: 0 });
+  });
+
+  it('marks the current model and starts it on its current effort', () => {
+    const onNeon = buildModelRows(parseAgyModels(FIXTURE), { controller: 'agy:gemini-4-neon-xhigh', claude: { model: 'haiku', effort: 'max' } });
+    expect(onNeon.filter((r) => r.current).map((r) => r.key)).toEqual(['agy:gemini-4-neon']);
+    const neon = onNeon.find((r) => r.key === 'agy:gemini-4-neon')!;
+    expect(neon.efforts[neon.start].effort).toBe('xhigh');
+    // Claude Code's saved launch counts only while Claude Code is the controller.
+    expect(onNeon.find((r) => r.key === 'claude:haiku')).toMatchObject({ current: false, start: 1 });
+    const onHaiku = buildModelRows(parseAgyModels(FIXTURE), { controller: 'claude', claude: { model: 'haiku', effort: 'max' } });
+    expect(onHaiku.filter((r) => r.current).map((r) => r.key)).toEqual(['claude:haiku']);
+    expect(onHaiku.find((r) => r.key === 'claude:haiku')!.start).toBe(4);
+  });
+
+  it('takes Claude Code started without a model (before 12/9) as Opus at Medium, its own default', () => {
+    expect(rows.filter((r) => r.current).map((r) => r.key)).toEqual(['claude:opus']);
+    expect(row('claude:opus').start).toBe(1);
+  });
+
+  it('marks no row current when the controller is a model agy no longer lists', () => {
+    expect(buildModelRows(parseAgyModels(FIXTURE), { controller: 'agy:gemini-9-gone-high', claude: null }).some((r) => r.current)).toBe(false);
+  });
+
+  it('groups only real effort suffixes, keeps a lone effort as a row of one, and keeps agy\'s order within each part', () => {
+    const odd = buildModelRows(
+      entries(['gemini-b-high', 'claude-x-higher', 'gemini-a-xhigh', 'claude-y-max', 'gemini-a-low', 'gemini-plain', 'claude-z-medium']),
+      ON_CLAUDE,
+    ).slice(4);
+    expect(odd.map((r) => [r.key, r.efforts.map((e) => e.effort)])).toEqual([
+      ['agy:claude-y', ['max']],
+      ['agy:claude-z', ['medium']],
+      ['agy:gemini-b', ['high']],
+      ['agy:gemini-a', ['low', 'xhigh']],
+      ['agy:claude-x-higher', [null]],
+      ['agy:gemini-plain', [null]],
+    ]);
+  });
+
+  it('names a row as agy names its first model, less the trailing effort in brackets', () => {
+    const named = buildModelRows([{ id: 'gemini-5-iron-medium', name: 'Gemini 5 Iron (Medium)' }, { id: 'gemini-5-iron-high', name: 'Other' }], ON_CLAUDE);
+    expect(named[4].label).toBe('agy · Gemini 5 Iron');
+    expect(buildModelRows([{ id: 'gemini-5-iron-high', name: '(High)' }], ON_CLAUDE)[4].label).toBe('agy · (High)');
+  });
+
+  it('offers Claude Code\'s four rows alone when agy lists nothing', () => {
+    expect(buildModelRows([], ON_CLAUDE).map((r) => r.key)).toEqual(ROW_KEYS.slice(0, 4));
   });
 });
 
-describe('buildModelOptions', () => {
-  it('puts Claude Code first, then each agy model in the order given', () => {
-    const options = buildModelOptions(menuModels(parseAgyModels(FIXTURE)));
-    expect(options.map((o) => o.controller)).toEqual(['claude', ...MENU_IDS.map((id) => `agy:${id}`)]);
-    expect(options[0].label).toBe('Claude Code (claude)');
-    expect(options[2].label).toBe('agy · Claude Opus 5.5 (High)');
-    expect(options[8].label).toBe('agy · Gemini 4 Carbon (High)');
+describe('parseClaudeLaunch', () => {
+  it('accepts the four aliases at the five efforts', () => {
+    expect(parseClaudeLaunch({ model: 'fable', effort: 'xhigh' })).toEqual({ model: 'fable', effort: 'xhigh' });
+    expect(parseClaudeLaunch({ model: 'opus', effort: 'max', extra: 1 })).toEqual({ model: 'opus', effort: 'max' });
   });
 
-  it('offers Claude Code alone when agy lists nothing', () => {
-    expect(buildModelOptions([])).toEqual([{ controller: 'claude', label: 'Claude Code (claude)' }]);
-  });
+  it.each([null, undefined, 'opus', [], {}, { model: 'opus' }, { model: 'gpt', effort: 'high' }, { model: 'opus', effort: 'ultra' }, { model: 'opus;calc', effort: 'high' }, { model: 'Opus', effort: 'high' }])(
+    'refuses %j',
+    (raw) => expect(parseClaudeLaunch(raw)).toBeNull(),
+  );
 });
 
 describe('parseControllerId', () => {

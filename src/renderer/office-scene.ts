@@ -207,7 +207,8 @@ export class OfficeScene extends Phaser.Scene {
       const open = this.openOne();
       if (open) return open.handleKey(event);
       const player = this.world.player;
-      if (opensMenu(event, !player.moving && isAdjacentToTerminal(this.office, player.tile))) return this.openWindow(this.menu);
+      // Enter or Space at the terminal uses it, which rescans agy's models (12/9 D7); M anywhere answers from main's cache.
+      if (opensMenu(event, !player.moving && isAdjacentToTerminal(this.office, player.tile))) return this.openMenu(isConfirm(event));
       if (opensLog(event, !player.moving && isAdjacentToFile(this.office, player.tile))) return this.openWindow(this.log);
       if (opensCabinet(event, !player.moving && isAdjacentToCabinet(this.office, player.tile))) return this.openWindow(this.cabinet);
       if (opensBoard(event, !player.moving && isAdjacentToBoard(this.office, player.tile))) return this.openWindow(this.board);
@@ -310,7 +311,7 @@ export class OfficeScene extends Phaser.Scene {
 
   /** Opens the model switch menu from outside the keyboard (a banner or toast click, M5), unless a window is open. */
   openModelMenu(): void {
-    if (!this.openOne()) this.openWindow(this.menu);
+    if (!this.openOne()) this.openMenu(false);
   }
 
   /** Opens the workflow board with the standard workflow ready to write (the expiry notice's banner or toast, M8 D6), unless a window is open. */
@@ -326,6 +327,12 @@ export class OfficeScene extends Phaser.Scene {
     modal.open();
   }
 
+  /** `refresh`: the terminal itself was used, so main runs `agy models` again rather than answer from its cache (D7). */
+  private openMenu(refresh: boolean): void {
+    this.dropInput();
+    this.menu.open({ refresh });
+  }
+
   /** Forgets every arrow held or tapped and the click walk under way; a step already started still ends on its tile. */
   private dropInput(): void {
     this.held = [];
@@ -336,7 +343,8 @@ export class OfficeScene extends Phaser.Scene {
   /** What each object does once a click walk reaches it (D5), as Enter beside it does. */
   private use(kind: ObjectKind): void {
     if (kind === 'update_box') return this.onUpdateBox();
-    this.openWindow({ terminal: this.menu, file: this.log, cabinet: this.cabinet, board: this.board }[kind]);
+    if (kind === 'terminal') return this.openMenu(true);
+    this.openWindow({ file: this.log, cabinet: this.cabinet, board: this.board }[kind]);
   }
 
   /**

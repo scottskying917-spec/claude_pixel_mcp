@@ -1,8 +1,8 @@
 /**
- * The model switch menu's rules (plan correction 15, M2.5): which `agy models` lines become options,
- * and which controller ids are safe to launch. No Node or DOM imports: main and renderer share it.
+ * The model switch menu's rules (plan correction 15, M2.5): how `agy models` lines become rows (12/9 第 2 點),
+ * and which controller ids and Claude Code launches are safe to start. No Node or DOM imports: main and renderer share it.
  */
-import type { AgyModelEntry, ControllerId, CreatureSnapshot, FindMeEntry, ModelSwitchOption, NormalizedQuota, OfficeSnapshot } from './types.ts';
+import { CLAUDE_MODELS, EFFORTS, type AgyModelEntry, type ClaudeLaunch, type ClaudeModel, type ControllerId, type CreatureSnapshot, type Effort, type FindMeEntry, type ModelRowEffort, type ModelSwitchRow, type NormalizedQuota, type OfficeSnapshot } from './types.ts';
 
 /**
  * What a new agy session is told to do. Fixed text, never user input. It holds none of `'"\`;%&|<>^$`,
@@ -12,9 +12,6 @@ export const HANDOFF_PROMPT = '讀 .ai/STATE.md（如果有 .ai/HANDOFF-agy.md �
 
 /** A `claude-*` or `gemini-*` id of lowercase letters, digits and dashes, at most 64 characters: safe on any command line. */
 const AGY_MODEL_ID = /^(?:claude|gemini)-[a-z0-9-]{1,57}$/;
-/** The menu's models (12/8): Opus and Sonnet of any version, Neon and Carbon of any generation, at Medium or High. */
-const MENU_MODEL = /^(?:claude-(opus|sonnet)-[0-9]+(?:-[0-9]+)*|gemini-[0-9]+(?:-[0-9]+)*-(neon|carbon))-(medium|high)$/;
-const MENU_FAMILIES = ['opus', 'sonnet', 'neon', 'carbon'];
 const AGY_PREFIX = 'agy:';
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/g;
 
@@ -37,25 +34,77 @@ export function parseAgyModels(text: string): AgyModelEntry[] {
   return [...models.values()];
 }
 
+const EFFORT_SUFFIX = new RegExp(`^(.+)-(${EFFORTS.join('|')})$`);
+/** agy's name for one effort of a model, e.g. 「Gemini 4 Neon (High)」: only that tail goes, never another parenthesis. */
+const EFFORT_NAME = /\s*\((?:low|medium|high|xhigh|max)\)$/i;
+const EFFORT_LABEL: Readonly<Record<Effort, string>> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh', max: 'Max' };
+const CLAUDE_LABEL: Readonly<Record<ClaudeModel, string>> = { opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku', fable: 'Fable' };
 /**
- * The models the switch menu offers (12/8): Opus, Sonnet, Neon, then Carbon, each Medium before High. No Low,
- * XHigh, Hydrogen or orchestrator. Two versions of one model both stay, in agy's order, so a rename never empties it.
+ * Where a Claude row's effort starts: Claude Code's own default for its 5.5 models (D4). The row still passes
+ * `--model` and `--effort` on Enter, so the choice shown is the one that runs, whatever the user's own settings say.
  */
-export function menuModels(models: readonly AgyModelEntry[]): AgyModelEntry[] {
-  const rank = (id: string) => {
-    const match = MENU_MODEL.exec(id);
-    return match ? MENU_FAMILIES.indexOf(match[1] ?? match[2]) * 2 + (match[3] === 'high' ? 1 : 0) : -1;
-  };
-  return models
-    .map((model) => ({ model, rank: rank(model.id) }))
-    .filter((m) => m.rank >= 0)
-    .sort((a, b) => a.rank - b.rank)
-    .map((m) => m.model);
+const CLAUDE_START: Effort = 'medium';
+const AGY_START: Effort = 'high';
+
+export const effortLabel = (effort: Effort): string => EFFORT_LABEL[effort];
+
+const isEffort = (value: unknown): value is Effort => (EFFORTS as readonly unknown[]).includes(value);
+const isClaudeModel = (value: unknown): value is ClaudeModel => (CLAUDE_MODELS as readonly unknown[]).includes(value);
+
+/** A whitelisted Claude Code model and effort from outside (the renderer, `controller.json`); null for anything else. */
+export function parseClaudeLaunch(raw: unknown): ClaudeLaunch | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const { model, effort } = raw as { model?: unknown; effort?: unknown };
+  return isClaudeModel(model) && isEffort(effort) ? { model, effort } : null;
 }
 
-/** Claude Code first, then one option per agy model. */
-export function buildModelOptions(agyModels: readonly AgyModelEntry[]): ModelSwitchOption[] {
-  return [{ controller: 'claude', label: 'Claude Code (claude)' }, ...agyModels.map((m) => ({ controller: `${AGY_PREFIX}${m.id}` as const, label: `agy · ${m.name}` }))];
+/** What the menu marks current and starts on: the controller, and for Claude Code the model and effort it last started with. */
+export interface CurrentModel {
+  controller: ControllerId;
+  /** Null when Claude Code last started without one (before 12/9): its own default, Opus at Medium. */
+  claude: ClaudeLaunch | null;
+}
+
+/** The effort to start on: `wanted` when the row has it, else the row's first. */
+const startAt = (efforts: readonly ModelRowEffort[], wanted: (e: ModelRowEffort) => boolean) => Math.max(0, efforts.findIndex(wanted));
+
+function claudeRow(model: ClaudeModel, current: CurrentModel): ModelSwitchRow {
+  const saved = current.controller === 'claude' ? (current.claude ?? { model: 'opus', effort: CLAUDE_START }) : null;
+  const isCurrent = saved?.model === model;
+  const efforts = EFFORTS.map((effort): ModelRowEffort => ({ effort, controller: 'claude', claude: { model, effort } }));
+  const effort = isCurrent ? saved.effort : CLAUDE_START;
+  return { key: `claude:${model}`, label: `Claude Code · ${CLAUDE_LABEL[model]}`, efforts, start: startAt(efforts, (e) => e.effort === effort), current: isCurrent };
+}
+
+/**
+ * The switch menu's rows (D2): Claude Code's four aliases, each at every effort; then agy's models, one row per id
+ * minus its effort suffix, named as agy names it less the trailing 「 (High)」: `claude-*` ones, `gemini-*` ones, then
+ * those listed without an effort (the Orchestrators), each group in agy's order and its efforts lowest first.
+ */
+export function buildModelRows(agyModels: readonly AgyModelEntry[], current: CurrentModel): ModelSwitchRow[] {
+  const grouped = new Map<string, { name: string; efforts: (ModelRowEffort & { effort: Effort })[] }>();
+  const plain: ModelSwitchRow[] = [];
+  const row = (key: string, name: string, efforts: ModelRowEffort[]): ModelSwitchRow => {
+    const now = efforts.findIndex((e) => e.controller === current.controller);
+    return { key: `agy:${key}`, label: `agy · ${name}`, efforts, start: now >= 0 ? now : startAt(efforts, (e) => e.effort === AGY_START), current: now >= 0 };
+  };
+  for (const { id, name } of agyModels) {
+    const controller: ControllerId = `${AGY_PREFIX}${id}`;
+    const match = EFFORT_SUFFIX.exec(id);
+    if (match === null) {
+      plain.push(row(id, name, [{ effort: null, controller, claude: null }]));
+      continue;
+    }
+    const group = grouped.get(match[1]) ?? { name: name.replace(EFFORT_NAME, '') || name, efforts: [] };
+    group.efforts.push({ effort: match[2] as Effort, controller, claude: null });
+    grouped.set(match[1], group);
+  }
+  const effortRows = [...grouped].map(([base, { name, efforts }]) =>
+    row(base, name, efforts.sort((a, b) => EFFORTS.indexOf(a.effort) - EFFORTS.indexOf(b.effort))),
+  );
+  // A stable sort keeps agy's order within each part.
+  const claudeFirst = effortRows.sort((a, b) => Number(!a.key.startsWith('agy:claude-')) - Number(!b.key.startsWith('agy:claude-')));
+  return [...CLAUDE_MODELS.map((model) => claudeRow(model, current)), ...claudeFirst, ...plain];
 }
 
 /** `claude`, or `agy:` plus a whitelisted model id; null for anything else. */

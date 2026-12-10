@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { ControllerId, SwitchLaunchChoice } from './types.ts';
+import type { ClaudeLaunch, ControllerId, SwitchLaunchChoice } from './types.ts';
 import { findWindowsTerminal, launchTarget, loadLastProject, relaunchArgs, sameFolder, saveLastProject, switchLaunchPlan, switchTerminalCommand } from './launcher.ts';
 
 /** Claude Code, as --launch opens it. */
@@ -220,6 +220,44 @@ describe('switchTerminalCommand with a launch choice (12/8)', () => {
     const env = { PIXEL_OFFICE_DATA_DIR: 'C:\\data', PIXEL_OFFICE_TERMINAL: 'C:\\fake.js', PATH: 'C:\\Apps\\WindowsApps' };
     const plan = switchLaunchPlan({ ...base, controller: 'agy:gemini-4-carbon-high', env, launch: { kind: 'resume', id: ID } });
     expect(JSON.parse(plan.args[1]).args.at(-1)).toBe(`$env:PIXEL_OFFICE_AGY_ROLE='controller'\\; try { agy --model gemini-4-carbon-high --conversation ${ID} } finally { Remove-Item Env:PIXEL_OFFICE_AGY_ROLE -ErrorAction SilentlyContinue }`);
+  });
+});
+
+describe('switchTerminalCommand with Claude Code\'s model and effort (12/9 D1)', () => {
+  const projectDir = 'C:\\Users\\demo\\work\\my project';
+  const ID = 'c0000000-0000-4000-8000-000000000001';
+  const claude = (launch: SwitchLaunchChoice, wtPath: string | null, launchClaude: ClaudeLaunch | null) =>
+    switchTerminalCommand({ projectDir, wtPath, controller: 'claude', launch, claude: launchClaude });
+
+  it('adds --model and --effort before the resume flags, in wt and without it', () => {
+    for (const wtPath of [WT, null]) {
+      expect(claude({ kind: 'new' }, wtPath, { model: 'opus', effort: 'high' }).args.at(-1)).toBe('claude --model opus --effort high');
+      expect(claude({ kind: 'resume', id: ID }, wtPath, { model: 'sonnet', effort: 'xhigh' }).args.at(-1)).toBe(`claude --model sonnet --effort xhigh --resume ${ID}`);
+      expect(claude({ kind: 'resume-picker' }, wtPath, { model: 'fable', effort: 'max' }).args.at(-1)).toBe('claude --model fable --effort max --resume');
+    }
+    expect(claude({ kind: 'new' }, WT, null).args.at(-1)).toBe('claude');
+  });
+
+  it('keeps the rest of the window as it was: wt in the folder, or a titled console window', () => {
+    const inWt = claude({ kind: 'new' }, WT, { model: 'haiku', effort: 'low' });
+    expect(inWt.args.slice(0, 6)).toEqual(['-w', 'new', '-d', projectDir, '--title', 'Claude Code']);
+    expect(claude({ kind: 'new' }, null, { model: 'haiku', effort: 'low' }).args.slice(0, 4)).toEqual(['/d', '/c', 'start', 'Claude Code']);
+  });
+
+  it.each([
+    ['agy:claude-opus-5-5-high', { model: 'opus', effort: 'high' }],
+    ['claude', { model: 'opus; calc', effort: 'high' }],
+    ['claude', { model: 'opus', effort: 'high --dangerously-skip-permissions' }],
+  ] as const)('refuses %s with %j before it reaches a command line', (controller, launchClaude) => {
+    expect(() => switchTerminalCommand({ projectDir, wtPath: WT, controller, claude: launchClaude as ClaudeLaunch })).toThrow(/invalid Claude Code launch/);
+  });
+
+  it('switchLaunchPlan passes it on to the real plan and to the fake terminal, with the stand-in command', () => {
+    const base = { projectDir, execPath: 'C:\\electron.exe', exists: (p: string) => p === WT, controller: 'claude' as const, claude: { model: 'opus', effort: 'max' } as const };
+    expect(switchLaunchPlan({ ...base, env: {} }).args.at(-1)).toBe('claude --model opus --effort max');
+    const env = { PIXEL_OFFICE_DATA_DIR: 'C:\\data', PIXEL_OFFICE_TERMINAL: 'C:\\fake.js', PIXEL_OFFICE_CLAUDE_CMD: 'node fake-claude.js', PATH: 'C:\\Apps\\WindowsApps' };
+    const plan = switchLaunchPlan({ ...base, env, launch: { kind: 'resume', id: ID } });
+    expect(JSON.parse(plan.args[1]).args.at(-1)).toBe(`node fake-claude.js --model opus --effort max --resume ${ID}`);
   });
 });
 

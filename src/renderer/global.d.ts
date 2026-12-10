@@ -1,4 +1,4 @@
-import type { CabinetListData, CabinetReadResult, ControllerId, ConversationMenuData, CustomSoundData, FindMeEntry, FindMeEvent, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot, OfficeStateDump, SwitchLaunchChoice, UpdateState } from '../shared/types.ts';
+import type { CabinetListData, CabinetReadResult, ClaudeLaunch, ControllerId, ConversationMenuData, CustomSoundData, FindMeEntry, FindMeEvent, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot, OfficeStateDump, SwitchLaunchChoice, UpdateState } from '../shared/types.ts';
 import type { Assignment, ExpiryChoice, WorkflowBoardData, WorkflowResult, WorkflowStatus } from '../shared/workflow.ts';
 
 declare global {
@@ -16,12 +16,15 @@ declare global {
       getSnapshot(): Promise<OfficeSnapshot>;
       /** Returns the unsubscribe function. */
       onSnapshot(listener: (snapshot: OfficeSnapshot) => void): () => void;
-      /** The model switch menu's rows, the current controller and the bound folder's name. */
-      listModelOptions(): Promise<ModelSwitchMenuData>;
+      /** The model switch menu's rows and the bound folder's name; `refresh` runs `agy models` again, past main's cache (12/9 D7). */
+      listModelOptions(options?: { refresh?: boolean }): Promise<ModelSwitchMenuData>;
       /** The second step for `controller` (12/8): Claude Code's three ways in, or agy's conversations by id. */
       listConversations(controller: ControllerId): Promise<ConversationMenuData>;
-      /** Opens a new terminal for `controller` in the bound project, as `choice` asks (none: a new conversation); on success Opus's quota source follows it. */
-      switchController(controller: ControllerId, choice?: SwitchLaunchChoice): Promise<ModelSwitchResult>;
+      /**
+       * Opens a new terminal for `controller` in the bound project, as `choice` asks (none: a new conversation), Claude Code with
+       * `claude`'s model and effort (none: its own defaults); on success Opus's quota source follows it.
+       */
+      switchController(controller: ControllerId, choice?: SwitchLaunchChoice, claude?: ClaudeLaunch): Promise<ModelSwitchResult>;
       /** A creature coming to find the player (`toast`: it was Tier 1). Returns the unsubscribe function. */
       onFindMe(listener: (event: FindMeEvent) => void): () => void;
       /** The find-me log, newest first, at most 100. */

@@ -80,12 +80,13 @@ async function heading(id: string) {
 test('M11 the menu’s 「使用說明」 row opens the cabinet on the manual; a chapter reads, Esc goes back', async () => {
   await open();
 
-  await test.step('M opens the menu: what it is for under the title, 「使用說明」 below the models', async () => {
+  await test.step('M opens the menu: what it is for under the title; 「使用說明」 is below the models, scrolled out of view', async () => {
     await page.keyboard.press('m');
     await expect.poll(async () => (await state()).modelMenu?.selectedController).toBe('claude');
     expect(await heading('model-switch-menu')).toMatchObject({ title: '切換主控', about: ABOUT.menu, role: 'about', inside: true });
     const lines = await page.locator('#model-switch-menu > div').allTextContents();
-    expect(lines.at(-2)).toBe('  使用說明');
+    // Thirteen rows, eleven shown: 「使用說明」 is one of the two below.
+    expect(lines.at(-2)).toBe('▼ 下面還有 2 個');
   });
 
   await test.step('↑ from the first model wraps to 「使用說明」, and the hint says Enter opens it', async () => {

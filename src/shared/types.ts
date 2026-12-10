@@ -78,27 +78,61 @@ export interface AgyModelEntry {
   name: string;
 }
 
-/** One menu row. The CLI and the agy model follow from `controller` (`agyModelOf`). */
-export interface ModelSwitchOption {
+/** A reasoning effort, lowest first: Claude Code's `--effort` levels, and the suffixes of agy's model ids. */
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type Effort = (typeof EFFORTS)[number];
+
+/** Claude Code's `--model` aliases, in the menu's order (12/9). */
+export const CLAUDE_MODELS = ['opus', 'sonnet', 'haiku', 'fable'] as const;
+export type ClaudeModel = (typeof CLAUDE_MODELS)[number];
+
+/**
+ * How Claude Code starts on a switch (12/9 第 2 點 D1): `claude --model <model> --effort <effort>`. It travels beside the
+ * controller `claude` and changes only the terminal command. Parse with `parseClaudeLaunch`.
+ */
+export interface ClaudeLaunch {
+  model: ClaudeModel;
+  effort: Effort;
+}
+
+/** What Enter on a menu row starts at one of its efforts. */
+export interface ModelRowEffort {
+  /** Null for an agy model listed without an effort, such as an Orchestrator. */
+  effort: Effort | null;
   controller: ControllerId;
+  /** Claude Code's model and effort; null for agy. */
+  claude: ClaudeLaunch | null;
+}
+
+/** One model in the menu (D2): a Claude Code alias, or one agy model id minus its effort suffix. */
+export interface ModelSwitchRow {
+  /** `claude:<alias>` or `agy:<id minus the effort>`: what `state()` reports. */
+  key: string;
   /** Plain text for display. */
   label: string;
+  /** Lowest effort first; one entry when there is nothing to choose. */
+  efforts: ModelRowEffort[];
+  /** The effort the cursor starts on (D4): the current one on the current row, else Medium for Claude Code and High for agy. */
+  start: number;
+  /** The controller runs this model. */
+  current: boolean;
 }
 
 export type AgyModelsSource = 'live' | 'cache' | 'fixture' | 'unavailable';
 
 /** What the main process gives the renderer to draw the menu. */
 export interface ModelSwitchMenuData {
-  controller: ControllerId;
-  /** Claude Code first, then the menu's agy models (`menuModels`: Opus, Sonnet, Neon, Carbon, Medium before High). */
-  options: ModelSwitchOption[];
+  /** Claude Code's four aliases, then agy's models (`buildModelRows`). */
+  rows: ModelSwitchRow[];
   /** The bound folder's name only, never its full path; null when no project is bound. */
   projectName: string | null;
   modelsSource: AgyModelsSource;
   /** A short note when agy's list could not be read; null otherwise. */
   warning: string | null;
-  /** Opus has run out under Claude Code: the cursor starts on agy's Opus (M5). Read with `controller`, from one snapshot. */
+  /** Opus has run out under Claude Code: the cursor starts on agy's Opus (M5). From the same snapshot as `rows`. */
   preferAgyOpus: boolean;
+  /** Main was asked to run `agy models` again, past its cache (D7). Isolated mode reads its file either way. */
+  rescanned: boolean;
 }
 
 export type ModelSwitchResult = { ok: true; controller: ControllerId } | { ok: false; error: string };
@@ -110,8 +144,15 @@ export interface ModelMenuDump {
   step: 'model' | 'conversation';
   /** The model step's cursor and row, kept through the conversation step. */
   selectedIndex: number;
+  /** The model rows (`ModelSwitchRow.key`) and each one's efforts, as the user can pick them; `null` for a row with none. */
+  models: { key: string; efforts: (Effort | null)[] }[];
+  /** The row under the cursor, its effort now, and what Enter starts there; all null on 「使用說明」 or with no rows. */
+  selectedModel: string | null;
+  selectedEffort: Effort | null;
   selectedController: ControllerId | null;
-  options: ControllerId[];
+  selectedClaude: ClaudeLaunch | null;
+  /** The list on screen came from a rescan of `agy models` (D7). */
+  rescanned: boolean;
   /** The conversation step's row keys (`ConversationRow.key`) and the one under its cursor; empty and null elsewhere. */
   rows: string[];
   selectedRow: string | null;

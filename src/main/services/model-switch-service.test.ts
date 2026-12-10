@@ -1,13 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { menuModels, parseAgyModels } from '../../shared/model-switch.ts';
-import type { ControllerId, ConversationEntry, QuotaStatus, SwitchLaunchChoice } from '../../shared/types.ts';
+import { parseAgyModels } from '../../shared/model-switch.ts';
+import type { ClaudeLaunch, ControllerId, ConversationEntry, QuotaStatus, SwitchLaunchChoice } from '../../shared/types.ts';
 import type { ConversationList } from './agy-conversations-service.ts';
 import type { AgyModelsList } from './agy-models-service.ts';
 import { createModelSwitch, type ModelSwitchDeps } from './model-switch-service.ts';
 
-const FIXTURE_MODELS = menuModels(parseAgyModels(readFileSync(resolve(import.meta.dirname, '..', '..', '..', 'fixtures', 'demo-data', 'agy-models.txt'), 'utf8')));
+const FIXTURE_MODELS = (parseAgyModels(readFileSync(resolve(import.meta.dirname, '..', '..', '..', 'fixtures', 'demo-data', 'agy-models.txt'), 'utf8')));
 const PROJECT = 'C:\\Users\\demo\\work\\demo project';
 /** Where the Claude Code conversation in use started, outside the project. */
 const START = 'C:\\Users\\demo\\launched here';
@@ -24,43 +24,72 @@ let deps: ModelSwitchDeps;
 let agyList: ConversationList;
 let claudeList: ConversationList;
 let folders: Set<string>;
+/** The `refresh` of each `agyModels.load()`. */
+let refreshes: boolean[];
 
 beforeEach(() => {
   effects = [];
   controller = 'claude';
   opusStatus = 'ok';
-  const list: AgyModelsList = { models: FIXTURE_MODELS, all: FIXTURE_MODELS, source: 'fixture', warning: null };
+  const list: AgyModelsList = { all: FIXTURE_MODELS, source: 'fixture', warning: null };
   let loaded = false;
+  refreshes = [];
   agyList = { conversations: [1, 2, 3, 4, 5, 6, 7, 8].map((n) => entry(n)), warning: null };
   // Started outside the project, in it, in a relative folder, and in one since deleted.
   claudeList = { conversations: [entry(21, START), entry(22, PROJECT), entry(23, 'relative\\dir'), entry(24, 'C:\\Users\\demo\\gone')], warning: null };
   folders = new Set([START, PROJECT]);
   deps = {
     agyModels: {
-      load: async () => ((loaded = true), list),
-      allowedIds: () => new Set(loaded ? list.models.map((m) => m.id) : []),
+      load: async ({ refresh = false } = {}) => ((loaded = true), refreshes.push(refresh), list),
+      allowedIds: () => new Set(loaded ? list.all.map((m) => m.id) : []),
     },
     agyConversations: { load: (dir) => (effects.push(`list agy in ${dir}`), agyList) },
     claudeConversations: { load: (dir) => (effects.push(`list claude in ${dir}`), claudeList) },
     isDirectory: (path) => folders.has(path),
     knownProject: () => PROJECT,
-    openTerminal: async (next, dir, launch) => (effects.push(`open ${next} in ${dir}${launchText(launch)}`), true),
-    persist: (next) => void effects.push(`persist ${next}`),
+    openTerminal: async (next, dir, launch, claude) => (effects.push(`open ${next}${claudeText(claude)} in ${dir}${launchText(launch)}`), true),
+    savedClaude: null,
+    persist: (next) => void effects.push(`persist ${next.controller}${claudeText(next.claude)}`),
     store: { snapshot: () => ({ controller, creatures: [{ instanceId: 'model:opus', quota: { status: opusStatus } }] }), setController: (next) => void effects.push(`set ${(controller = next)}`) },
   };
 });
 
 const launchText = (launch: SwitchLaunchChoice) => (launch.kind === 'new' ? '' : ` (${launch.kind}${launch.kind === 'resume' ? ` ${launch.id}` : ''})`);
+const claudeText = (claude: ClaudeLaunch | null) => (claude === null ? '' : ` --model ${claude.model} --effort ${claude.effort}`);
 const select = (raw: unknown) => createModelSwitch(deps).select(raw);
 const resume = (n: number) => ({ kind: 'resume', id: id(n) }) as const;
 const opened = () => effects.filter((e) => e.startsWith('open'));
 
 describe('list', () => {
-  it('lists Claude Code, then the menu models (Opus, Sonnet, Neon, Carbon at Medium and High), with the current controller and the folder name only', async () => {
+  it('lists Claude Code\'s four rows, then every agy model by row, the current one marked, and the folder name only', async () => {
     controller = AGY_OPUS;
     const menu = await createModelSwitch(deps).list();
-    expect(menu.options.map((o) => o.controller)).toEqual(['claude', ...FIXTURE_MODELS.map((m) => `agy:${m.id}`)]);
-    expect(menu).toMatchObject({ controller: AGY_OPUS, projectName: 'demo project', modelsSource: 'fixture', warning: null });
+    expect(menu.rows.map((r) => r.key)).toEqual(['claude:opus', 'claude:sonnet', 'claude:haiku', 'claude:fable', 'agy:claude-opus-5-5', 'agy:claude-sonnet-5-5', 'agy:gemini-4-neon', 'agy:gemini-4-carbon', 'agy:gemini-4-hydrogen', 'agy:gemini-pro-orchestrator-neon', 'agy:gemini-pro-orchestrator', 'agy:gemini-pro-orchestrator-argon']);
+    expect(menu.rows.flatMap((r) => r.efforts.map((e) => e.controller)).filter((c) => c !== 'claude')).toHaveLength(FIXTURE_MODELS.length);
+    expect(menu.rows.filter((r) => r.current).map((r) => r.key)).toEqual(['agy:claude-opus-5-5']);
+    expect(menu).toMatchObject({ projectName: 'demo project', modelsSource: 'fixture', warning: null, rescanned: false });
+  });
+
+  it('asks agy for its models again only when told to refresh, and says so (D7)', async () => {
+    const service = createModelSwitch(deps);
+    expect((await service.list()).rescanned).toBe(false);
+    expect((await service.list({ refresh: true })).rescanned).toBe(true);
+    expect(refreshes).toEqual([false, true]);
+  });
+
+  it('starts the Claude Code rows on the saved launch while Claude Code is the controller, and keeps it through a switch to agy (D4, D5)', async () => {
+    deps.savedClaude = { model: 'sonnet', effort: 'high' };
+    const service = createModelSwitch(deps);
+    const sonnet = (await service.list()).rows.find((r) => r.key === 'claude:sonnet')!;
+    expect(sonnet).toMatchObject({ current: true });
+    expect(sonnet.efforts[sonnet.start].effort).toBe('high');
+    await service.select(AGY_OPUS);
+    expect(effects.at(-2)).toBe(`persist ${AGY_OPUS} --model sonnet --effort high`);
+    await service.select('claude', undefined, { model: 'fable', effort: 'max' });
+    expect(effects.at(-2)).toBe('persist claude --model fable --effort max');
+    const fable = (await service.list()).rows.find((r) => r.current)!;
+    expect(fable.key).toBe('claude:fable');
+    expect(fable.efforts[fable.start].effort).toBe('max');
   });
 
   it('has no project name when no project is known, and never asks for one', async () => {
@@ -73,9 +102,9 @@ describe('list', () => {
   it('prefers agy Opus only while Opus has run out under Claude Code, read from the same snapshot as the controller (M5)', async () => {
     expect((await createModelSwitch(deps).list()).preferAgyOpus).toBe(false);
     opusStatus = 'exhausted';
-    expect(await createModelSwitch(deps).list()).toMatchObject({ controller: 'claude', preferAgyOpus: true });
+    expect(await createModelSwitch(deps).list()).toMatchObject({ preferAgyOpus: true });
     controller = AGY_OPUS;
-    expect(await createModelSwitch(deps).list()).toMatchObject({ controller: AGY_OPUS, preferAgyOpus: false });
+    expect(await createModelSwitch(deps).list()).toMatchObject({ preferAgyOpus: false });
   });
 });
 
@@ -91,7 +120,27 @@ describe('select', () => {
     expect(effects).toEqual([`open claude in ${PROJECT}`, 'persist claude', 'set claude']);
   });
 
-  it.each([AGY_OPUS.replace('high', 'xhigh'), 'agy:claude-opus;calc', 'agy:gemini-4-neon-low', 'agy:claude-opus-5-5-low', 'gemini', '', null, 42, { controller: AGY_OPUS }, [AGY_OPUS]])(
+  it('opens Claude Code with the model and effort the menu chose, and saves them (12/9 D1, D5)', async () => {
+    expect(await createModelSwitch(deps).select('claude', undefined, { model: 'haiku', effort: 'low' })).toEqual({ ok: true, controller: 'claude' });
+    expect(effects).toEqual([`open claude --model haiku --effort low in ${PROJECT}`, 'persist claude --model haiku --effort low', 'set claude']);
+  });
+
+  it('opens any model agy lists, Low, XHigh and the Orchestrators included', async () => {
+    for (const raw of ['agy:gemini-4-neon-low', 'agy:gemini-4-hydrogen-xhigh', 'agy:gemini-pro-orchestrator']) expect(await select(raw)).toEqual({ ok: true, controller: raw });
+  });
+
+  it.each([
+    ['with an agy controller', AGY_OPUS, { model: 'opus', effort: 'high' }],
+    ['an unknown alias', 'claude', { model: 'gpt', effort: 'high' }],
+    ['an unknown effort', 'claude', { model: 'opus', effort: 'turbo' }],
+    ['a string', 'claude', 'opus'],
+    ['null', 'claude', null],
+  ])('refuses a Claude Code launch %s: no terminal, nothing saved', async (_name, raw, claude) => {
+    expect(await createModelSwitch(deps).select(raw, undefined, claude)).toEqual({ ok: false, error: 'not a model in the menu' });
+    expect(effects).toEqual([]);
+  });
+
+  it.each([AGY_OPUS.replace('high', 'max'), 'agy:claude-opus;calc', 'agy:gemini-9-iron-high', 'agy:claude-opus-5-5', 'gemini', '', null, 42, { controller: AGY_OPUS }, [AGY_OPUS]])(
     'refuses %j: no terminal, nothing saved, controller unchanged',
     async (raw) => {
       expect(await select(raw)).toEqual({ ok: false, error: expect.any(String) });

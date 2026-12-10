@@ -4,11 +4,13 @@
  * All text goes in with `textContent`: labels, warnings and errors come from the main process.
  * Two steps since 12/8: Enter on a model asks for its conversations; Enter on one of those opens the terminal.
  * Below the models, 「使用說明」 (12/9 第 5 點) closes the menu and hands over to the manual.
+ * One row per model since 12/9 (第 2 點): ←→ picks the row's effort, and each row keeps its own while the menu is open.
  */
-import type { ControllerId, ConversationMenuData, ModelMenuDump, ModelSwitchMenuData, ModelSwitchResult, SwitchLaunchChoice } from '../shared/types.ts';
+import { effortLabel } from '../shared/model-switch.ts';
+import { EFFORTS, type ConversationMenuData, type ModelMenuDump, type ModelRowEffort, type ModelSwitchMenuData, type ModelSwitchResult, type SwitchLaunchChoice } from '../shared/types.ts';
 
 export type KeyInput = Pick<KeyboardEvent, 'key' | 'code' | 'repeat' | 'ctrlKey' | 'altKey' | 'metaKey'>;
-export type MenuAction = 'up' | 'down' | 'confirm' | 'back' | 'close';
+export type MenuAction = 'up' | 'down' | 'left' | 'right' | 'confirm' | 'back' | 'close';
 export type MenuApi = Pick<Window['pixelApi'], 'listModelOptions' | 'listConversations' | 'switchController'>;
 
 /** The menu's own words, besides what main sends. */
@@ -16,25 +18,51 @@ export const MENU_TEXT = {
   title: '切換主控',
   about: '選一個模型，開新的終端機接手目前的工作',
   help: '使用說明',
-  modelHint: '↑↓ 選擇 · Enter 下一步 · Esc 關閉',
+  loading: '讀取模型清單…',
+  rescanning: '重新掃描模型…',
+  modelHint: '↑↓ 選擇 · ←→ 強度 · Enter 下一步 · Esc 關閉',
   helpHint: '↑↓ 選擇 · Enter 打開使用說明 · Esc 關閉',
+  above: (n: number) => `▲ 上面還有 ${n} 個`,
+  below: (n: number) => `▼ 下面還有 ${n} 個`,
 } as const;
 
 /**
+ * At most this many of the model step's rows, 「使用說明」 included, show at once: with the heading, a warning, an error,
+ * the two 還有 lines and the hint, the menu still ends inside the window. The rest scroll with the cursor.
+ */
+export const MENU_VISIBLE_ROWS = 11;
+
+/** The rows `[from, to)` shown out of `count`: all when they fit, else `visible` of them with `index` near the middle. */
+export function rowWindow(index: number, count: number, visible = MENU_VISIBLE_ROWS): { from: number; to: number } {
+  if (count <= visible) return { from: 0, to: count };
+  const from = Math.min(Math.max(0, index - Math.floor(visible / 2)), count - visible);
+  return { from, to: from + visible };
+}
+
+/**
+ * The model step: main's rows, the row under the cursor (`index`, one past the rows on 「使用說明」), and each row's
+ * effort now (`efforts[i]` indexes `rows[i].efforts`). The conversation step keeps it whole for Escape.
+ */
+export interface ModelStep {
+  data: ModelSwitchMenuData;
+  index: number;
+  efforts: readonly number[];
+}
+
+/**
  * `loading` and `loading-conversations` wait for the list asked for by request number `request`, so a late reply
- * to a closed menu, or to a model step left with Escape, is dropped. `ready` is the model step, `conversations` the
- * conversation step (row `row`); both keep the model step's `index` for Escape. On the model step `index` runs one past
- * the models, to the 「使用說明」 row. `busy` waits for a switch and
+ * to a closed menu, or to a model step left with Escape, is dropped; `refresh` says the list asked main to rescan agy.
+ * `ready` is the model step, `conversations` the conversation step (row `row`). `busy` waits for a switch and
  * ignores every key, so the reply always finds it.
  */
 export type MenuState =
   | { kind: 'closed' }
-  | { kind: 'loading'; request: number }
+  | { kind: 'loading'; request: number; refresh: boolean }
   | { kind: 'failed'; error: string }
-  | { kind: 'ready'; data: ModelSwitchMenuData; index: number; error: string | null }
-  | { kind: 'loading-conversations'; data: ModelSwitchMenuData; index: number; request: number }
-  | { kind: 'conversations'; data: ModelSwitchMenuData; index: number; conv: ConversationMenuData; row: number; error: string | null }
-  | { kind: 'busy'; data: ModelSwitchMenuData; index: number; conv: ConversationMenuData; row: number };
+  | ({ kind: 'ready'; error: string | null } & ModelStep)
+  | ({ kind: 'loading-conversations'; request: number } & ModelStep)
+  | ({ kind: 'conversations'; conv: ConversationMenuData; row: number; error: string | null } & ModelStep)
+  | ({ kind: 'busy'; conv: ConversationMenuData; row: number } & ModelStep);
 
 // `code` catches the key with a Chinese IME on, where `key` reads `Process`.
 const isHotkey = (e: KeyInput) => e.key === 'm' || e.key === 'M' || e.code === 'KeyM';
@@ -48,11 +76,13 @@ export function opensMenu(e: KeyInput, atTerminal: boolean): boolean {
   return isHotkey(e) || (atTerminal && isConfirm(e));
 }
 
-/** With the menu open: arrows move the cursor, held or not; the other actions take one press each. Escape steps back, M closes. */
+const ARROWS: Readonly<Record<string, MenuAction>> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+
+/** With the menu open: arrows move the cursor or the effort, held or not; the other actions take one press each. Escape steps back, M closes. */
 export function menuKeyAction(e: KeyInput): MenuAction | null {
   if (hasModifier(e)) return null;
-  if (e.key === 'ArrowUp') return 'up';
-  if (e.key === 'ArrowDown') return 'down';
+  const arrow = ARROWS[e.key];
+  if (arrow) return arrow;
   if (e.repeat) return null;
   if (isConfirm(e)) return 'confirm';
   if (e.key === 'Escape') return 'back';
@@ -61,7 +91,7 @@ export function menuKeyAction(e: KeyInput): MenuAction | null {
 }
 
 type MenuEvent =
-  | { type: 'open'; request: number }
+  | { type: 'open'; request: number; refresh: boolean }
   | { type: 'loaded'; request: number; data: ModelSwitchMenuData }
   | { type: 'load-failed'; request: number; error: string }
   | { type: 'conversations-loaded'; request: number; conv: ConversationMenuData }
@@ -69,21 +99,23 @@ type MenuEvent =
   | { type: 'key'; action: MenuAction; request: number }
   | { type: 'switched'; result: ModelSwitchResult };
 
+const modelStep = ({ data, index, efforts }: ModelStep): ModelStep => ({ data, index, efforts });
+
 function reduce(state: MenuState, event: MenuEvent): MenuState {
   switch (event.type) {
     case 'open':
-      return state.kind === 'closed' ? { kind: 'loading', request: event.request } : state;
+      return state.kind === 'closed' ? { kind: 'loading', request: event.request, refresh: event.refresh } : state;
     case 'loaded':
       if (state.kind !== 'loading' || state.request !== event.request) return state;
-      return { kind: 'ready', data: event.data, index: startIndex(event.data), error: null };
+      return { kind: 'ready', data: event.data, index: startIndex(event.data), efforts: event.data.rows.map((r) => r.start), error: null };
     case 'load-failed':
       return state.kind === 'loading' && state.request === event.request ? { kind: 'failed', error: event.error } : state;
     case 'conversations-loaded':
       if (state.kind !== 'loading-conversations' || state.request !== event.request) return state;
-      return { kind: 'conversations', data: state.data, index: state.index, conv: event.conv, row: 0, error: null };
+      return { kind: 'conversations', ...modelStep(state), conv: event.conv, row: 0, error: null };
     case 'conversations-failed':
       if (state.kind !== 'loading-conversations' || state.request !== event.request) return state;
-      return { kind: 'ready', data: state.data, index: state.index, error: event.error };
+      return { kind: 'ready', ...modelStep(state), error: event.error };
     case 'switched':
       if (state.kind !== 'busy') return state;
       return event.result.ok ? { kind: 'closed' } : { ...state, kind: 'conversations', error: event.result.error };
@@ -92,50 +124,70 @@ function reduce(state: MenuState, event: MenuEvent): MenuState {
   }
 }
 
-const isAgyOpus = (controller: ControllerId) => controller.startsWith('agy:claude-opus-');
-
-/** The current controller (D3), or agy's Opus when main prefers it and lists one: the High one first, else agy's first (M5). */
+/**
+ * The current model's row (D4), or agy's Opus when main prefers it and lists one: a row with a High effort first,
+ * else agy's first Opus (M5). Main starts every agy row that is not current on High.
+ */
 function startIndex(data: ModelSwitchMenuData): number {
-  const at = (match: (c: ControllerId) => boolean) => data.options.findIndex((o) => match(o.controller));
+  const at = (match: (r: ModelSwitchMenuData['rows'][number]) => boolean) => data.rows.findIndex(match);
   if (data.preferAgyOpus) {
-    const high = at((c) => isAgyOpus(c) && c.endsWith('-high'));
+    const isAgyOpus = (r: ModelSwitchMenuData['rows'][number]) => r.key.startsWith('agy:claude-opus-');
+    const high = at((r) => isAgyOpus(r) && r.efforts.some((e) => e.effort === 'high'));
     const index = high >= 0 ? high : at(isAgyOpus);
     if (index >= 0) return index;
   }
-  return Math.max(0, at((c) => c === data.controller));
+  return Math.max(0, at((r) => r.current));
 }
 
 /** The model step's cursor is on 「使用說明」, the row after the models. */
-const onHelpRow = (s: { data: ModelSwitchMenuData; index: number }) => s.index === s.data.options.length;
+const onHelpRow = (s: ModelStep) => s.index === s.data.rows.length;
+
+/** What Enter on the model step starts: the cursor's row at its effort now; null on 「使用說明」. */
+export const chosenModel = (s: ModelStep): ModelRowEffort | null => s.data.rows[s.index]?.efforts[s.efforts[s.index]] ?? null;
 
 /** `index` moved one row up or down `count` rows, wrapping around. */
 const step = (index: number, action: 'up' | 'down', count: number) => (index + (action === 'down' ? 1 : count - 1)) % count;
+
+/** The cursor row's effort one step lower or higher, stopping at either end (D3); the same state when it cannot move. */
+function changeEffort(state: Extract<MenuState, { kind: 'ready' }>, action: 'left' | 'right'): MenuState {
+  const row = state.data.rows[state.index];
+  if (row === undefined) return state;
+  const now = state.efforts[state.index];
+  const next = Math.min(row.efforts.length - 1, Math.max(0, now + (action === 'right' ? 1 : -1)));
+  return next === now ? state : { ...state, efforts: state.efforts.map((e, i) => (i === state.index ? next : e)) };
+}
 
 /** `request` numbers the conversation list a confirm on the model step asks for. */
 function onKey(state: MenuState, action: MenuAction, request: number): MenuState {
   if (state.kind === 'closed' || state.kind === 'busy') return state;
   if (action === 'close') return { kind: 'closed' };
   if (state.kind === 'loading-conversations' || state.kind === 'conversations') {
-    if (action === 'back') return { kind: 'ready', data: state.data, index: state.index, error: null };
-    if (state.kind === 'loading-conversations') return state;
-    if (action === 'confirm') return { kind: 'busy', data: state.data, index: state.index, conv: state.conv, row: state.row };
+    if (action === 'back') return { kind: 'ready', ...modelStep(state), error: null };
+    if (state.kind === 'loading-conversations' || action === 'left' || action === 'right') return state;
+    if (action === 'confirm') return { kind: 'busy', ...modelStep(state), conv: state.conv, row: state.row };
     return { ...state, row: step(state.row, action, state.conv.rows.length) };
   }
   if (action === 'back') return { kind: 'closed' };
   if (state.kind !== 'ready') return state;
-  if (action === 'confirm') return onHelpRow(state) ? { kind: 'closed' } : { kind: 'loading-conversations', data: state.data, index: state.index, request };
-  return { ...state, index: step(state.index, action, state.data.options.length + 1) };
+  if (action === 'confirm') return onHelpRow(state) ? { kind: 'closed' } : { kind: 'loading-conversations', ...modelStep(state), request };
+  if (action === 'left' || action === 'right') return changeEffort(state, action);
+  return { ...state, index: step(state.index, action, state.data.rows.length + 1) };
 }
 
 function dumpMenu(state: MenuState): ModelMenuDump {
   const shown = state.kind === 'closed' || state.kind === 'loading' || state.kind === 'failed' ? null : state;
   const conv = state.kind === 'conversations' || state.kind === 'busy' ? state : null;
+  const chosen = shown && chosenModel(shown);
   return {
     open: state.kind !== 'closed',
     step: shown === null || shown.kind === 'ready' ? 'model' : 'conversation',
     selectedIndex: shown?.index ?? 0,
-    selectedController: shown?.data.options[shown.index]?.controller ?? null,
-    options: shown ? shown.data.options.map((o) => o.controller) : [],
+    models: shown ? shown.data.rows.map((r) => ({ key: r.key, efforts: r.efforts.map((e) => e.effort) })) : [],
+    selectedModel: shown?.data.rows[shown.index]?.key ?? null,
+    selectedEffort: chosen?.effort ?? null,
+    selectedController: chosen?.controller ?? null,
+    selectedClaude: chosen?.claude ?? null,
+    rescanned: shown?.data.rescanned ?? false,
     rows: conv ? conv.conv.rows.map((r) => r.key) : [],
     selectedRow: conv ? conv.conv.rows[conv.row].key : null,
     busy: state.kind === 'busy',
@@ -171,12 +223,15 @@ export class ModelSwitchMenu {
     return this.opens === 0 ? null : dumpMenu(this.state);
   }
 
-  /** Opens the menu and asks for a fresh list, so it always shows agy's models and the current controller. */
-  open(): void {
+  /**
+   * Opens the menu and asks for a fresh list, so it always shows agy's models and the current controller. `refresh`
+   * (the terminal itself was used, D7) asks main to run `agy models` again rather than answer from its cache.
+   */
+  open({ refresh = false }: { refresh?: boolean } = {}): void {
     if (this.isOpen) return;
     const request = ++this.opens;
-    this.dispatch({ type: 'open', request });
-    this.api.listModelOptions().then(
+    this.dispatch({ type: 'open', request, refresh });
+    this.api.listModelOptions({ refresh }).then(
       (data) => this.dispatch({ type: 'loaded', request, data }),
       (error: unknown) => this.dispatch({ type: 'load-failed', request, error: `could not read the model list: ${errorText(error)}` }),
     );
@@ -188,20 +243,22 @@ export class ModelSwitchMenu {
     const before = this.state;
     this.dispatch({ type: 'key', action, request: this.requests + 1 });
     const now = this.state;
-    if (before.kind === 'ready' && now.kind === 'loading-conversations') this.listConversations(now.data.options[now.index].controller, ++this.requests);
+    // A conversation step always has a model under the cursor: Enter on 「使用說明」 closes the menu instead.
+    const chosen = now.kind === 'closed' || now.kind === 'loading' || now.kind === 'failed' ? null : chosenModel(now);
+    if (before.kind === 'ready' && now.kind === 'loading-conversations' && chosen) this.listConversations(chosen, ++this.requests);
     if (before.kind === 'ready' && onHelpRow(before) && action === 'confirm') this.openHelp();
-    if (before.kind === 'conversations' && now.kind === 'busy') this.switchTo(now.data.options[now.index].controller, now.conv.rows[now.row].choice);
+    if (before.kind === 'conversations' && now.kind === 'busy' && chosen) this.switchTo(chosen, now.conv.rows[now.row].choice);
   }
 
-  private listConversations(controller: ControllerId, request: number): void {
+  private listConversations({ controller }: ModelRowEffort, request: number): void {
     this.api.listConversations(controller).then(
       (conv) => this.dispatch({ type: 'conversations-loaded', request, conv }),
       (error: unknown) => this.dispatch({ type: 'conversations-failed', request, error: `could not read the conversations: ${errorText(error)}` }),
     );
   }
 
-  private switchTo(controller: ControllerId, choice: SwitchLaunchChoice): void {
-    this.api.switchController(controller, choice).then(
+  private switchTo({ controller, claude }: ModelRowEffort, choice: SwitchLaunchChoice): void {
+    this.api.switchController(controller, choice, claude ?? undefined).then(
       (result) => this.dispatch({ type: 'switched', result }),
       (error: unknown) => this.dispatch({ type: 'switched', result: { ok: false, error: errorText(error) } }),
     );
@@ -220,6 +277,24 @@ export interface MenuLine {
   text: string;
 }
 
+/** The widest effort name, so every row's effort starts in one column. */
+const EFFORT_WIDTH = Math.max(...EFFORTS.map((e) => effortLabel(e).length));
+
+/**
+ * A model row: its name padded so the efforts line up (the font is monospaced), the effort now, with ◀ ▶ on the
+ * cursor's row where it can still move (D3), and 「（目前）」 on the current model. A model without efforts shows none.
+ */
+function modelRowText(data: ModelSwitchMenuData, i: number, effort: number, selected: boolean): string {
+  const row = data.rows[i];
+  const width = Math.max(...data.rows.map((r) => r.label.length));
+  const { effort: level } = row.efforts[effort];
+  const cell =
+    level === null
+      ? ''.padEnd(EFFORT_WIDTH + 4)
+      : `${selected && effort > 0 ? '◀' : ' '} ${effortLabel(level).padEnd(EFFORT_WIDTH)} ${selected && effort < row.efforts.length - 1 ? '▶' : ' '}`;
+  return `${row.label.padEnd(width)}  ${cell}${row.current ? '（目前）' : ''}`.trimEnd();
+}
+
 /** The menu's text, one entry per line. Plain text: the view sets it with `textContent`. */
 export function menuLines(state: MenuState): MenuLine[] {
   if (state.kind === 'closed') return [];
@@ -227,27 +302,32 @@ export function menuLines(state: MenuState): MenuLine[] {
     { role: 'title', text: MENU_TEXT.title },
     { role: 'about', text: MENU_TEXT.about },
   ];
-  if (state.kind === 'loading') return [...heading, { role: 'info', text: '讀取模型清單…' }];
+  if (state.kind === 'loading') return [...heading, { role: 'info', text: state.refresh ? MENU_TEXT.rescanning : MENU_TEXT.loading }];
   if (state.kind === 'failed') return [...heading, { role: 'error', text: state.error }, { role: 'hint', text: 'Esc 關閉' }];
   const { data, index } = state;
   const project: MenuLine = { role: 'info', text: data.projectName === null ? '未綁定專案' : `專案 ${data.projectName}` };
   if (state.kind !== 'ready') return [...heading, project, ...conversationLines(state)];
   const error = state.error;
   const row = (i: number, label: string): MenuLine => ({ role: i === index ? 'selected' : 'option', text: `${i === index ? '▶' : ' '} ${label}` });
+  const rows = [...data.rows.map((_, i) => row(i, modelRowText(data, i, state.efforts[i], i === index))), row(data.rows.length, MENU_TEXT.help)];
+  const { from, to } = rowWindow(index, rows.length);
+  const more = (n: number, text: (n: number) => string): MenuLine[] => (n > 0 ? [{ role: 'info', text: text(n) }] : []);
   return [
     ...heading,
     project,
-    ...data.options.map((o, i) => row(i, `${o.label}${o.controller === data.controller ? '（目前）' : ''}`)),
-    row(data.options.length, MENU_TEXT.help),
+    ...more(from, MENU_TEXT.above),
+    ...rows.slice(from, to),
+    ...more(rows.length - to, MENU_TEXT.below),
     ...(data.warning === null ? [] : [{ role: 'warning', text: data.warning } as const]),
     ...(error === null ? [] : [{ role: 'error', text: error } as const]),
     { role: 'hint', text: onHelpRow(state) ? MENU_TEXT.helpHint : MENU_TEXT.modelHint },
   ];
 }
 
-/** The conversation step below the project line: the picked model, then its rows, or what it waits for. */
+/** The conversation step below the project line: the picked model and effort, then its rows, or what it waits for. */
 function conversationLines(state: Extract<MenuState, { kind: 'loading-conversations' | 'conversations' | 'busy' }>): MenuLine[] {
-  const picked: MenuLine = { role: 'info', text: `${state.data.options[state.index].label} · 選擇對話` };
+  const effort = chosenModel(state)?.effort ?? null;
+  const picked: MenuLine = { role: 'info', text: `${state.data.rows[state.index].label}${effort === null ? '' : ` · ${effortLabel(effort)}`} · 選擇對話` };
   if (state.kind === 'loading-conversations') return [picked, { role: 'info', text: '讀取對話清單…' }];
   const error = state.kind === 'conversations' ? state.error : null;
   return [

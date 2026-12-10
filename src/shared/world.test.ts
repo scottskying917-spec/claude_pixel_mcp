@@ -7,7 +7,7 @@ import { applyPixelEvent, buildOfficeSnapshot, createOfficeMachine, fixedInstanc
 import { inspectPopup } from './proximity.ts';
 import { createIdle } from './idle.ts';
 import { STEP_MS } from './motion.ts';
-import { MODEL_IDS, type ModelId, type Tile } from './types.ts';
+import { MODEL_IDS, type ModelId, type ModelMenuDump, type Tile } from './types.ts';
 import { callVisitor, type Visits } from './visits.ts';
 import { answerFindMe, applySnapshot, assignSpots, createWorld, dumpState, isWalkable, stepTarget, tickCreatures, walkFrame, type World } from './world.ts';
 
@@ -186,13 +186,28 @@ describe('applySnapshot', () => {
 describe('dumpState modelMenu', () => {
   it('reports the open menu as a copy the caller cannot change the world through', () => {
     const world = createWorld(office);
-    const menu = { open: true, step: 'conversation', selectedIndex: 1, selectedController: 'agy:claude-opus-5-5-high', options: ['claude', 'agy:claude-opus-5-5-high'], rows: ['new'], selectedRow: 'new', busy: false, error: null, helpSelected: false } as const;
-    world.modelMenu = { ...menu, options: [...menu.options], rows: [...menu.rows] };
+    const menu: ModelMenuDump = {
+      open: true,
+      step: 'conversation',
+      selectedIndex: 1,
+      models: [{ key: 'claude:opus', efforts: ['low', 'medium'] }, { key: 'agy:claude-opus-5-5', efforts: ['high'] }],
+      selectedModel: 'agy:claude-opus-5-5',
+      selectedEffort: 'high',
+      selectedController: 'agy:claude-opus-5-5-high',
+      selectedClaude: null,
+      rescanned: false,
+      rows: ['new'],
+      selectedRow: 'new',
+      busy: false,
+      error: null,
+      helpSelected: false,
+    };
+    world.modelMenu = structuredClone(menu);
     const dump = dumpState(world);
     expect(dump.modelMenu).toEqual(world.modelMenu);
-    dump.modelMenu!.options.push('claude');
+    dump.modelMenu!.models[0].efforts.push('max');
     dump.modelMenu!.rows.push('resume-picker');
-    expect(world.modelMenu).toMatchObject({ options: menu.options, rows: menu.rows });
+    expect(world.modelMenu).toEqual(menu);
   });
 });
 

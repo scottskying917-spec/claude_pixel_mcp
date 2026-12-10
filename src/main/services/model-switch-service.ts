@@ -3,12 +3,13 @@
  * a NEW terminal opens in the project, and only once it has started is the controller saved and Opus's quota
  * source moved. Any failure leaves the controller as it was. No Electron import: index.ts wires the effects.
  * Since 12/8 a second step picks the conversation: one of this project's, read from agy's or Claude Code's own
- * files (v2 the same evening), a new one, or Claude Code's own picker.
+ * files (v2 the same evening), a new one, or Claude Code's own picker. Since 12/9 a switch to Claude Code may carry its
+ * model and effort (`ClaudeLaunch`), which only change its command line and are saved beside the controller.
  */
 import { basename, isAbsolute } from 'node:path';
-import { buildModelOptions, parseControllerId, validateControllerSelection, prefersAgyOpus, type QuotaView } from '../../shared/model-switch.ts';
+import { buildModelRows, parseClaudeLaunch, parseControllerId, validateControllerSelection, prefersAgyOpus, type CurrentModel, type QuotaView } from '../../shared/model-switch.ts';
 import { agyConversationRows, claudeConversationRows, validateLaunchChoice } from '../../shared/conversations.ts';
-import type { ControllerId, ConversationMenuData, ModelSwitchMenuData, ModelSwitchResult, SwitchLaunchChoice } from '../../shared/types.ts';
+import type { ClaudeLaunch, ControllerId, ConversationMenuData, ModelSwitchMenuData, ModelSwitchResult, SwitchLaunchChoice } from '../../shared/types.ts';
 import type { ConversationList, ConversationSource } from './agy-conversations-service.ts';
 import type { AgyModelsService } from './agy-models-service.ts';
 
@@ -24,22 +25,26 @@ export interface ModelSwitchDeps {
   knownProject(): string | undefined;
   /** Asks the user for a folder when no project is known; absent in isolated mode, which never shows a dialog. */
   pickProject?(): Promise<string | undefined>;
-  /** Starts a new terminal for `controller` in `dir`, as `launch` asks; false or a throw means it did not start. */
-  openTerminal(controller: ControllerId, dir: string, launch: SwitchLaunchChoice): Promise<boolean>;
-  /** Saves the controller for the next start (`controller.json`). */
-  persist(controller: ControllerId): void;
+  /** Starts a new terminal for `controller` in `dir`, as `launch` asks, Claude Code as `claude` says; false or a throw means it did not start. */
+  openTerminal(controller: ControllerId, dir: string, launch: SwitchLaunchChoice, claude: ClaudeLaunch | null): Promise<boolean>;
+  /** Claude Code's model and effort saved at the last start (`controller.json`); null when none was. */
+  savedClaude: ClaudeLaunch | null;
+  /** Saves the controller and Claude Code's last launch for the next start (`controller.json`). */
+  persist(saved: CurrentModel): void;
   store: { snapshot(): QuotaView; setController(controller: ControllerId): void };
 }
 
 export interface ModelSwitch {
-  list(): Promise<ModelSwitchMenuData>;
+  /** `refresh` asks agy for its models again, past the cache (D7). */
+  list(options?: { refresh?: boolean }): Promise<ModelSwitchMenuData>;
   /** The second step for the controller `raw` names; rejects anything but a listed controller id. */
   conversations(raw: unknown): Promise<ConversationMenuData>;
   /**
-   * `raw` and `rawChoice` come from the renderer: anything but a listed controller id, or a choice it cannot start, is
+   * `raw`, `rawChoice` and `rawClaude` come from the renderer: anything but a listed controller id, or a choice it cannot start, is
    * refused. An id to resume must be one the last second step showed for that controller. No choice means a new one.
+   * `rawClaude` must be a whitelisted model and effort, and only with Claude Code; none starts Claude Code as before.
    */
-  select(raw: unknown, rawChoice?: unknown): Promise<ModelSwitchResult>;
+  select(raw: unknown, rawChoice?: unknown, rawClaude?: unknown): Promise<ModelSwitchResult>;
 }
 
 const failed = (error: string): ModelSwitchResult => ({ ok: false, error });
@@ -54,6 +59,8 @@ export function createModelSwitch(deps: ModelSwitchDeps): ModelSwitch {
   let shown: { controller: ControllerId; ids: ReadonlySet<string>; startDirs: ReadonlyMap<string, string> } | null = null;
   /** Numbers each `conversations()` call: only the latest may set `shown`, however the replies arrive. */
   let asked = 0;
+  /** Claude Code's last launch, kept through a switch to agy (D5). */
+  let claude = deps.savedClaude;
 
   /** The controller `raw` names, if a switch may launch it. Only an agy model needs agy's list, so only it waits on agy. */
   async function allowed(raw: unknown): Promise<ControllerId | null> {
@@ -64,17 +71,19 @@ export function createModelSwitch(deps: ModelSwitchDeps): ModelSwitch {
   }
 
   /** False when the terminal did not start, however `openTerminal` says so: false, a rejection or a plain throw. */
-  async function opens(controller: ControllerId, dir: string, launch: SwitchLaunchChoice): Promise<boolean> {
+  async function opens(controller: ControllerId, dir: string, launch: SwitchLaunchChoice, launchClaude: ClaudeLaunch | null): Promise<boolean> {
     try {
-      return await deps.openTerminal(controller, dir, launch);
+      return await deps.openTerminal(controller, dir, launch, launchClaude);
     } catch {
       return false;
     }
   }
 
-  async function switchTo(raw: unknown, rawChoice: unknown): Promise<ModelSwitchResult> {
+  async function switchTo(raw: unknown, rawChoice: unknown, rawClaude: unknown): Promise<ModelSwitchResult> {
     const controller = await allowed(raw);
     if (controller === null) return failed('not a model in the menu');
+    const launchClaude = rawClaude === undefined ? null : parseClaudeLaunch(rawClaude);
+    if (rawClaude !== undefined && (launchClaude === null || controller !== 'claude')) return failed('not a model in the menu');
     const offer = shown?.controller === controller ? shown : null;
     const launch = validateLaunchChoice(controller, rawChoice, offer?.ids ?? new Set());
     if (launch === null) return failed('not a conversation in the menu');
@@ -83,10 +92,12 @@ export function createModelSwitch(deps: ModelSwitchDeps): ModelSwitch {
     // Claude Code finds a conversation only from the folder it started in; one gone since runs in the project.
     const startDir = launch.kind === 'resume' ? offer?.startDirs.get(launch.id) : undefined;
     const dir = startDir !== undefined && isAbsolute(startDir) && deps.isDirectory(startDir) ? startDir : projectDir;
-    if (!(await opens(controller, dir, launch))) return failed('could not open the terminal');
+    if (!(await opens(controller, dir, launch, launchClaude))) return failed('could not open the terminal');
     if (shown === offer) shown = null;
+    // Claude Code started without a model keeps none; a switch to agy keeps Claude Code's last.
+    if (controller === 'claude') claude = launchClaude;
     try {
-      deps.persist(controller);
+      deps.persist({ controller, claude });
     } catch {
       return failed('the terminal opened, but the choice could not be saved');
     }
@@ -95,18 +106,18 @@ export function createModelSwitch(deps: ModelSwitchDeps): ModelSwitch {
   }
 
   return {
-    async list() {
-      const { models, source, warning } = await deps.agyModels.load();
+    async list({ refresh = false } = {}) {
+      const { all, source, warning } = await deps.agyModels.load({ refresh });
       const project = deps.knownProject();
       // A drive root (C:\) has an empty basename, so it is shown whole.
       const office = deps.store.snapshot();
       return {
-        controller: office.controller,
-        options: buildModelOptions(models),
+        rows: buildModelRows(all, { controller: office.controller, claude }),
         projectName: project === undefined ? null : basename(project) || project,
         modelsSource: source,
         warning,
         preferAgyOpus: prefersAgyOpus(office),
+        rescanned: refresh,
       };
     },
     async conversations(raw) {
@@ -123,11 +134,11 @@ export function createModelSwitch(deps: ModelSwitchDeps): ModelSwitch {
       if (ask === asked) shown = { controller, ids, startDirs };
       return { controller, rows, warning: list.warning };
     },
-    async select(raw, rawChoice) {
+    async select(raw, rawChoice, rawClaude) {
       if (busy) return failed('a switch is already under way');
       busy = true;
       try {
-        return await switchTo(raw, rawChoice);
+        return await switchTo(raw, rawChoice, rawClaude);
       } finally {
         busy = false;
       }

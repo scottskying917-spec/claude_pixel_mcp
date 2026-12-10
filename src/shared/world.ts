@@ -375,7 +375,7 @@ export function dumpState(world: World): OfficeStateDump {
     },
     snapshotSeq: world.snapshotSeq,
     controller: world.controller,
-    modelMenu: world.modelMenu && { ...world.modelMenu, options: [...world.modelMenu.options], rows: [...world.modelMenu.rows] },
+    modelMenu: world.modelMenu && structuredClone(world.modelMenu),
     notifications: { ...world.notifications },
     banner: world.banner && { ...world.banner },
     logView: world.logView && { ...world.logView },

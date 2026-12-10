@@ -5,13 +5,15 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { findWindowsTerminal, switchTerminalCommand } from '../src/shared/launcher.ts';
 import { DEMO_AGY, DEMO_CLAUDE, DEMO_SNIPPETS, seedDemoConversations } from '../fixtures/conversation-fixtures.ts';
-import type { ControllerId, CreatureDump, ModelId, SwitchLaunchChoice } from '../src/shared/types.ts';
+import type { ClaudeLaunch, ControllerId, CreatureDump, ModelId, SwitchLaunchChoice } from '../src/shared/types.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const AGY_OPUS = 'agy:claude-opus-5-5-high';
 const AGY_CARBON = 'agy:gemini-4-carbon-high';
-/** The fixture's menu models (12/8): Opus, Sonnet, Neon, Carbon at Medium then High. */
-const FIXTURE_AGY_IDS = ['claude-opus-5-5-medium', 'claude-opus-5-5-high', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-high', 'gemini-4-neon-medium', 'gemini-4-neon-high', 'gemini-4-carbon-medium', 'gemini-4-carbon-high'];
+/** Every model in the fixture: since 12/9 the menu offers them all. */
+const FIXTURE_AGY_IDS = readFileSync(join(ROOT, 'fixtures', 'demo-data', 'agy-models.txt'), 'utf8').split('\n').filter((line) => line.includes('\t')).map((line) => line.split('\t')[0]);
+/** The menu's rows from the fixture (12/9 D2). */
+const FIXTURE_ROWS = ['claude:opus', 'claude:sonnet', 'claude:haiku', 'claude:fable', 'agy:claude-opus-5-5', 'agy:claude-sonnet-5-5', 'agy:gemini-4-neon', 'agy:gemini-4-carbon', 'agy:gemini-4-hydrogen', 'agy:gemini-pro-orchestrator-neon', 'agy:gemini-pro-orchestrator', 'agy:gemini-pro-orchestrator-argon'];
 
 let dir: string;
 let dataDir: string;
@@ -46,12 +48,14 @@ const state = () => page.evaluate(() => window.__pixelOffice.state());
 const creature = async (id: ModelId): Promise<CreatureDump> => (await state()).creatures.find((c) => c.id === id)!;
 const expectCreature = (id: ModelId, fields: Partial<CreatureDump>) => expect.poll(() => creature(id), { timeout: 10_000 }).toMatchObject(fields);
 const switchTo = (controller: string) => page.evaluate((c) => window.pixelApi.switchController(c as ControllerId), controller);
+/** A switch as the menu sends it for a Claude Code row: no conversation picked, and Claude Code's model and effort. */
+const switchClaude = (claude: unknown) => page.evaluate((k) => window.pixelApi.switchController('claude', undefined, k as ClaudeLaunch), claude);
 const controllerFile = () => join(dataDir, 'electron-user-data', 'controller.json');
 /** What the fake terminal was asked to start, and the folder it ran in. */
 const terminal = () => JSON.parse(readFileSync(record, 'utf8')) as { plan: { file: string; args: string[]; cwd: string }; cwd: string };
 /** What the real terminal would run, in `at`: the project, or where a resumed Claude Code conversation started. */
-const realPlan = (controller: ControllerId, launch?: SwitchLaunchChoice, at = project) => ({
-  ...switchTerminalCommand({ projectDir: at, wtPath: findWindowsTerminal(process.env, linkExists), controller, launch }),
+const realPlan = (controller: ControllerId, launch?: SwitchLaunchChoice, at = project, claude: ClaudeLaunch | null = null) => ({
+  ...switchTerminalCommand({ projectDir: at, wtPath: findWindowsTerminal(process.env, linkExists), controller, launch, claude }),
   cwd: at,
 });
 
@@ -77,15 +81,19 @@ test('M2.5-U2 the model switch IPC opens a new terminal, then moves the controll
   await open();
   await expectCreature('opus', { quotaColor: 'normal', remainingPct: 45 });
 
-  await test.step('the menu lists Claude Code and the fixture menu models, no Low, XHigh, Hydrogen or orchestrator, with the folder name only', async () => {
+  await test.step('the menu lists Claude Code four ways, then every fixture model by row, with the folder name only', async () => {
     const menu = await page.evaluate(() => window.pixelApi.listModelOptions());
-    expect(menu.options.map((o) => o.controller)).toEqual(['claude', ...FIXTURE_AGY_IDS.map((id) => `agy:${id}`)]);
-    expect(JSON.stringify(menu.options)).not.toMatch(/-low|xhigh|hydrogen|orchestrator/i);
-    expect(menu).toMatchObject({ controller: 'claude', projectName: 'demo project', modelsSource: 'fixture', warning: null });
+    expect(menu.rows.map((r) => r.key)).toEqual(FIXTURE_ROWS);
+    expect(menu.rows.flatMap((r) => r.efforts.map((e) => e.controller)).filter((c) => c !== 'claude').sort()).toEqual(FIXTURE_AGY_IDS.map((id) => `agy:${id}`).sort());
+    expect(menu.rows.filter((r) => r.current).map((r) => r.key)).toEqual(['claude:opus']);
+    expect(menu).toMatchObject({ projectName: 'demo project', modelsSource: 'fixture', warning: null, rescanned: false });
+    expect(await page.evaluate(() => window.pixelApi.listModelOptions({ refresh: true }))).toMatchObject({ rescanned: true, rows: menu.rows });
   });
 
-  await test.step('an invalid id is refused: no terminal, no file, nothing changes', async () => {
-    for (const bad of ['agy:claude-opus;calc', 'agy:gemini-4-neon-low', 'agy:gemini-4-hydrogen-high']) expect(await switchTo(bad)).toEqual({ ok: false, error: expect.any(String) });
+  await test.step('an invalid id, or a Claude Code launch that is not whitelisted or not for Claude Code, is refused: no terminal, no file, nothing changes', async () => {
+    for (const bad of ['agy:claude-opus;calc', 'agy:gemini-4-neon-max', 'agy:gemini-9-iron-high']) expect(await switchTo(bad)).toEqual({ ok: false, error: expect.any(String) });
+    for (const bad of [{ model: 'opus', effort: 'turbo' }, { model: 'opus --dangerously-skip-permissions', effort: 'high' }, 'opus']) expect(await switchClaude(bad)).toEqual({ ok: false, error: 'not a model in the menu' });
+    expect(await page.evaluate(() => window.pixelApi.switchController('agy:claude-opus-5-5-high', undefined, { model: 'opus', effort: 'high' }))).toEqual({ ok: false, error: 'not a model in the menu' });
     expect(existsSync(record)).toBe(false);
     expect(existsSync(controllerFile())).toBe(false);
     expect((await state()).controller).toBe('claude');
@@ -124,14 +132,33 @@ test('M2.5-U2 the model switch IPC opens a new terminal, then moves the controll
     await expectCreature('opus', { quotaColor: neon.quotaColor, remainingPct: neon.remainingPct });
   });
 
-  await test.step('switching back to Claude Code opens claude and puts the statusline back', async () => {
+  await test.step('switching back to Claude Code opens claude with the chosen model and effort, saves them, and puts the statusline back', async () => {
     rmSync(record);
-    expect(await switchTo('claude')).toEqual({ ok: true, controller: 'claude' });
+    const sonnet = { model: 'sonnet', effort: 'xhigh' } as const;
+    expect(await switchClaude(sonnet)).toEqual({ ok: true, controller: 'claude' });
     await expect.poll(() => existsSync(record)).toBe(true);
-    expect(terminal()).toEqual({ plan: realPlan('claude'), cwd: project });
-    expect(JSON.parse(readFileSync(controllerFile(), 'utf8'))).toEqual({ controller: 'claude' });
+    expect(terminal()).toEqual({ plan: realPlan('claude', undefined, project, sonnet), cwd: project });
+    expect(terminal().plan.args.at(-1)).toBe('claude --model sonnet --effort xhigh');
+    expect(JSON.parse(readFileSync(controllerFile(), 'utf8'))).toEqual({ controller: 'claude', claude: sonnet });
     await expectCreature('opus', { quotaColor: 'normal', remainingPct: 45 });
     expect((await state()).controller).toBe('claude');
+  });
+
+  await test.step('a switch to agy keeps Claude Code\'s launch, and after a restart the menu starts Claude Code there', async () => {
+    rmSync(record);
+    expect(await switchTo(AGY_OPUS)).toEqual({ ok: true, controller: AGY_OPUS });
+    await expect.poll(() => existsSync(record)).toBe(true);
+    expect(JSON.parse(readFileSync(controllerFile(), 'utf8'))).toEqual({ controller: AGY_OPUS, claude: { model: 'sonnet', effort: 'xhigh' } });
+    rmSync(record);
+    expect(await switchTo('claude')).toEqual({ ok: true, controller: 'claude' });
+    // Claude Code started with no model chosen keeps none.
+    expect(JSON.parse(readFileSync(controllerFile(), 'utf8'))).toEqual({ controller: 'claude' });
+    expect(await switchClaude({ model: 'haiku', effort: 'low' })).toEqual({ ok: true, controller: 'claude' });
+    await app!.close();
+    await open();
+    const haiku = (await page.evaluate(() => window.pixelApi.listModelOptions())).rows.find((r) => r.current)!;
+    expect(haiku.key).toBe('claude:haiku');
+    expect(haiku.efforts[haiku.start].effort).toBe('low');
   });
 });
 

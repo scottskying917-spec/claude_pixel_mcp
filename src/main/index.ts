@@ -12,7 +12,7 @@ import { redactHome } from '../shared/redact.ts';
 import { checkDataDir, formatDoctor, runDoctor, type FsReader } from '../shared/doctor.ts';
 import { launchTarget, loadLastProject, relaunchArgs, sameFolder, saveLastProject, switchLaunchPlan, writeTextAtomic, type SpawnPlan } from '../shared/launcher.ts';
 import { startMode } from '../shared/start-mode.ts';
-import type { ControllerId, FindMeEntry, OfficeStateDump, SwitchLaunchChoice, UpdateState } from '../shared/types.ts';
+import type { ClaudeLaunch, ControllerId, FindMeEntry, OfficeStateDump, SwitchLaunchChoice, UpdateState } from '../shared/types.ts';
 import { parseManifest } from '../shared/manifest.ts';
 import { createAgyConversationsService } from './services/agy-conversations-service.ts';
 import { createClaudeConversationsService } from './services/claude-conversations-service.ts';
@@ -146,6 +146,7 @@ const userDataFile = (name: string) => join(app.getPath('userData'), name);
 function startStore(projectDir: string | undefined, { notify }: { notify: boolean }): OfficeStore {
   const paths = dataPaths(projectDir);
   const controllerFile = userDataFile('controller.json');
+  const saved = loadController(controllerFile);
   const findMe = createNotifier({
     logPath: paths.findMeLog,
     homeDir: HOME,
@@ -166,7 +167,7 @@ function startStore(projectDir: string | undefined, { notify }: { notify: boolea
     paths,
     homeDir: HOME,
     projectDir,
-    controller: loadController(controllerFile),
+    controller: saved.controller,
     onSnapshot: (snapshot) => broadcast('office:snapshot', snapshot),
     onCalls: notify ? (calls) => findMe.notify(calls) : undefined,
     onError: (error) => warn(`office data: ${(error as Error).message}`),
@@ -187,9 +188,10 @@ function startStore(projectDir: string | undefined, { notify }: { notify: boolea
     knownProject,
     // Isolated runs never open a dialog: it would block a test.
     pickProject: dataDir ? undefined : () => pickProject(launcherFile),
-    openTerminal: (controller: ControllerId, dir: string, launch: SwitchLaunchChoice) =>
-      spawnTerminal(switchLaunchPlan({ projectDir: dir, controller, launch, env: process.env, execPath: process.execPath, exists: linkExists })),
-    persist: (controller) => saveController(controllerFile, controller),
+    openTerminal: (controller: ControllerId, dir: string, launch: SwitchLaunchChoice, claude: ClaudeLaunch | null) =>
+      spawnTerminal(switchLaunchPlan({ projectDir: dir, controller, launch, claude, env: process.env, execPath: process.execPath, exists: linkExists })),
+    savedClaude: saved.claude,
+    persist: (next) => saveController(controllerFile, next),
     store: { snapshot: () => office.snapshot(), setController: (controller) => office.setController(controller) },
   });
   // The workflow board (M8): the only writer of workflow.json and the rules file. `--dump-state` only reads.
@@ -261,9 +263,9 @@ ipcMain.handle('office:get-snapshot', async () => {
 
 // The menu (U3) asks for its rows, then for a controller's conversations (12/8), then for one controller id and a
 // launch choice. Every other argument is ignored: the renderer never names a folder, a command or a prompt.
-ipcMain.handle('model-switch:list', () => requireSwitch().list());
+ipcMain.handle('model-switch:list', (_event, options: unknown) => requireSwitch().list({ refresh: (options as { refresh?: unknown } | null | undefined)?.refresh === true }));
 ipcMain.handle('model-switch:conversations', (_event, controller: unknown) => requireSwitch().conversations(controller));
-ipcMain.handle('model-switch:select', (_event, controller: unknown, choice: unknown) => requireSwitch().select(controller, choice));
+ipcMain.handle('model-switch:select', (_event, controller: unknown, choice: unknown, claude: unknown) => requireSwitch().select(controller, choice, claude));
 
 // The workflow board (M8): the renderer asks for the board, and sends an assignment, an expiry choice or a template id.
 // Main checks every one of them; the renderer never names a file or a model id outside the fixed options.

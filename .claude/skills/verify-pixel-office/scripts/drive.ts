@@ -495,6 +495,9 @@ async function clickWalk(s: Session): Promise<void> {
 
   const menu = await click(office.terminal);
   check(s, 'a click on the terminal walks beside it, faces it, and opens the model switch menu', nextTo(menu.after.player.tile, office.terminal) && menu.after.player.facing === facingTo(menu.after.player.tile, office.terminal) && menu.after.modelMenu?.open === true && menu.record.walking.movingSamples > 0, { player: menu.after.player, menu: menu.after.modelMenu?.open });
+  await waitState('modelMenu.selectedModel=claude:opus');
+  const rescan = (await readState(s)).modelMenu;
+  check(s, 'the click on the terminal asked main to rescan agy\'s models (12/9 D7)', rescan?.rescanned === true, rescan);
   await shot('terminal-menu');
   const still = await click(floor);
   check(s, 'with the menu open a click does nothing', sameTile(still.after.player.tile, menu.after.player.tile) && still.after.player.route === null && still.record.walking.movingSamples === 0, still.record);
@@ -760,8 +763,19 @@ const AGY_OPUS: ControllerId = 'agy:claude-opus-5-5-high';
 const AGY_ROWS = [`resume:${DEMO_AGY.recent}`, 'new', `resume:${DEMO_AGY.handoff}`, `resume:${DEMO_AGY.subfolder}`];
 /** Claude Code's: the conversation in use first, a new one, the project's older one, Claude Code's own picker. */
 const CLAUDE_ROWS = [`resume:${DEMO_CLAUDE.current}`, 'new', `resume:${DEMO_CLAUDE.older}`, 'resume-picker'];
-/** The rows the fixture's agy-models.txt gives (12/8): Claude Code, then Opus, Sonnet, Neon and Carbon at Medium and High. */
-const FIXTURE_OPTIONS = ['claude', ...['opus-5-5-medium', 'opus-5-5-high', 'sonnet-5-5-medium', 'sonnet-5-5-high'].map((m) => `agy:claude-${m}`), ...['neon-medium', 'neon-high', 'carbon-medium', 'carbon-high'].map((m) => `agy:gemini-4-${m}`)];
+const ALL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+/** The rows the fixture's agy-models.txt gives (12/9 第 2 點): Claude Code four ways, then every agy model, one row each with its efforts. */
+const FIXTURE_MODELS = [
+  ...['opus', 'sonnet', 'haiku', 'fable'].map((m) => ({ key: `claude:${m}`, efforts: ALL_EFFORTS })),
+  { key: 'agy:claude-opus-5-5', efforts: ['low', 'medium', 'high'] },
+  { key: 'agy:claude-sonnet-5-5', efforts: ['low', 'medium', 'high'] },
+  { key: 'agy:gemini-4-neon', efforts: ['low', 'medium', 'high', 'xhigh'] },
+  { key: 'agy:gemini-4-carbon', efforts: ['low', 'medium', 'high'] },
+  { key: 'agy:gemini-4-hydrogen', efforts: ['low', 'medium', 'high', 'xhigh'] },
+  ...['gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator', 'gemini-pro-orchestrator-argon'].map((id) => ({ key: `agy:${id}`, efforts: [null] })),
+];
+/** agy Opus's row. */
+const AGY_OPUS_ROW = FIXTURE_MODELS.findIndex((m) => m.key === 'agy:claude-opus-5-5');
 /** Opus, its quota bar and countdown, and the AGY badge left of the bar. */
 const OPUS_CLOSEUP = { x: 150, y: 90, width: 240, height: 210 };
 
@@ -793,6 +807,8 @@ async function modelSwitch(s: Session): Promise<void> {
   };
   const saved = () => (existsSync(controllerFile(s.scratch)) ? (JSON.parse(readFileSync(controllerFile(s.scratch), 'utf8')) as unknown) : null);
   const menuText = () => s.page.evaluate(() => document.getElementById('model-switch-menu')!.textContent ?? '');
+  /** The line under the cursor. */
+  const selectedLine = () => s.page.evaluate(() => document.querySelector('#model-switch-menu .selected')?.textContent ?? '');
   const gemini = (state: OfficeStateDump) => GEMINI.map((id) => creatureOf(state, id));
 
   // Fresh readings: Opus from its statusline, Neon and Hydrogen from agy, so any stray change shows.
@@ -813,10 +829,19 @@ async function modelSwitch(s: Session): Promise<void> {
   await waitState('modelMenu.selectedController=claude');
   const opened = await readState(s);
   const text = await menuText();
-  check(s, 'Enter beside the terminal opens the menu: Claude Code, then Opus, Sonnet, Neon and Carbon at Medium and High, the cursor on the current one', show(opened.modelMenu) === show({ open: true, step: 'model', selectedIndex: 0, selectedController: 'claude', options: FIXTURE_OPTIONS, rows: [], selectedRow: null, busy: false, error: null, helpSelected: false }), opened.modelMenu);
-  check(s, 'the menu names the project folder, not its path, marks Claude Code as current, shows Carbon High last, and no Low, XHigh or Hydrogen', text.includes(`專案 ${basename(project)}`) && text.includes('▶ Claude Code (claude)（目前）') && text.includes('agy · Gemini 4 Carbon (High)') && !text.includes(s.scratch.tmp) && !/\(Low\)|XHigh|Hydrogen|Orchestrator/.test(text), text);
+  check(
+    s,
+    'Enter beside the terminal rescans agy and opens the menu: one row per model, Claude Code four ways first, every agy model after, the cursor on Claude Code Opus at Medium',
+    show(opened.modelMenu) ===
+      show({ open: true, step: 'model', selectedIndex: 0, models: FIXTURE_MODELS, selectedModel: 'claude:opus', selectedEffort: 'medium', selectedController: 'claude', selectedClaude: { model: 'opus', effort: 'medium' }, rescanned: true, rows: [], selectedRow: null, busy: false, error: null, helpSelected: false }),
+    opened.modelMenu,
+  );
+  const openedLine = await selectedLine();
+  check(s, 'the menu names the project folder, not its path, marks Claude Code Opus as current with ◀ Medium ▶, and lists Hydrogen and an Orchestrator with two more rows below', text.includes(`專案 ${basename(project)}`) && /^▶ Claude Code · Opus +◀ Medium ▶（目前）$/.test(openedLine) && text.includes('agy · Gemini 4 Hydrogen') && text.includes('agy · Orchestrator (Carbon)') && text.includes('▼ 下面還有 2 個') && !text.includes(s.scratch.tmp), { line: openedLine, text });
+  const fits = await s.page.locator('#model-switch-menu').evaluate((box) => ({ rows: box.querySelectorAll('.option, .selected').length, bottom: box.getBoundingClientRect().bottom, height: window.innerHeight, spill: box.scrollWidth > box.clientWidth }));
+  check(s, 'eleven of its thirteen rows show at once, inside the window, with nothing spilling sideways', fits.rows === 11 && fits.bottom <= fits.height && !fits.spill, fits);
   const menuLines = await s.page.locator('#model-switch-menu > div').allTextContents();
-  check(s, 'under its title the menu says what it is for, and 「使用說明」 is its last row (12/9 第 5 點)', menuLines[1] === MENU_ABOUT && menuLines.at(-2) === '  使用說明', menuLines);
+  check(s, 'under its title the menu says what it is for, and the rows below the eleven shown (「使用說明」 last) are counted (12/9 第 5 點, 第 2 點)', menuLines[1] === MENU_ABOUT && menuLines.at(-2) === '▼ 下面還有 2 個', menuLines);
   await shot('menu-open');
 
   await perform(s, { kind: 'focus', target: 'other' });
@@ -826,10 +851,27 @@ async function modelSwitch(s: Session): Promise<void> {
   check(s, 'with another window focused, ArrowDown and Enter leave the open menu alone and start no terminal', show(guarded.modelMenu) === show(opened.modelMenu) && launches().length === 0, guarded.modelMenu);
   await perform(s, { kind: 'focus', target: 'office' });
 
-  for (let i = 0; i < 2; i++) await press('ArrowDown');
+  for (let i = 0; i < AGY_OPUS_ROW; i++) await press('ArrowDown');
   await waitState(`modelMenu.selectedController=${AGY_OPUS}`);
   const picked = await readState(s);
-  check(s, 'in the menu ArrowDown moves only the cursor: two rows down is agy Opus 5.5 High, and the player stays put', picked.modelMenu?.selectedIndex === 2 && sameTile(picked.player.tile, beside) && !picked.player.moving, { menu: picked.modelMenu, player: picked.player });
+  check(s, 'in the menu ArrowDown moves only the cursor: four rows down is agy Opus 5.5, starting at High, and the player stays put', picked.modelMenu?.selectedIndex === AGY_OPUS_ROW && picked.modelMenu.selectedEffort === 'high' && sameTile(picked.player.tile, beside) && !picked.player.moving, { menu: picked.modelMenu, player: picked.player });
+  // 12/9 D3: ←→ changes the effort, stops at the end, and never walks.
+  await press('ArrowLeft');
+  await waitState('modelMenu.selectedController=agy:claude-opus-5-5-medium');
+  const medium = await readState(s);
+  const mediumLine = await selectedLine();
+  await shot('menu-agy-opus-medium');
+  await press('ArrowRight');
+  await press('ArrowRight');
+  await waitState(`modelMenu.selectedController=${AGY_OPUS}`);
+  const high = await readState(s);
+  const highLine = await selectedLine();
+  check(
+    s,
+    '←→ moves agy Opus between its efforts, each its own model id, stops at High, its last, and the player stays put',
+    medium.modelMenu?.selectedEffort === 'medium' && /^▶ agy · Claude Opus 5\.5 +◀ Medium ▶$/.test(mediumLine) && high.modelMenu?.selectedEffort === 'high' && /^▶ agy · Claude Opus 5\.5 +◀ High$/.test(highLine) && sameTile(high.player.tile, beside) && !high.player.moving,
+    { medium: medium.modelMenu, mediumLine, high: high.modelMenu, highLine },
+  );
   await shot('menu-agy-opus');
 
   // 12/8: Enter picks the model; a second step picks the conversation.
@@ -884,17 +926,21 @@ async function modelSwitch(s: Session): Promise<void> {
   await waitState('modelMenu.open=true');
   await waitState(`modelMenu.selectedController=${AGY_OPUS}`);
   const reopened = await readState(s);
-  check(s, 'M opens the menu away from the terminal, with the cursor on agy Opus 5.5 High, now current', reopened.modelMenu?.selectedIndex === 2 && !sameTile(reopened.player.tile, beside) && (await menuText()).includes('▶ agy · Claude Opus 5.5 (High)（目前）'), { menu: reopened.modelMenu, player: reopened.player });
-  for (let i = 0; i < 2; i++) await press('ArrowUp');
+  const reopenedLine = await selectedLine();
+  check(s, 'M opens the menu away from the terminal from main\'s cache, with the cursor on agy Opus 5.5 High, now current', reopened.modelMenu?.selectedIndex === AGY_OPUS_ROW && reopened.modelMenu.rescanned === false && !sameTile(reopened.player.tile, beside) && /^▶ agy · Claude Opus 5\.5 +◀ High +（目前）$/.test(reopenedLine), { menu: reopened.modelMenu, player: reopened.player, line: reopenedLine });
+  for (let i = 0; i < AGY_OPUS_ROW; i++) await press('ArrowUp');
   await waitState('modelMenu.selectedController=claude');
+  await press('ArrowRight');
+  await waitState('modelMenu.selectedEffort=high');
+  await shot('menu-claude-opus-high');
   await press('Enter');
   await waitState(`modelMenu.selectedRow=${CLAUDE_ROWS[0]}`);
   const claudeRows = await readState(s);
   const claudeText = await menuText();
   check(
     s,
-    "Claude Code's step lists the conversation in use first (it started outside the project), a new one, the project's older one and Claude's own list, the cursor on the one in use",
-    show(claudeRows.modelMenu?.rows) === show(CLAUDE_ROWS) && claudeText.includes(`▶ ${DEMO_SNIPPETS[DEMO_CLAUDE.current]}（`) && claudeText.includes(DEMO_SNIPPETS[DEMO_CLAUDE.older]) && claudeText.includes('從 Claude 的對話清單挑…'),
+    "Claude Code Opus at High: its step lists the conversation in use first (it started outside the project), a new one, the project's older one and Claude's own list, the cursor on the one in use",
+    show(claudeRows.modelMenu?.rows) === show(CLAUDE_ROWS) && claudeText.includes('Claude Code · Opus · High · 選擇對話') && claudeText.includes(`▶ ${DEMO_SNIPPETS[DEMO_CLAUDE.current]}（`) && claudeText.includes(DEMO_SNIPPETS[DEMO_CLAUDE.older]) && claudeText.includes('從 Claude 的對話清單挑…'),
     { menu: claudeRows.modelMenu, text: claudeText },
   );
   await shot('menu-claude-conversations');
@@ -910,17 +956,17 @@ async function modelSwitch(s: Session): Promise<void> {
   const both = await launched(2);
   check(
     s,
-    'terminal-launches.jsonl holds exactly two launches: agy Opus in the project, then Claude Code resuming the conversation in use by id (the stand-in command) in the folder it started in',
+    'terminal-launches.jsonl holds exactly two launches: agy Opus in the project, then Claude Code as Opus at High resuming the conversation in use by id (the stand-in command) in the folder it started in',
     both.length === 2 &&
       both[0].cwd === project &&
       both[0].plan.cwd === project &&
       commandOf(both[0]) === agyCommand &&
       both[1].cwd === startDir &&
       both[1].plan.cwd === startDir &&
-      both[1].plan.args.at(-1) === `${s.scratch.env.PIXEL_OFFICE_CLAUDE_CMD} --resume ${DEMO_CLAUDE.current}`,
+      both[1].plan.args.at(-1) === `${s.scratch.env.PIXEL_OFFICE_CLAUDE_CMD} --model opus --effort high --resume ${DEMO_CLAUDE.current}`,
     both,
   );
-  check(s, 'controller.json says claude', show(saved()) === show({ controller: 'claude' }), saved());
+  check(s, 'controller.json says claude, with Opus at High', show(saved()) === show({ controller: 'claude', claude: { model: 'opus', effort: 'high' } }), saved());
 
   // M5: Opus running out under Claude Code offers agy's Opus; a click on the banner opens the menu on it.
   await emit('quota', '--model', 'opus', '--used', '100');
@@ -961,11 +1007,11 @@ async function modelSwitch(s: Session): Promise<void> {
   // 12/9 第 5 點: 「使用說明」 below the models opens the file cabinet on its manual.
   await press('m');
   await waitState(`modelMenu.selectedController=${AGY_OPUS}`);
-  for (let i = 0; i < 3; i++) await press('ArrowUp');
+  for (let i = 0; i <= AGY_OPUS_ROW; i++) await press('ArrowUp');
   await waitState('modelMenu.helpSelected=true');
   const onHelp = await readState(s);
   const helpLines = await s.page.locator('#model-switch-menu > div').allTextContents();
-  check(s, 'ArrowUp from the first model wraps to 「使用說明」: no model under the cursor, and the hint says Enter opens it', onHelp.modelMenu?.selectedIndex === FIXTURE_OPTIONS.length && onHelp.modelMenu.selectedController === null && show(helpLines.slice(-2)) === show(['▶ 使用說明', '↑↓ 選擇 · Enter 打開使用說明 · Esc 關閉']), { menu: onHelp.modelMenu, lines: helpLines.slice(-2) });
+  check(s, 'ArrowUp from the first model wraps to 「使用說明」: no model under the cursor, and the hint says Enter opens it', onHelp.modelMenu?.selectedIndex === FIXTURE_MODELS.length && onHelp.modelMenu.selectedController === null && show(helpLines.slice(-2)) === show(['▶ 使用說明', '↑↓ 選擇 · Enter 打開使用說明 · Esc 關閉']), { menu: onHelp.modelMenu, lines: helpLines.slice(-2) });
   await shot('menu-help-row');
   await press('Enter');
   await waitState('modelMenu.open=false');

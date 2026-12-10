@@ -8,8 +8,8 @@ const execFile = vi.hoisted(() => vi.fn());
 vi.mock('node:child_process', () => ({ execFile }));
 
 const FIXTURE = readFileSync(resolve(import.meta.dirname, '..', '..', '..', 'fixtures', 'demo-data', 'agy-models.txt'), 'utf8');
-/** The menu's models in the fixture (12/8): Opus, Sonnet, Neon, Carbon at Medium then High. */
-const FIXTURE_IDS = ['claude-opus-5-5-medium', 'claude-opus-5-5-high', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-high', 'gemini-4-neon-medium', 'gemini-4-neon-high', 'gemini-4-carbon-medium', 'gemini-4-carbon-high'];
+/** Every model in the fixture, in agy's order: since 12/9 the menu offers them all. */
+const FIXTURE_IDS = FIXTURE.split('\n').filter((line) => line.includes('\t')).map((line) => line.split('\t')[0]);
 const MINUTE = 60_000;
 
 let dir: string;
@@ -39,7 +39,7 @@ describe('isolated mode', () => {
     cachePath = join(dir, 'agy-models.txt');
     const models = service('isolated', runner(async () => FIXTURE));
     const list = await models.load();
-    expect(list.models.map((m) => m.id)).toEqual(FIXTURE_IDS);
+    expect(list.all.map((m) => m.id)).toEqual(FIXTURE_IDS);
     expect(list).toMatchObject({ source: 'fixture', warning: null });
     expect([...models.allowedIds()]).toEqual(FIXTURE_IDS);
     expect(calls).toBe(0);
@@ -48,7 +48,7 @@ describe('isolated mode', () => {
   it('a missing file means no agy model and a short warning, still without running agy', async () => {
     const models = service('isolated', runner(async () => FIXTURE));
     const list = await models.load();
-    expect(list).toMatchObject({ models: [], source: 'unavailable' });
+    expect(list).toMatchObject({ all: [], source: 'unavailable' });
     expect(list.warning).toEqual(expect.any(String));
     expect(models.allowedIds().size).toBe(0);
     expect(calls).toBe(0);
@@ -66,6 +66,40 @@ describe('default mode', () => {
     await models.load();
     expect(calls).toBe(2);
     expect([...models.allowedIds()]).toEqual(FIXTURE_IDS);
+  });
+
+  it('a refresh runs agy again inside the five minutes, and later loads use its answer (D7)', async () => {
+    let text = FIXTURE;
+    const models = service('default', runner(async () => text));
+    await models.load();
+    text = `${FIXTURE}\ngemini-5-iron-high\tGemini 5 Iron (High)\n`;
+    clock += MINUTE;
+    expect((await models.load()).all).toHaveLength(20);
+    expect(calls).toBe(1);
+    expect((await models.load({ refresh: true })).all.map((m) => m.id)).toContain('gemini-5-iron-high');
+    expect(calls).toBe(2);
+    expect(models.allowedIds().has('gemini-5-iron-high')).toBe(true);
+    expect((await models.load()).all).toHaveLength(21);
+    expect(calls).toBe(2);
+  });
+
+  it('a refresh during a run shares that run', async () => {
+    let finish!: (text: string) => void;
+    const models = service('default', runner(() => new Promise((done) => (finish = done))));
+    const both = Promise.all([models.load(), models.load({ refresh: true })]);
+    finish(FIXTURE);
+    await both;
+    expect(calls).toBe(1);
+  });
+
+  it('a failed refresh falls back to the disk cache with a warning', async () => {
+    let answer: () => Promise<string> = async () => FIXTURE;
+    const models = service('default', runner(() => answer()));
+    await models.load();
+    answer = () => Promise.reject(new Error('timed out'));
+    const list = await models.load({ refresh: true });
+    expect(list).toMatchObject({ source: 'cache', warning: expect.any(String) });
+    expect(list.all).toHaveLength(20);
   });
 
   it('asks again 30 s after a failure, not five minutes later, so one bad start does not hide agy', async () => {
@@ -95,16 +129,16 @@ describe('default mode', () => {
     await service('default', runner(async () => FIXTURE)).load();
     const models = service('default', runner(() => Promise.reject(new Error('spawn agy ENOENT'))));
     const list = await models.load();
-    expect(list.models.map((m) => m.id)).toEqual(FIXTURE_IDS);
+    expect(list.all.map((m) => m.id)).toEqual(FIXTURE_IDS);
     expect(list.source).toBe('cache');
     expect(list.warning).toEqual(expect.any(String));
     expect([...models.allowedIds()]).toEqual(FIXTURE_IDS);
   });
 
-  it('an answer with no menu model counts as a failure and never overwrites the disk cache', async () => {
+  it('an answer with no claude or gemini model counts as a failure and never overwrites the disk cache', async () => {
     await service('default', runner(async () => FIXTURE)).load();
     const cached = readFileSync(cachePath, 'utf8');
-    const list = await service('default', runner(async () => 'Fetching available models...\ngemini-4-neon-low\tGemini 4 Neon (Low)\nclaude-opus-5-5-low\tClaude Opus 5.5 (Low)\n')).load();
+    const list = await service('default', runner(async () => 'Fetching available models...\ngpt-5-high\tGPT 5 (High)\nerror: not signed in\n')).load();
     expect(list.source).toBe('cache');
     expect(readFileSync(cachePath, 'utf8')).toBe(cached);
   });
@@ -112,7 +146,7 @@ describe('default mode', () => {
   it('with agy failing and no disk cache, gives no agy model and a short warning', async () => {
     const models = service('default', runner(() => Promise.reject(new Error('timed out'))));
     const list = await models.load();
-    expect(list).toMatchObject({ models: [], source: 'unavailable' });
+    expect(list).toMatchObject({ all: [], source: 'unavailable' });
     expect(list.warning).toEqual(expect.any(String));
     expect(models.allowedIds().size).toBe(0);
   });
@@ -124,13 +158,13 @@ it('runAgyModels runs `agy models` directly, with no shell, a 10 s timeout and n
   expect(execFile).toHaveBeenCalledWith('agy', ['models'], { timeout: 10_000, windowsHide: true }, expect.any(Function));
 });
 
-describe('every model, for the workflow board (M8)', () => {
+describe('every model, for the menu and the workflow board (M8)', () => {
   it('keeps every claude and gemini model agy lists, Hydrogen and XHigh included, and caches them all', async () => {
     const live = await service('default', runner(async () => FIXTURE)).load();
     expect(live.all.map((m) => m.id)).toContain('gemini-4-hydrogen-high');
     expect(live.all.map((m) => m.id)).toContain('gemini-4-neon-xhigh');
     expect(live.all).toHaveLength(20);
     const cached = await service('default', runner(() => Promise.reject(new Error('timed out')))).load();
-    expect(cached).toMatchObject({ source: 'cache', all: live.all, models: live.models });
+    expect(cached).toMatchObject({ source: 'cache', all: live.all });
   });
 });

@@ -1,9 +1,9 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, posix, win32 } from 'node:path';
 import { AGY_CONTROLLER_ROLE, AGY_ROLE_ENV } from './agy-hook.ts';
-import { HANDOFF_PROMPT, agyModelOf, parseControllerId } from './model-switch.ts';
+import { HANDOFF_PROMPT, agyModelOf, parseClaudeLaunch, parseControllerId } from './model-switch.ts';
 import { launchChoiceFor } from './conversations.ts';
-import type { ControllerId, SwitchLaunchChoice } from './types.ts';
+import type { ClaudeLaunch, ControllerId, SwitchLaunchChoice } from './types.ts';
 
 /** A process to start: never a shell, the arguments go to it as an array. */
 export interface SpawnPlan {
@@ -17,12 +17,16 @@ export interface SpawnPlan {
 /** wt splits its command line at `;`, so an argument (a folder name, say) keeps one only as `\;`. */
 const wtArg = (arg: string) => arg.replaceAll(';', '\\;');
 
-/** What Claude Code adds for each choice: nothing, its own picker, or the conversation by id. */
-const claudeFlags = (choice: SwitchLaunchChoice): string => (choice.kind === 'new' ? '' : choice.kind === 'resume' ? ` --resume ${choice.id}` : ' --resume');
+/** What Claude Code adds: its model and effort when the menu chose them (12/9), then nothing, its own picker, or the conversation by id. */
+function claudeFlags(choice: SwitchLaunchChoice, claude: ClaudeLaunch | null): string {
+  const model = claude === null ? '' : ` --model ${claude.model} --effort ${claude.effort}`;
+  return model + (choice.kind === 'new' ? '' : choice.kind === 'resume' ? ` --resume ${choice.id}` : ' --resume');
+}
 
 /**
  * The controller's CLI in `projectDir`: a new Windows Terminal window when `wtPath` is set, else a new console window.
- * Claude Code runs `claudeCommand`, with `--resume` (its picker) or `--resume <id>` as `launch` asks. An agy model resumes a
+ * Claude Code runs `claudeCommand`, with `--model <alias> --effort <level>` when `claude` is set, then `--resume` (its
+ * picker) or `--resume <id>` as `launch` asks. An agy model resumes a
  * conversation by its id, or starts a new one with the fixed hand-off prompt in single quotes, which PowerShell takes
  * literally. PowerShell first marks that agy as the controller for its hook (`PIXEL_OFFICE_AGY_ROLE`): set on the
  * command line, since a new wt window does not reliably get the caller's environment, and removed once agy exits, so a
@@ -30,21 +34,23 @@ const claudeFlags = (choice: SwitchLaunchChoice): string => (choice.kind === 'ne
  * `-d`; without wt it travels only as the spawn's cwd, never on a command line. Each title has a space, so Node quotes
  * it and `start` reads it as the title.
  */
-export function switchTerminalCommand({ projectDir, wtPath, controller, claudeCommand = 'claude', launch = { kind: 'new' } }: {
+export function switchTerminalCommand({ projectDir, wtPath, controller, claudeCommand = 'claude', launch = { kind: 'new' }, claude = null }: {
   projectDir: string;
   wtPath: string | null;
   controller: ControllerId;
   claudeCommand?: string;
   launch?: SwitchLaunchChoice;
+  claude?: ClaudeLaunch | null;
 }): { file: string; args: string[] } {
   // The types admit any `agy:<text>` and any id; only whitelisted ones may reach a command line, whoever calls this.
   if (parseControllerId(controller) === null) throw new Error(`invalid controller: ${JSON.stringify(controller)}`);
   const choice = launchChoiceFor(controller, launch);
   if (choice === null) throw new Error(`invalid launch for ${controller}: ${JSON.stringify(launch)}`);
+  if (claude !== null && (controller !== 'claude' || parseClaudeLaunch(claude) === null)) throw new Error(`invalid Claude Code launch for ${controller}: ${JSON.stringify(claude)}`);
   const model = agyModelOf(controller);
   const title = model === null ? 'Claude Code' : `agy ${model}`;
   const agy = choice.kind === 'resume' ? `agy --model ${model} --conversation ${choice.id}` : `agy --model ${model} -i '${HANDOFF_PROMPT}'`;
-  const command = model === null ? claudeCommand + claudeFlags(choice) : `$env:${AGY_ROLE_ENV}='${AGY_CONTROLLER_ROLE}'; try { ${agy} } finally { Remove-Item Env:${AGY_ROLE_ENV} -ErrorAction SilentlyContinue }`;
+  const command = model === null ? claudeCommand + claudeFlags(choice, claude) : `$env:${AGY_ROLE_ENV}='${AGY_CONTROLLER_ROLE}'; try { ${agy} } finally { Remove-Item Env:${AGY_ROLE_ENV} -ErrorAction SilentlyContinue }`;
   const shell = ['powershell.exe', '-NoLogo', '-NoExit', '-Command', command];
   // A detached child with ignored stdio gets NUL for its std handles, so PowerShell spawned directly
   // could not take input. `start` opens a fresh console window whose handles are the console's own.
@@ -78,11 +84,11 @@ interface LaunchInput {
  * the real plan as JSON instead of running it), `PIXEL_OFFICE_CLAUDE_CMD` (runs in place of `claude`, never of agy)
  * and `PIXEL_OFFICE_NO_WT=1` (acts as if wt were missing).
  */
-export function switchLaunchPlan({ projectDir, controller, launch, env, execPath, exists }: LaunchInput & { controller: ControllerId; launch?: SwitchLaunchChoice }): SpawnPlan {
+export function switchLaunchPlan({ projectDir, controller, launch, claude, env, execPath, exists }: LaunchInput & { controller: ControllerId; launch?: SwitchLaunchChoice; claude?: ClaudeLaunch | null }): SpawnPlan {
   const isolated = Boolean(env.PIXEL_OFFICE_DATA_DIR);
   const claudeCommand = (isolated && env.PIXEL_OFFICE_CLAUDE_CMD) || 'claude';
   const wtPath = isolated && env.PIXEL_OFFICE_NO_WT === '1' ? null : findWindowsTerminal(env, exists);
-  const real = { ...switchTerminalCommand({ projectDir, wtPath, controller, claudeCommand, launch }), cwd: projectDir };
+  const real = { ...switchTerminalCommand({ projectDir, wtPath, controller, claudeCommand, launch, claude }), cwd: projectDir };
   const fake = isolated && env.PIXEL_OFFICE_TERMINAL;
   // `agy -i` runs the hand-off prompt at once and spends quota; nothing stands in for it, so an isolated run must fake the terminal.
   if (isolated && !fake && controller !== 'claude') throw new Error('isolated mode launches agy only through PIXEL_OFFICE_TERMINAL');

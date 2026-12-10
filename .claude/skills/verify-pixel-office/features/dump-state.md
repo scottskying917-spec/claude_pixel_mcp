@@ -28,7 +28,7 @@
 | `idleThresholdMs` | How long a creature has nothing to do before it idles: 20000 in normal mode. Null means never, which is isolated mode unless `PIXEL_OFFICE_IDLE_MS` is a positive integer; `PIXEL_OFFICE_IDLE_SEED` then fixes the doze-or-pantry rolls. Both variables are ignored in normal mode. |
 | `popup` | The open inspect card, or null. |
 | `snapshotSeq` | The last data snapshot applied, 0 before the first. |
-| `controller`, `modelMenu` | The model switch: see `model-switch.md`. |
+| `controller`, `modelMenu` | The model switch: see `model-switch.md`. `modelMenu.models` lists each row's key and efforts; `selectedModel`, `selectedEffort`, `selectedController` and `selectedClaude` say what Enter starts; `rescanned` is true when the open asked main to rerun `agy models` (12/9 第 2 點). |
 | `notifications` | `{ tier1, tier2, toast, sound, lastSound }`: the calls that reached the player this run. `toast` counts a toast the call would show (isolated mode never shows one), `sound` counts a `play()` that succeeded, and `lastSound` is `'default'`, `'custom'` or `null` (before any sound played). All 0 / `null` at start, because calls replayed at start are dropped. |
 | `banner` | `{ model, summary, offersSwitch, offersWorkflow }` while the Tier 1 banner shows (5 s), else null. `offersSwitch` is true only for Opus's quota running out: that banner takes a click, which opens the model switch menu (M5). `offersWorkflow` is true only for a temporary workflow that ran out: that banner takes a click, which opens the workflow board (M8). |
 | `logView` | `{ count, selectedIndex, error }` while the log window is open, else null. |
