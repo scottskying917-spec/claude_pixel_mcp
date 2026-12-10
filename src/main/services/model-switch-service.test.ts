@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { CODEX_LOGIN_FIRST, parseAgyModels, type CodexAccount } from '../../shared/model-switch.ts';
-import type { ClaudeLaunch, ControllerId, ConversationEntry, QuotaStatus, SwitchLaunchChoice } from '../../shared/types.ts';
+import type { ClaudeLaunch, CodexLaunch, ControllerId, ConversationEntry, QuotaStatus, SwitchLaunchChoice } from '../../shared/types.ts';
 import type { ConversationList } from './agy-conversations-service.ts';
 import type { AgyModelsList } from './agy-models-service.ts';
 import { createModelSwitch, type ModelSwitchDeps } from './model-switch-service.ts';
@@ -30,6 +30,8 @@ let refreshes: boolean[];
 let codexAccount: CodexAccount;
 let codexNow: CodexAccount | null;
 let codexChecks: number;
+/** The current room's saved launches, as index.ts keeps them: what `persist` last wrote. */
+let launches: { claude: ClaudeLaunch | null; codex: CodexLaunch | null };
 
 beforeEach(() => {
   effects = [];
@@ -38,6 +40,7 @@ beforeEach(() => {
   codexAccount = { installed: false, login: 'unknown' };
   codexNow = null;
   codexChecks = 0;
+  launches = { claude: null, codex: null };
   const list: AgyModelsList = { all: FIXTURE_MODELS, source: 'fixture', warning: null };
   let loaded = false;
   refreshes = [];
@@ -55,11 +58,13 @@ beforeEach(() => {
     isDirectory: (path) => folders.has(path),
     knownProject: () => PROJECT,
     openTerminal: async (next, dir, launch, claude, codex) => (effects.push(`open ${next}${claudeText(claude)}${codex === null ? '' : ` -c ${codex.effort}`} in ${dir}${launchText(launch)}`), true),
-    savedClaude: null,
-    savedCodex: null,
+    saved: () => launches,
     codexAccount: () => codexAccount,
     checkCodex: async () => (codexChecks++, (codexAccount = codexNow ?? codexAccount)),
-    persist: (next) => void effects.push(`persist ${next.controller}${claudeText(next.claude)}${next.codex === null ? '' : ` -c ${next.codex.effort}`}`),
+    persist: (next) => {
+      effects.push(`persist ${next.controller}${claudeText(next.claude)}${next.codex === null ? '' : ` -c ${next.codex.effort}`}`);
+      launches = { claude: next.claude, codex: next.codex };
+    },
     store: { snapshot: () => ({ controller, creatures: [{ instanceId: 'model:opus', quota: { status: opusStatus } }] }), setController: (next) => void effects.push(`set ${(controller = next)}`) },
   };
 });
@@ -88,7 +93,7 @@ describe('list', () => {
   });
 
   it('starts the Claude Code rows on the saved launch while Claude Code is the controller, and keeps it through a switch to agy (D4, D5)', async () => {
-    deps.savedClaude = { model: 'sonnet', effort: 'high' };
+    launches.claude = { model: 'sonnet', effort: 'high' };
     const service = createModelSwitch(deps);
     const sonnet = (await service.list()).rows.find((r) => r.key === 'claude:sonnet')!;
     expect(sonnet).toMatchObject({ current: true });
@@ -452,6 +457,27 @@ describe('Codex as the controller (12/9 第 4 點 L5)', () => {
       ['new', '開新對話（讀 STATE.md）'],
       ['resume-picker', '從 Codex 的對話清單挑…'],
     ]);
+    expect(effects).toEqual([]);
+  });
+});
+
+describe("mayStart: a room's terminal with no menu (12/10 第 11 點 審查第 3 點)", () => {
+  it('allows Claude Code, and an agy model only when agy lists it', async () => {
+    const service = createModelSwitch(deps);
+    expect(await service.mayStart('claude')).toBe(true);
+    expect(await service.mayStart(AGY_OPUS)).toBe(true);
+    expect(await service.mayStart('agy:claude-opus-9-9-high')).toBe(false);
+  });
+
+  it('allows Codex only when installed and not logged out by its last check, which it never runs again', async () => {
+    const service = createModelSwitch(deps);
+    expect(await service.mayStart('codex')).toBe(false);
+    codexAccount = { installed: true, login: 'logged_out' };
+    codexNow = { installed: true, login: 'logged_in' };
+    expect(await service.mayStart('codex')).toBe(false);
+    expect(codexChecks).toBe(0);
+    codexAccount = { installed: true, login: 'logged_in' };
+    expect(await service.mayStart('codex')).toBe(true);
     expect(effects).toEqual([]);
   });
 });

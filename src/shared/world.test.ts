@@ -7,13 +7,17 @@ import { applyPixelEvent, buildOfficeSnapshot, createOfficeMachine, fixedInstanc
 import { inspectPopup } from './proximity.ts';
 import { createIdle } from './idle.ts';
 import { STEP_MS } from './motion.ts';
-import { MODEL_IDS, type ModelId, type ModelMenuDump, type Tile } from './types.ts';
+import { MODEL_IDS, type ModelId, type ModelMenuDump, type OfficeSnapshot, type PopupDump, type RoomSnapshot, type Tile } from './types.ts';
 import { callVisitor, type Visits } from './visits.ts';
 import { BUILT_IN_TEMPLATES } from './workflow.ts';
-import { answerFindMe, applySnapshot, assignSpots, createWorld, dumpState, isWalkable, stepTarget, tickCreatures, walkFrame, type World } from './world.ts';
+import { answerFindMe, applySnapshot, assignSpots, changesRoom, createWorld, dumpState, enterRoom, isWalkable, stepTarget, tickCreatures, walkFrame, type World } from './world.ts';
 
 const office = parseOffice(OFFICE_ROWS);
 const NO_QUOTA_INPUTS: QuotaInputs = { statusline: null, agyUsage: null, stateQuota: null, codexUsage: null };
+/** A room's tab as main lists it, quiet unless told otherwise. */
+const room = (id: number, name: string | null, fields: Partial<RoomSnapshot> = {}): RoomSnapshot => ({ id, name, current: false, pinned: false, sessions: 0, busy: 0, findMe: 0, attention: false, ...fields });
+/** The machine's snapshot in an office of one room, or of `rooms` when given, as main sends it. */
+const snapshotOf = (machine: Parameters<typeof buildOfficeSnapshot>[0], nowMs: number, rooms: RoomSnapshot[] = [room(1, 'demo-office', { current: true })]): OfficeSnapshot => ({ ...buildOfficeSnapshot(machine, nowMs), rooms });
 const find = (ch: string): Tile => {
   const y = OFFICE_ROWS.findIndex((row) => row.includes(ch));
   return { x: OFFICE_ROWS[y].indexOf(ch), y };
@@ -102,7 +106,7 @@ describe('applySnapshot', () => {
     const world = createWorld(office);
     world.creatures[0].facing = 'left';
     const machine = busyOffice();
-    applySnapshot(world, office, buildOfficeSnapshot(machine, T0 + 30_000));
+    applySnapshot(world, office, snapshotOf(machine, T0 + 30_000));
     const dump = dumpState(world);
     expect(dump.snapshotSeq).toBe(machine.seq);
     expect(dump.creatures[0]).toMatchObject({ instanceId: 'model:opus', tile: find('o'), facing: 'left', state: 'waiting_user', bubble: '!', task: '等你核准' });
@@ -112,7 +116,7 @@ describe('applySnapshot', () => {
   it('keeps Melo at the Sonnet desk as Sonnet itself, and gives each subagent its own creature after the five, keyed subagent:<id>', () => {
     const world = createWorld(office);
     const machine = busyOffice();
-    applySnapshot(world, office, buildOfficeSnapshot(machine, T0 + 3_000));
+    applySnapshot(world, office, snapshotOf(machine, T0 + 3_000));
     tickCreatures(world, office, new Map(), T0 + 3_000, () => 0.9);
     expect(world.creatures.map((c) => c.key)).toEqual(['model:opus', 'model:neon', 'model:hydrogen', 'model:grok', 'model:sonnet', 'subagent:agent-a1', 'subagent:agent-b2']);
     expect(dumpState(world).creatures[4]).toMatchObject({ instanceId: 'model:sonnet', id: 'sonnet', tile: find('s'), seat: find('s'), state: 'idle', subagent: null });
@@ -123,7 +127,7 @@ describe('applySnapshot', () => {
     const world = createWorld(office);
     const machine = busyOffice();
     applyPixelEvent(machine, hook(3, preToolUse('Bash', { command: 'npx vitest run' }, 't1', { agent_id: 'agent-a1', agent_type: 'verifier' })));
-    applySnapshot(world, office, buildOfficeSnapshot(machine, T0 + 4_000));
+    applySnapshot(world, office, snapshotOf(machine, T0 + 4_000));
     tickCreatures(world, office, new Map(), T0 + 4_000, () => 0.9);
     // Opus waits on approval for a Bash call; Melo has nothing to do; Grok's quota is out. The verifying subagent sits
     // at the first guest desk, the other at the second.
@@ -141,19 +145,19 @@ describe('applySnapshot', () => {
   it('keeps the monitor on the desk with its colour while the creature visits the player', () => {
     const world = createWorld(office);
     const machine = busyOffice();
-    applySnapshot(world, office, buildOfficeSnapshot(machine, T0 + 3_000));
+    applySnapshot(world, office, snapshotOf(machine, T0 + 3_000));
     Object.assign(world.creatures[0], { tile: { x: 9, y: 10 }, visit: 'talking', speech: '找你！' });
     applyPixelEvent(machine, hook(4, permissionRequest('Bash', { command: 'rm -rf dist' })));
-    applySnapshot(world, office, buildOfficeSnapshot(machine, T0 + 5_000));
+    applySnapshot(world, office, snapshotOf(machine, T0 + 5_000));
     expect(dumpState(world).creatures[0]).toMatchObject({ visit: 'talking', state: 'waiting_user', monitorColor: 'orange' });
   });
 
   it('ignores a snapshot older than the one shown', () => {
     const world = createWorld(office);
     const machine = busyOffice();
-    const old = buildOfficeSnapshot(machine, T0 + 3_000);
+    const old = snapshotOf(machine, T0 + 3_000);
     applyPixelEvent(machine, hook(4, stop()));
-    applySnapshot(world, office, buildOfficeSnapshot(machine, T0 + 5_000));
+    applySnapshot(world, office, snapshotOf(machine, T0 + 5_000));
     applySnapshot(world, office, old);
     expect(dumpState(world).creatures[0].state).toBe('waiting_user');
   });
@@ -161,27 +165,95 @@ describe('applySnapshot', () => {
   it('carries the controller, and an older snapshot never brings the previous one back', () => {
     const world = createWorld(office);
     const machine = createOfficeMachine();
-    const old = buildOfficeSnapshot(machine, T0);
+    const old = snapshotOf(machine, T0);
     setController(machine, 'agy:claude-opus-5-5-high', NO_QUOTA_INPUTS, T0);
-    applySnapshot(world, office, buildOfficeSnapshot(machine, T0 + 1_000));
+    applySnapshot(world, office, snapshotOf(machine, T0 + 1_000));
     expect(dumpState(world).controller).toBe('agy:claude-opus-5-5-high');
     applySnapshot(world, office, old);
     expect(dumpState(world).controller).toBe('agy:claude-opus-5-5-high');
   });
 
-  it('carries the project list to the dump, a copy each time, and starts with none (M4 D7)', () => {
+  it('carries the rooms and the current one to the dump, a copy each time, and starts with none (12/10 第 11 點)', () => {
     const world = createWorld(office);
-    expect(dumpState(world).projects).toEqual([]);
-    const machine = createOfficeMachine({ boundProject: 'alpha' });
-    applyPixelEvent(machine, hook(1, { ...preToolUse('Edit', { file_path: 'a.ts' }, 't1'), session_id: 's-beta', cwd: `${DEMO_HOME}\\projects\\beta` }));
-    applySnapshot(world, office, buildOfficeSnapshot(machine, T0 + 2_000));
+    expect(dumpState(world)).toMatchObject({ rooms: [], currentRoom: null });
+    const rooms = [room(1, 'alpha', { pinned: true }), room(2, 'beta', { current: true, sessions: 1, busy: 1 })];
+    applySnapshot(world, office, snapshotOf(createOfficeMachine(), T0, rooms));
     const dump = dumpState(world);
-    expect(dump.projects).toEqual([
-      { name: 'alpha', sessions: 0, grokExhausted: false },
-      { name: 'beta', sessions: 1, grokExhausted: false },
-    ]);
-    dump.projects[0].name = 'changed';
-    expect(dumpState(world).projects[0].name).toBe('alpha');
+    expect(dump.rooms).toEqual(rooms);
+    expect(dump.currentRoom).toBe('beta');
+    dump.rooms[0].name = 'changed';
+    expect(dumpState(world).rooms[0].name).toBe('alpha');
+  });
+});
+
+describe('entering another room (12/10 第 11 點)', () => {
+  const T0 = Date.parse('2026-12-10T01:00:00Z');
+  const hook = (sec: number, payload: Record<string, unknown>) => hookPayloadToPixelEvent(payload, new Date(T0 + sec * 1000), DEMO_HOME)!;
+  const alpha = [room(1, 'alpha', { current: true }), room(2, 'beta')];
+  const beta = [room(1, 'alpha'), room(2, 'beta', { current: true })];
+
+  it('changes room only when a room was shown and the snapshot shows another', () => {
+    const world = createWorld(office);
+    const machine = createOfficeMachine();
+    expect(changesRoom(world, snapshotOf(machine, T0, alpha))).toBe(false);
+    applySnapshot(world, office, snapshotOf(machine, T0, alpha));
+    expect(changesRoom(world, snapshotOf(machine, T0, alpha))).toBe(false);
+    expect(changesRoom(world, snapshotOf(machine, T0, beta))).toBe(true);
+  });
+
+  it("seats everyone, drops the visit under way and the card, and draws the new room's subagents on their spots with no walk", () => {
+    const world = createWorld(office);
+    const visits: Visits = new Map();
+    const machine = createOfficeMachine();
+    applySnapshot(world, office, snapshotOf(machine, T0, alpha));
+    answerFindMe(world, office, visits, { instanceId: 'model:opus', tier: 1, reason: 'opus_stop', look: 'opus' }, T0);
+    expect(visits.size).toBe(1);
+    // Only that a card is open matters here.
+    world.popup = {} as PopupDump;
+    const other = createOfficeMachine();
+    applyPixelEvent(other, hook(1, subagentStart('agent-b1', 'Explore')));
+    const next = snapshotOf(other, T0 + 2_000, beta);
+    enterRoom(world, office, visits, next, T0 + 2_000);
+    applySnapshot(world, office, next);
+    tickCreatures(world, office, visits, T0 + 2_000, () => 0.9);
+    expect(visits.size).toBe(0);
+    expect(world.popup).toBeNull();
+    const koru = world.creatures.find((c) => c.key === 'model:opus')!;
+    expect(koru.tile).toEqual(office.seats.opus);
+    const guest = world.creatures.find((c) => c.key === 'subagent:agent-b1')!;
+    expect(office.guestSeats).toContainEqual(guest.tile);
+    expect(world.room).toBe(2);
+  });
+
+  it("keeps the player on its tile, or moves it to the nearest free one when a creature sits there in the new room", () => {
+    const world = createWorld(office);
+    const machine = createOfficeMachine();
+    applySnapshot(world, office, snapshotOf(machine, T0, alpha));
+    const floor = find('.');
+    world.player.tile = { ...floor };
+    enterRoom(world, office, new Map(), snapshotOf(machine, T0, beta), T0);
+    expect(world.player.tile).toEqual(floor);
+    // Koru was out visiting in the old room, and the player stepped onto its seat; here Koru sits on it.
+    world.player.tile = { ...office.seats.opus };
+    enterRoom(world, office, new Map(), snapshotOf(machine, T0, alpha), T0);
+    const { x, y } = world.player.tile;
+    expect(Math.abs(x - office.seats.opus.x) + Math.abs(y - office.seats.opus.y)).toBe(1);
+    expect(isWalkable(office, world.player.tile, world.creatures.map((c) => c.tile))).toBe(true);
+  });
+
+  it("never hands the new room's subagent the guest seat the player stands on", () => {
+    const world = createWorld(office);
+    const visits: Visits = new Map();
+    applySnapshot(world, office, snapshotOf(createOfficeMachine(), T0, alpha));
+    world.player.tile = { ...office.guestSeats[0] };
+    const other = createOfficeMachine();
+    applyPixelEvent(other, hook(1, subagentStart('agent-b1', 'Explore')));
+    const next = snapshotOf(other, T0 + 2_000, beta);
+    enterRoom(world, office, visits, next, T0 + 2_000);
+    applySnapshot(world, office, next);
+    tickCreatures(world, office, visits, T0 + 2_000, () => 0.9);
+    expect(world.player.tile).toEqual(office.guestSeats[0]);
+    expect(world.creatures.find((c) => c.key === 'subagent:agent-b1')!.tile).toEqual(office.guestSeats[1]);
   });
 });
 
@@ -439,13 +511,13 @@ describe('subagents come in at a door, sit on their own spot, and leave by a doo
     for (const id of agentIds) applyPixelEvent(machine, hookAt(ms, subagentStart(id, 'Explore')));
     const world = createWorld(office);
     const visits: Visits = new Map();
-    applySnapshot(world, office, buildOfficeSnapshot(machine, ms));
+    applySnapshot(world, office, snapshotOf(machine, ms));
     tickCreatures(world, office, visits, ms, RNG);
     return { machine, world, visits };
   }
   function start(o: ReturnType<typeof office0>, agentIds: string[], ms: number) {
     for (const id of agentIds) applyPixelEvent(o.machine, hookAt(ms, subagentStart(id, 'Explore')));
-    applySnapshot(o.world, office, buildOfficeSnapshot(o.machine, ms));
+    applySnapshot(o.world, office, snapshotOf(o.machine, ms));
   }
   function stopped(o: ReturnType<typeof office0>, agentId: string, ms: number) {
     applyPixelEvent(o.machine, hookAt(ms, subagentStop(agentId, 'Explore')));
@@ -497,7 +569,7 @@ describe('subagents come in at a door, sit on their own spot, and leave by a doo
     expect(dumpState(o.world).offstageSubagents).toBe(2);
     // a1 leaves its guest seat: a4, first in the waiting line, moves up to it; a9 takes a4's waiting tile.
     stopped(o, 'a1', T0 + 1_000);
-    applySnapshot(o.world, office, buildOfficeSnapshot(o.machine, T0 + 1_000));
+    applySnapshot(o.world, office, snapshotOf(o.machine, T0 + 1_000));
     const trace = run(o, T0 + 1_000, T0 + 1_000 + 60 * STEP_MS);
     expect(sub(o.world, 'a1')).toBeUndefined();
     expect(sub(o.world, 'a4')).toMatchObject({ seat: g1, tile: g1, visit: 'seated' });
@@ -513,7 +585,7 @@ describe('subagents come in at a door, sit on their own spot, and leave by a doo
       const o = office0(['a1', 'a2', 'a3', 'a4']);
       const trace: ReturnType<typeof dumpState>[] = [];
       stopped(o, 'a1', T0 + 1_000);
-      const dropped = () => applySnapshot(o.world, office, buildOfficeSnapshot(o.machine, T0 + 1_000));
+      const dropped = () => applySnapshot(o.world, office, snapshotOf(o.machine, T0 + 1_000));
       if (order === 'the snapshot first') {
         dropped();
         run(o, T0 + 1_000, T0 + 1_000 + 2 * STEP_MS, trace);
@@ -540,14 +612,14 @@ describe('subagents come in at a door, sit on their own spot, and leave by a doo
   it('a dropped subagent shows nothing more to do: idle, no task, no tool, no monitor', () => {
     const o = office0(['a1']);
     stopped(o, 'a1', T0 + 1_000);
-    applySnapshot(o.world, office, buildOfficeSnapshot(o.machine, T0 + 1_000));
+    applySnapshot(o.world, office, snapshotOf(o.machine, T0 + 1_000));
     expect(sub(o.world, 'a1')).toMatchObject({ state: 'idle', activityState: 'idle', task: null, toolName: null, seat: null, monitorColor: null });
   });
 
   it('ending by timeout, with no find-me push: it walks straight to a door and is removed, never visiting the player', () => {
     const o = office0(['a1']);
     tickTimeouts(o.machine, T0 + 700_000);
-    applySnapshot(o.world, office, buildOfficeSnapshot(o.machine, T0 + 700_000));
+    applySnapshot(o.world, office, snapshotOf(o.machine, T0 + 700_000));
     const path = pathOf(run(o, T0 + 700_000, T0 + 700_000 + 60 * STEP_MS), 'a1');
     expect(path.at(-1)).toBe('gone');
     expect(path.some((p) => p.startsWith('going@') || p.startsWith('talking@') || p.startsWith('queued@'))).toBe(false);
@@ -567,7 +639,7 @@ describe('subagents come in at a door, sit on their own spot, and leave by a doo
     const trace = run(out, T0, T0 + 4 * STEP_MS);
     stopped(out, 'a2', T0 + 5 * STEP_MS);
     answerFindMe(out.world, office, out.visits, done('a2'), T0 + 5 * STEP_MS);
-    applySnapshot(out.world, office, buildOfficeSnapshot(out.machine, T0 + 5 * STEP_MS));
+    applySnapshot(out.world, office, snapshotOf(out.machine, T0 + 5 * STEP_MS));
     const path = pathOf(run(out, T0 + 5 * STEP_MS, T0 + 150 * STEP_MS, trace), 'a2');
     expect(path.at(-1)).toBe('gone');
     expect(path.at(-2)).toMatch(/@(9|10),13$/);
@@ -581,7 +653,7 @@ describe('subagents come in at a door, sit on their own spot, and leave by a doo
     answerFindMe(o.world, office, o.visits, done('a9'), T0 + 1_000);
     expect(o.visits.size).toBe(0);
     stopped(o, 'a9', T0 + 1_000);
-    applySnapshot(o.world, office, buildOfficeSnapshot(o.machine, T0 + 1_000));
+    applySnapshot(o.world, office, snapshotOf(o.machine, T0 + 1_000));
     expect(dumpState(o.world).offstageSubagents).toBe(0);
   });
 
@@ -609,7 +681,7 @@ describe('subagents come in at a door, sit on their own spot, and leave by a doo
     const o = office0(['a1', 'a2', 'a3', 'a4']);
     applyPixelEvent(o.machine, hookAt(T0 + 1_000, preToolUse('Bash', { command: 'ls' }, 't1', { agent_id: 'a1', agent_type: 'Explore' })));
     applyPixelEvent(o.machine, hookAt(T0 + 1_000, preToolUse('Edit', { file_path: 'a.ts' }, 't2', { agent_id: 'a4', agent_type: 'Explore' })));
-    applySnapshot(o.world, office, buildOfficeSnapshot(o.machine, T0 + 1_000));
+    applySnapshot(o.world, office, snapshotOf(o.machine, T0 + 1_000));
     expect(sub(o.world, 'a1')!.monitorColor).toBe('orange');
     expect(sub(o.world, 'a4')).toMatchObject({ tile: W[0], monitorColor: null, toolName: 'Edit' });
     expect(o.world.creatures[4]).toMatchObject({ key: 'model:sonnet', monitorColor: 'off' });
@@ -621,7 +693,7 @@ describe('subagents come in at a door, sit on their own spot, and leave by a doo
     const o = office0(['a1', 'a2']);
     start(o, ['a3'], T0 + 1_000);
     tool('a3', 'Bash', { command: 'ls' }, T0 + 1_000);
-    applySnapshot(o.world, office, buildOfficeSnapshot(o.machine, T0 + 1_000));
+    applySnapshot(o.world, office, snapshotOf(o.machine, T0 + 1_000));
     tickCreatures(o.world, office, o.visits, T0 + 1_000, RNG);
     expect(sub(o.world, 'a3')).toMatchObject({ seat: g3, visit: 'returning', monitorColor: null });
     const walkingIn = run(o, T0 + 1_000 + STEP_MS, T0 + 1_000 + 40 * STEP_MS);
@@ -635,12 +707,12 @@ describe('subagents come in at a door, sit on their own spot, and leave by a doo
     const t = T0 + 1_000 + 41 * STEP_MS;
     start(o, ['a4'], t);
     tool('a4', 'Edit', { file_path: 'a.ts' }, t);
-    applySnapshot(o.world, office, buildOfficeSnapshot(o.machine, t));
+    applySnapshot(o.world, office, snapshotOf(o.machine, t));
     run(o, t, t + 40 * STEP_MS);
     expect(sub(o.world, 'a4')).toMatchObject({ tile: W[0], monitorColor: null });
     const u = t + 41 * STEP_MS;
     stopped(o, 'a1', u);
-    applySnapshot(o.world, office, buildOfficeSnapshot(o.machine, u));
+    applySnapshot(o.world, office, snapshotOf(o.machine, u));
     const movingUp = run(o, u, u + 40 * STEP_MS);
     for (const s of movingUp) {
       const a4 = s.creatures.find((c) => c.instanceId === key('a4'))!;
@@ -677,7 +749,7 @@ describe('subagents come in at a door, sit on their own spot, and leave by a doo
     o.world.player.tile = { ...left };
     stopped(o, 'a1', T0 + 20_000);
     answerFindMe(o.world, office, o.visits, done('a1'), T0 + 20_000);
-    applySnapshot(o.world, office, buildOfficeSnapshot(o.machine, T0 + 20_000));
+    applySnapshot(o.world, office, snapshotOf(o.machine, T0 + 20_000));
     const out = pathOf(run(o, T0 + 20_000, T0 + 20_000 + 150 * STEP_MS), 'a1');
     expect(out.at(-1)).toBe('gone');
     expect(out.at(-2)).toBe(`returning@${right.x},${right.y}`);
@@ -686,7 +758,7 @@ describe('subagents come in at a door, sit on their own spot, and leave by a doo
   it('on the door for its last step it is still walking out: it blocks no one', () => {
     const o = office0(['a1']);
     tickTimeouts(o.machine, T0 + 700_000);
-    applySnapshot(o.world, office, buildOfficeSnapshot(o.machine, T0 + 700_000));
+    applySnapshot(o.world, office, snapshotOf(o.machine, T0 + 700_000));
     let ms = T0 + 700_000;
     for (; ms < T0 + 700_000 + 80 * STEP_MS && sub(o.world, 'a1')!.leftAtMs === null; ms += STEP_MS) tickCreatures(o.world, office, o.visits, ms, RNG);
     const a1 = sub(o.world, 'a1')!;
@@ -701,7 +773,7 @@ describe('subagents come in at a door, sit on their own spot, and leave by a doo
       const o = office0(['a1']);
       stopped(o, 'a1', T0 + 1_000);
       answerFindMe(o.world, office, o.visits, done('a1'), T0 + 1_000);
-      applySnapshot(o.world, office, buildOfficeSnapshot(o.machine, T0 + 1_000));
+      applySnapshot(o.world, office, snapshotOf(o.machine, T0 + 1_000));
       // Early: on its way to the player. Late: on the door, its last step under way.
       let ms = T0 + 1_000;
       const trace = run(o, ms, (ms += 10 * STEP_MS));
@@ -811,7 +883,7 @@ describe('the update box blocks the player only while an update shows it', () =>
 describe('desk labels in the dump (12/9 第 3 點)', () => {
   it('labels the desks from the workflow written last, and from the standard one while none is written or it is turned off', () => {
     const world = createWorld(office);
-    const standard = { opus: '主控', neon: '分析、審查、高風險、Google、讀檔', hydrogen: '', grok: 'X', sonnet: '' };
+    const standard = { opus: '主控：Google', neon: '分析、審查、高風險、讀檔', hydrogen: '', grok: 'X', sonnet: '' };
     expect(dumpState(world).deskLabels).toEqual(standard);
     const claudeOnly = BUILT_IN_TEMPLATES.find((t) => t.id === 'claude-only')!;
     world.workflow = { active: { assignment: claudeOnly.assignment, templateId: 'claude-only', expiry: { kind: 'none' }, appliedAtMs: 0 }, templateName: claudeOnly.name };

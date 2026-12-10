@@ -2,7 +2,7 @@ import { _electron as electron, expect, test, type ElectronApplication, type Pag
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { findWindowsTerminal, switchTerminalCommand } from '../src/shared/launcher.ts';
 import { linkExists, terminalPrograms } from '../src/shared/system-exe.ts';
 import { OFFICE_ROWS, TILE_SIZE, parseOffice } from '../src/shared/office.ts';
@@ -11,7 +11,7 @@ import type { ControllerId, Tile } from '../src/shared/types.ts';
 const ROOT = resolve(import.meta.dirname, '..');
 const SHOTS = join(ROOT, 'test-results', 'm5-quota-switch');
 const AGY_OPUS: ControllerId = 'agy:claude-opus-5-5-high';
-const OUT = { model: 'opus', summary: '額度用完了，可以改用 agy Opus', offersSwitch: true, offersWorkflow: false };
+const OUT = { model: 'opus', summary: '額度用完了，可以改用 agy Opus', offersSwitch: true, offersWorkflow: false, offersRoom: null };
 const ZOOM = 3;
 const office = parseOffice(OFFICE_ROWS);
 
@@ -39,7 +39,9 @@ const state = () => page.evaluate(() => window.__pixelOffice.state());
 const menu = async () => (await state()).modelMenu;
 const banner = () => page.locator('#find-me-banner');
 const terminal = () => JSON.parse(readFileSync(record, 'utf8')) as { plan: { file: string; args: string[]; cwd: string }; cwd: string };
-const savedController = () => JSON.parse(readFileSync(join(dataDir, 'electron-user-data', 'controller.json'), 'utf8')) as unknown;
+/** The project's own entry in controller.json: each room keeps its own controller (12/10 第 11 點). */
+const savedController = () => (JSON.parse(readFileSync(controllerFile(), 'utf8')) as { projects: Record<string, unknown> }).projects[basename(project)];
+const controllerFile = () => join(dataDir, 'electron-user-data', 'controller.json');
 const realPlan = (controller: ControllerId) => ({ ...switchTerminalCommand({ system: terminalPrograms(), projectDir: project, wtPath: findWindowsTerminal(process.env, linkExists), controller }), cwd: project });
 const shot = (name: string) => page.screenshot({ path: join(SHOTS, `${name}.png`) });
 const clickTile = (tile: Tile) => page.mouse.click((tile.x + 0.5) * TILE_SIZE * ZOOM, (tile.y + 0.5) * TILE_SIZE * ZOOM);
@@ -151,7 +153,7 @@ test('M5 an ordinary banner still ignores the mouse, and the menu starts on Clau
   await open();
   emit(['quota', '--model', 'opus', '--used', '40']);
   emit(['notify', '--model', 'opus', '--summary', '這輪做完了']);
-  await expect.poll(async () => (await state()).banner, { timeout: 10_000 }).toEqual({ model: 'opus', summary: '這輪做完了', offersSwitch: false, offersWorkflow: false });
+  await expect.poll(async () => (await state()).banner, { timeout: 10_000 }).toEqual({ model: 'opus', summary: '這輪做完了', offersSwitch: false, offersWorkflow: false, offersRoom: null });
   expect(await banner().evaluate((el) => [getComputedStyle(el).pointerEvents, el.children.length])).toEqual(['none', 0]);
   await page.keyboard.press('m');
   await waitOpen('claude');

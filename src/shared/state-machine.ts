@@ -27,7 +27,6 @@ import {
   type ModelId,
   type NormalizedQuota,
   type OfficeSnapshot,
-  type ProjectSnapshot,
   type SubagentInfo,
   type TaskHistoryEntry,
 } from './types.ts';
@@ -135,16 +134,11 @@ export interface OfficeMachine {
   stoppedSessions: Set<string>;
   /** Controller-marked agy conversations taken as the controller's own `agy -p` runs, oldest first (NESTED_AGY_WINDOW_MS). */
   nestedAgy: Set<string>;
-  /** Active sessions by id, first seen first, each with the folder name it works in (M4 D7). */
+  /** Active sessions by id, first seen first: what the room's tab counts (M4 D7). */
   sessions: Map<string, SessionRuntime>;
-  /** The folder name of the project the office was opened for; listed first even with no session. */
-  boundProject: string | null;
-  /** Projects whose own STATE.md says Grok is out; set by the store, which reads the files. */
-  grokOutProjects: ReadonlySet<string>;
 }
 
 export interface SessionRuntime {
-  project: string | null;
   /** The newest event's own time. */
   lastEventMs: number;
 }
@@ -162,7 +156,7 @@ const newCreature = (instanceId: string, id: ModelId, subagent: SubagentInfo | n
   description: null,
 });
 
-export function createOfficeMachine({ boundProject = null }: { boundProject?: string | null } = {}): OfficeMachine {
+export function createOfficeMachine(): OfficeMachine {
   return {
     creatures: new Map(MODEL_IDS.map((id) => [fixedInstanceId(id), newCreature(fixedInstanceId(id), id, null)])),
     backgroundJobs: new Map(),
@@ -175,8 +169,6 @@ export function createOfficeMachine({ boundProject = null }: { boundProject?: st
     stoppedSessions: new Set(),
     nestedAgy: new Set(),
     sessions: new Map(),
-    boundProject,
-    grokOutProjects: new Set(),
   };
 }
 
@@ -584,7 +576,7 @@ function onAgyEvent(m: OfficeMachine, e: PixelEvent, agy: PixelAgy, role: AgySea
 }
 
 /**
- * Any event of a session keeps it active and names its project. Its SessionEnd ends it, and so does the Stop of the
+ * Any event of a session keeps it active. Its SessionEnd ends it, and so does the Stop of the
  * user's own agy (`endsAtStop`): each `agy -p` run is a new conversation that never sends SessionEnd, and a later event
  * of it adds it back. The controller's Stop does not: the controller seat now waits on that conversation.
  */
@@ -592,7 +584,7 @@ function trackSession(m: OfficeMachine, e: PixelEvent, atMs: number, endsAtStop 
   if (e.session_id === null) return;
   const known = m.sessions.get(e.session_id);
   if (e.event === 'SessionEnd' || (endsAtStop && e.event === 'Stop')) m.sessions.delete(e.session_id);
-  else m.sessions.set(e.session_id, { project: e.project ?? known?.project ?? null, lastEventMs: Math.max(atMs, known?.lastEventMs ?? atMs) });
+  else m.sessions.set(e.session_id, { lastEventMs: Math.max(atMs, known?.lastEventMs ?? atMs) });
 }
 
 /** Applies one events.jsonl line at its own time. Unknown event names change nothing but `seq`. */
@@ -652,13 +644,6 @@ export function setQuotas(m: OfficeMachine, quotas: Readonly<Record<ModelId, Nor
   m.seq++;
 }
 
-/** Which projects' own STATE.md says Grok is out. Changes `seq` only when the set does. */
-export function setGrokOutProjects(m: OfficeMachine, names: ReadonlySet<string>): void {
-  if (names.size === m.grokOutProjects.size && [...names].every((n) => m.grokOutProjects.has(n))) return;
-  m.grokOutProjects = new Set(names);
-  m.seq++;
-}
-
 /**
  * Switches the controller and recomputes every quota from `inputs` with it, so Opus's source moves in the same step.
  * Koru's wait from agy goes with a switch to Claude Code (releaseStaleWait). `claude` is how Claude Code last started
@@ -704,20 +689,15 @@ function snapshotOf(m: OfficeMachine, c: CreatureRuntime, nowMs: number): Creatu
   };
 }
 
-/** The bound project first, then each active session's in the order first seen, once per name, with its session count. */
-function projectsOf(m: OfficeMachine): ProjectSnapshot[] {
-  const sessions = new Map<string, number>(m.boundProject === null ? [] : [[m.boundProject, 0]]);
-  for (const { project } of m.sessions.values()) if (project !== null) sessions.set(project, (sessions.get(project) ?? 0) + 1);
-  return [...sessions].map(([name, count]) => ({ name, sessions: count, grokExhausted: m.grokOutProjects.has(name) }));
-}
-
-/** What the renderer draws. Call `tickTimeouts(nowMs)` first so nothing past its deadline shows as busy. */
-export function buildOfficeSnapshot(m: OfficeMachine, nowMs: number): OfficeSnapshot {
+/**
+ * One room's office as the renderer draws it, less the room list the store adds. Call `tickTimeouts(nowMs)` first so
+ * nothing past its deadline shows as busy.
+ */
+export function buildOfficeSnapshot(m: OfficeMachine, nowMs: number): Omit<OfficeSnapshot, 'rooms'> {
   return {
     seq: m.seq,
     generatedAtMs: nowMs,
     controller: m.controller,
     creatures: [...m.creatures.values()].map((c) => snapshotOf(m, c, nowMs)),
-    projects: projectsOf(m),
   };
 }

@@ -22,20 +22,19 @@ export interface ModelSwitchDeps {
   claudeConversations: ConversationSource;
   /** A folder that exists: where a resumed Claude Code conversation may run. */
   isDirectory(path: string): boolean;
-  /** The bound project, else the last launched one if it still exists; no dialog. */
+  /** The current room's project folder, if it still exists (12/10 第 11 點); no dialog. */
   knownProject(): string | undefined;
   /** Asks the user for a folder when no project is known; absent in isolated mode, which never shows a dialog. */
   pickProject?(): Promise<string | undefined>;
   /** Starts a new terminal for `controller` in `dir`, as `launch` asks, Claude Code and Codex as their launch says; false or a throw means it did not start. */
   openTerminal(controller: ControllerId, dir: string, launch: SwitchLaunchChoice, claude: ClaudeLaunch | null, codex: CodexLaunch | null): Promise<boolean>;
-  /** Claude Code's and Codex's launches saved at the last start (`controller.json`); null when none was. */
-  savedClaude: ClaudeLaunch | null;
-  savedCodex: CodexLaunch | null;
+  /** The current room's last Claude Code and Codex launches (`controller.json`); null when none was saved. */
+  saved(): Pick<CurrentModel, 'claude' | 'codex'>;
   /** Whether Codex is on PATH, and its login as last checked (第 4 點). */
   codexAccount(): CodexAccount;
   /** Runs Codex's status command now. */
   checkCodex(): Promise<CodexAccount>;
-  /** Saves the controller and Claude Code's last launch for the next start (`controller.json`). */
+  /** Saves the current room's controller and last launches for the next start (`controller.json`). */
   persist(saved: CurrentModel): void;
   store: { snapshot(): QuotaView; setController(controller: ControllerId, claude: ClaudeLaunch | null): void };
 }
@@ -56,6 +55,11 @@ export interface ModelSwitch {
    * `rawCodex` likewise an effort, and only with Codex.
    */
   select(raw: unknown, rawChoice?: unknown, rawClaude?: unknown, rawCodex?: unknown): Promise<ModelSwitchResult>;
+  /**
+   * Whether a terminal may start `controller` with no menu in between (a room's 「＋」, 12/10 第 11 點): the checks a
+   * switch makes, an agy model in agy's list and Codex on PATH, with Codex's login as last checked, none run now.
+   */
+  mayStart(controller: ControllerId): Promise<boolean>;
 }
 
 const failed = (error: string): ModelSwitchResult => ({ ok: false, error });
@@ -70,9 +74,6 @@ export function createModelSwitch(deps: ModelSwitchDeps): ModelSwitch {
   let shown: { controller: ControllerId; ids: ReadonlySet<string>; startDirs: ReadonlyMap<string, string> } | null = null;
   /** Numbers each `conversations()` call: only the latest may set `shown`, however the replies arrive. */
   let asked = 0;
-  /** Claude Code's and Codex's last launches, each kept through a switch to another (D5). */
-  let claude = deps.savedClaude;
-  let codex = deps.savedCodex;
 
   /** The Codex check under way, shared by the menu and a switch, so they never run two. */
   let codexCheck: Promise<CodexAccount> | null = null;
@@ -134,9 +135,10 @@ export function createModelSwitch(deps: ModelSwitchDeps): ModelSwitch {
     const dir = startDir !== undefined && isAbsolute(startDir) && deps.isDirectory(startDir) ? startDir : projectDir;
     if (!(await opens(controller, dir, launch, launchClaude, launchCodex))) return failed('could not open the terminal');
     if (shown === offer) shown = null;
-    // Claude Code or Codex started without a launch keeps none; a switch to another keeps its last.
-    if (controller === 'claude') claude = launchClaude;
-    if (controller === 'codex') codex = launchCodex;
+    // Claude Code or Codex started without a launch keeps none; a switch to another keeps its last (D5).
+    const last = deps.saved();
+    const claude = controller === 'claude' ? launchClaude : last.claude;
+    const codex = controller === 'codex' ? launchCodex : last.codex;
     try {
       deps.persist({ controller, claude, codex });
     } catch {
@@ -154,7 +156,7 @@ export function createModelSwitch(deps: ModelSwitchDeps): ModelSwitch {
       // A drive root (C:\) has an empty basename, so it is shown whole.
       const office = deps.store.snapshot();
       return {
-        rows: buildModelRows(all, { controller: office.controller, claude, codex }, account),
+        rows: buildModelRows(all, { controller: office.controller, ...deps.saved() }, account),
         codexChecking: checking,
         projectName: project === undefined ? null : basename(project) || project,
         modelsSource: source,
@@ -177,6 +179,9 @@ export function createModelSwitch(deps: ModelSwitchDeps): ModelSwitch {
       const startDirs = new Map(list.conversations.flatMap((c) => (ids.has(c.id) && c.launchCwd !== null ? [[c.id, c.launchCwd] as const] : [])));
       if (ask === asked) shown = { controller, ids, startDirs };
       return { controller, rows, warning: list.warning };
+    },
+    async mayStart(controller) {
+      return (await allowed(controller)) !== null && (controller !== 'codex' || deps.codexAccount().login !== 'logged_out');
     },
     async select(raw, rawChoice, rawClaude, rawCodex) {
       if (busy) return failed('a switch is already under way');

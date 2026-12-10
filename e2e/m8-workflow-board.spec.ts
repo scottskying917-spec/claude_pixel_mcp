@@ -212,8 +212,9 @@ test('M8 an option paused in the bound STATE.md is grayed with its return time, 
   await expect(analysis).toHaveClass(/paused/);
   await expect(analysis).toHaveText(/階段 1 分析 +◀ Neon High（推薦） +▶ .*（額度用完，\d\d\/\d\d \d\d:\d\d 恢復）$/);
   expect(await lines()).toContain('這個選項的額度用完了：仍可寫入，但 Claude 會先照額度備援改用下一順位');
-  // Google research defaults to the same Neon High, so it is grayed too.
-  expect((await lines()).find((l) => l.includes('Google 研究'))).toContain('額度用完');
+  // Bulk reading defaults to the same Neon High, so it is grayed too; Google research is the controller's WebSearch.
+  expect((await lines()).find((l) => l.includes('大量讀檔'))).toContain('額度用完');
+  expect((await lines()).find((l) => l.includes('Google 研究'))).not.toContain('額度用完');
   await shot('05-paused');
 });
 

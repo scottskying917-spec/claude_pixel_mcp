@@ -44,7 +44,6 @@ import {
   NESTED_AGY_WINDOW_MS,
   releaseStaleWait,
   setController,
-  setGrokOutProjects,
   setQuotas,
   tickTimeouts,
 } from './state-machine.ts';
@@ -60,8 +59,8 @@ const grokFg = { command: 'grok -p "what do people say"' };
 const melo = (agent_id: string, agent_type = 'Explore') => ({ agent_id, agent_type });
 
 /** A fresh office fed hook payloads at offsets from T0, read back through snapshots. */
-function office(options: Parameters<typeof createOfficeMachine>[0] = {}) {
-  const m = createOfficeMachine(options);
+function office() {
+  const m = createOfficeMachine();
   const feed = (offsetMs: number, payload: Record<string, unknown>) => applyPixelEvent(m, hookPayloadToPixelEvent(payload, new Date(T0 + offsetMs), DEMO_HOME)!);
   const snapshot = (offsetMs: number) => {
     tickTimeouts(m, T0 + offsetMs);
@@ -72,6 +71,12 @@ function office(options: Parameters<typeof createOfficeMachine>[0] = {}) {
     snapshot(offsetMs).creatures.find((c) => c.instanceId === (key.startsWith('subagent:') ? key : `model:${key}`));
   const state = (offsetMs: number, key: ModelId | `subagent:${string}`) => creature(offsetMs, key)?.state;
   return { m, feed, snapshot, creature, state };
+}
+
+/** The sessions still active at `offsetMs`, first seen first. */
+function sessionsOf(o: ReturnType<typeof office>, offsetMs: number): string[] {
+  tickTimeouts(o.m, T0 + offsetMs);
+  return [...o.m.sessions.keys()];
 }
 
 describe('the office at rest', () => {
@@ -1142,91 +1147,60 @@ describe('the tool on the desk monitor (M4 D2)', () => {
   });
 });
 
-describe('sessions and projects (M4 D7)', () => {
+describe('sessions (M4 D7): what a room\'s tab counts', () => {
   /** `payload` as sent by session `session` working in the folder `folder` under the demo home. */
   const from = (session: string, folder: string, payload: Record<string, unknown>) => ({ ...payload, session_id: session, cwd: `${DEMO_HOME}\\projects\\${folder}` });
   const edit = (id: string) => preToolUse('Edit', { file_path: 'a.ts' }, id);
-  const projects = (o: ReturnType<typeof office>, offsetMs: number) => o.snapshot(offsetMs).projects;
 
-  it('lists no project in an office with no session and no bound project', () => {
-    expect(projects(office(), 0)).toEqual([]);
+  it('has none before any event', () => {
+    expect(sessionsOf(office(), 0)).toEqual([]);
   });
 
-  it('always lists the bound project first, with no session yet', () => {
-    expect(projects(office({ boundProject: 'alpha' }), 0)).toEqual([{ name: 'alpha', sessions: 0, grokExhausted: false }]);
-  });
-
-  it('adds a project per session from its events, the bound one first, then in the order they were first seen', () => {
-    const o = office({ boundProject: 'alpha' });
-    o.feed(0, from('s-gamma', 'gamma', edit('t1')));
-    o.feed(SEC, from('s-beta', 'beta', edit('t2')));
-    o.feed(2 * SEC, from('s-alpha', 'alpha', edit('t3')));
-    expect(projects(o, 3 * SEC)).toEqual([
-      { name: 'alpha', sessions: 1, grokExhausted: false },
-      { name: 'gamma', sessions: 1, grokExhausted: false },
-      { name: 'beta', sessions: 1, grokExhausted: false },
-    ]);
-  });
-
-  it('lists a project once however many sessions work in it, and counts them', () => {
+  it('counts each session once however many events it sends, in the order first seen', () => {
     const o = office();
     o.feed(0, from('s-1', 'beta', edit('t1')));
     o.feed(SEC, from('s-2', 'beta', edit('t2')));
     o.feed(2 * SEC, from('s-1', 'beta', edit('t3')));
-    expect(projects(o, 3 * SEC)).toEqual([{ name: 'beta', sessions: 2, grokExhausted: false }]);
+    expect(sessionsOf(o, 3 * SEC)).toEqual(['s-1', 's-2']);
   });
 
-  it("counts a subagent's events for its session, and a session with no folder for no project", () => {
+  it("counts a subagent's events for its session, and a session with no folder too", () => {
     const o = office();
     o.feed(0, from('s-1', 'beta', subagentStart('agent-p1', 'Explore')));
     o.feed(SEC, { ...edit('t1'), session_id: 's-2', cwd: undefined });
-    expect(projects(o, 2 * SEC)).toEqual([{ name: 'beta', sessions: 1, grokExhausted: false }]);
+    expect(sessionsOf(o, 2 * SEC)).toEqual(['s-1', 's-2']);
   });
 
-  it('drops a session at its SessionEnd, keeping the bound project and the other sessions', () => {
-    const o = office({ boundProject: 'alpha' });
+  it('drops a session at its SessionEnd, keeping the others', () => {
+    const o = office();
     o.feed(0, from('s-alpha', 'alpha', edit('t1')));
-    o.feed(SEC, from('s-beta', 'beta', edit('t2')));
-    o.feed(2 * SEC, from('s-beta', 'beta', sessionEnd()));
-    expect(projects(o, 3 * SEC)).toEqual([{ name: 'alpha', sessions: 1, grokExhausted: false }]);
+    o.feed(SEC, from('s-beta', 'alpha', edit('t2')));
+    o.feed(2 * SEC, from('s-beta', 'alpha', sessionEnd()));
+    expect(sessionsOf(o, 3 * SEC)).toEqual(['s-alpha']);
     o.feed(4 * SEC, from('s-alpha', 'alpha', sessionEnd()));
-    expect(projects(o, 5 * SEC)).toEqual([{ name: 'alpha', sessions: 0, grokExhausted: false }]);
+    expect(sessionsOf(o, 5 * SEC)).toEqual([]);
   });
 
   it('drops a session 30 minutes after its last event, counted from the event, and a newer event keeps it', () => {
     expect(SESSION_TIMEOUT_MS).toBe(30 * MIN);
     const o = office();
     o.feed(0, from('s-1', 'beta', edit('t1')));
-    o.feed(10 * MIN, from('s-2', 'gamma', edit('t2')));
-    o.feed(20 * MIN, from('s-2', 'gamma', postToolUse('Edit', {}, 't2', {})));
-    expect(projects(o, 30 * MIN - 1).map((p) => p.name)).toEqual(['beta', 'gamma']);
-    expect(projects(o, 30 * MIN).map((p) => p.name)).toEqual(['gamma']);
-    expect(projects(o, 50 * MIN).map((p) => p.name)).toEqual([]);
+    o.feed(10 * MIN, from('s-2', 'beta', edit('t2')));
+    o.feed(20 * MIN, from('s-2', 'beta', postToolUse('Edit', {}, 't2', {})));
+    expect(sessionsOf(o, 30 * MIN - 1)).toEqual(['s-1', 's-2']);
+    expect(sessionsOf(o, 30 * MIN)).toEqual(['s-2']);
+    expect(sessionsOf(o, 50 * MIN)).toEqual([]);
   });
 
   it('ends sessions a replay left behind on the first tick, as it ends their work', () => {
-    const o = office({ boundProject: 'alpha' });
+    const o = office();
     o.feed(0, from('s-old', 'beta', edit('t1')));
     expect(tickTimeouts(o.m, T0 + 2 * 60 * MIN)).toBe(true);
-    expect(buildOfficeSnapshot(o.m, T0 + 2 * 60 * MIN).projects.map((p) => p.name)).toEqual(['alpha']);
-  });
-
-  it("marks each project whose own STATE.md says Grok is out, and changes seq only when that changes", () => {
-    const o = office({ boundProject: 'alpha' });
-    o.feed(0, from('s-beta', 'beta', edit('t1')));
-    const seq = o.m.seq;
-    setGrokOutProjects(o.m, new Set(['beta']));
-    expect(o.m.seq).toBe(seq + 1);
-    setGrokOutProjects(o.m, new Set(['beta']));
-    expect(o.m.seq).toBe(seq + 1);
-    expect(projects(o, SEC)).toEqual([
-      { name: 'alpha', sessions: 0, grokExhausted: false },
-      { name: 'beta', sessions: 1, grokExhausted: true },
-    ]);
+    expect([...o.m.sessions.keys()]).toEqual([]);
   });
 
   it('carries no path or cwd in the snapshot, only folder names', () => {
-    const o = office({ boundProject: 'alpha' });
+    const o = office();
     o.feed(0, from('s-beta', 'beta', edit('t1')));
     o.feed(SEC, from('s-beta', 'beta', subagentStart('agent-p2', 'Explore')));
     const text = JSON.stringify(o.snapshot(2 * SEC));
@@ -1319,7 +1293,7 @@ describe("agy's own hook (plan G3)", () => {
       const o = agyOffice();
       o.feed(0, preToolUse('Bash', neonFg, 'toolu_n1'));
       o.turn(CLAUDE);
-      expect(o.snapshot(5 * SEC).projects).toEqual([{ name: 'demo-office', sessions: 1, grokExhausted: false }]);
+      expect(sessionsOf(o, 5 * SEC)).toHaveLength(1);
     });
   });
 
@@ -1377,7 +1351,7 @@ describe("agy's own hook (plan G3)", () => {
     it("lists the project as a session, and times out at Neon's work limit with no Stop", () => {
       const o = agyOffice();
       o.feedAgy(0, agyPreToolUse(readFile('c1')));
-      expect(o.snapshot(SEC).projects).toEqual([{ name: 'demo-office', sessions: 1, grokExhausted: false }]);
+      expect(sessionsOf(o, SEC)).toHaveLength(1);
       expect(o.state(TIMEOUT_MS.work.neon - 1, 'neon')).toBe('working');
       expect(o.creature(TIMEOUT_MS.work.neon, 'neon')).toMatchObject({ state: 'idle', history: [{ outcome: 'timed_out' }] });
     });
@@ -1414,9 +1388,9 @@ describe("agy's own hook (plan G3)", () => {
     it('a finished run leaves the HUD at its Stop, and its next event brings it back', () => {
       const o = agyOffice();
       o.turn(OWN);
-      expect(o.snapshot(5 * SEC).projects).toEqual([]);
+      expect(sessionsOf(o, 5 * SEC)).toEqual([]);
       o.feedAgy(6 * SEC, agyPreInvocation(0));
-      expect(o.snapshot(6 * SEC).projects).toEqual([{ name: 'demo-office', sessions: 1, grokExhausted: false }]);
+      expect(sessionsOf(o, 6 * SEC)).toHaveLength(1);
     });
   });
 
@@ -1432,10 +1406,10 @@ describe("agy's own hook (plan G3)", () => {
       expect(o.state(4 * SEC, 'neon')).toBe('idle');
       expect(said(drainCalls(o.m))).toEqual([{ model: 'opus', tier: 1, reason: 'opus_stop', summary: '這輪做完了' }]);
       // The seat now waits on that conversation, so it stays listed (only the user's own agy leaves at its Stop).
-      expect(o.snapshot(4 * SEC).projects).toEqual([{ name: 'demo-office', sessions: 1, grokExhausted: false }]);
+      expect(sessionsOf(o, 4 * SEC)).toHaveLength(1);
       o.feedAgy(5 * SEC, agyPreInvocation(0), CONTROLLER);
       expect(o.creature(5 * SEC, 'opus')).toMatchObject({ state: 'working', task: '思考中' });
-      expect(o.snapshot(5 * SEC).projects).toEqual([{ name: 'demo-office', sessions: 1, grokExhausted: false }]);
+      expect(sessionsOf(o, 5 * SEC)).toHaveLength(1);
     });
 
     it("who owns a line is the line's own marker, not the office's controller at apply time", () => {
@@ -1453,7 +1427,7 @@ describe("agy's own hook (plan G3)", () => {
       const o = agyOffice({ controller: AGY_OPUS });
       o.feedAgy(SEC, agyPreToolUse(readFile('c1')), { fromClaude: true, controller: true });
       expect(o.creature(SEC, 'opus')).toMatchObject({ state: 'working', task: '讀檔案' });
-      expect(o.snapshot(SEC).projects).toEqual([{ name: 'demo-office', sessions: 1, grokExhausted: false }]);
+      expect(sessionsOf(o, SEC)).toHaveLength(1);
     });
 
     it("takes the seat from the Claude turn that was waiting before the switch, and Claude's work takes it back", () => {

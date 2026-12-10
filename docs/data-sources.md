@@ -60,7 +60,7 @@
 - `grok usage --json` 存在，但目前回報「需要 Grok 的背景服務」而無法使用。
 - 替代做法：讀專案 `.ai/STATE.md` 的「額度」區塊。Claude 遇到 429 時會記一行：
   `- <模型 ID> exhausted_at=<ISO 8601> resets_at=<ISO 8601>`
-- 待決定：要讀**哪個專案**的 `.ai/STATE.md`。建議讀啟動器開 Claude Code 時所在資料夾的那一份。
+- 讀哪一份：每個房間讀自己專案的 `.ai/STATE.md`（12/10 第 11 點）。釘選的房間讀它資料夾裡的那份；沒釘選的房間讀它最近一個事件的 cwd 底下那份。Grok 的顏色和分工板上暫停的選項，看目前房間自己的那一份。
 
 ### Codex（ChatGPT）⚠️ 非官方格式（12/9 第 4 點）
 - Codex 沒有公開的額度 API。社群的做法：讀 `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` 裡最新一筆 `payload.type === "token_count"` 的事件，`rate_limits.primary` 是 5 小時窗、`secondary` 是每週窗，各有 `used_percent`、`window_minutes` 和重置時間（`resets_at` 秒數，或舊版的 `resets_in_seconds`）。

@@ -8,41 +8,40 @@
       html, body { margin: 0; height: 100%; background: #1d1b26; overflow: hidden; }
       #game canvas { display: block; }
       /*
-       * The projects in the office (M4 D7): over the top wall, where nothing is drawn, and first in the page, so every
-       * window, card, banner and bubble covers it. Plain text, never focused; a click switches the project.
+       * The rooms' tabs (12/10 第 11 點): over the top wall, where nothing is drawn, and first in the page, so every window,
+       * card, banner and bubble covers it. Plain text, never focused. A tab switches to its room, 「✕」 unpins it, 「＋」
+       * adds a project; long names shrink to fit.
        */
-      #project-hud {
+      #room-tabs {
         position: absolute;
         top: 8px;
-        left: 50%;
-        transform: translateX(-50%);
-        max-width: 600px;
-        padding: 2px 10px;
-        background: rgba(20, 18, 30, 0.78);
-        border: 2px solid #4ecdc4;
-        color: #f4ecd8;
+        left: 8px;
+        right: 8px;
+        display: flex;
+        justify-content: center;
+        gap: 4px;
         font: 13px/1.35 Consolas, "Microsoft JhengHei", ui-monospace, monospace;
-        white-space: pre;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        cursor: pointer;
         user-select: none;
-      }
-      #project-hud:hover { border-color: #ffe066; }
-      #project-hud[hidden] { display: none; }
-      /* A busy creature's project tag while two or more projects work (M4 D7): right of its head, under the bubbles. */
-      #label-layer .project-label {
-        position: absolute;
-        padding: 0 3px;
-        background: rgba(20, 18, 30, 0.85);
-        border: 1px solid #4ecdc4;
-        color: #4ecdc4;
-        font: 11px/1.3 Consolas, "Microsoft JhengHei", ui-monospace, monospace;
-        white-space: nowrap;
         pointer-events: none;
-        user-select: none;
       }
-      #label-layer .project-label[hidden] { display: none; }
+      #room-tabs .tab, #room-tabs .add {
+        pointer-events: auto;
+        cursor: pointer;
+        padding: 2px 8px;
+        background: rgba(20, 18, 30, 0.78);
+        border: 2px solid #4a4458;
+        color: #b8b8c4;
+        white-space: pre;
+      }
+      #room-tabs .tab { flex: 0 1 auto; min-width: 0; display: flex; gap: 6px; }
+      #room-tabs .tab.current { border-color: #4ecdc4; color: #f4ecd8; background: rgba(20, 52, 56, 0.9); }
+      #room-tabs .tab:hover, #room-tabs .add:hover { border-color: #ffe066; }
+      #room-tabs .num { color: #8a8a96; }
+      #room-tabs .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+      #room-tabs .mark { color: #ff6b6b; font-weight: bold; }
+      #room-tabs .close { color: #8a8a96; }
+      #room-tabs .close:hover { color: #ffe066; }
+      #room-tabs .add { flex: 0 0 auto; color: #4ecdc4; }
       /*
        * Under each fixed desk, the workflow roles it covers (12/9 第 3 點): on the floor row below it, at most two lines,
        * the rest cut with an ellipsis. Hidden while a window is open, which they would show through; never focused or clicked.
@@ -362,10 +361,9 @@
   </head>
   <body>
     <div id="game"></div>
-    <div id="project-hud" title="點這裡換專案資料夾" hidden></div>
+    <div id="room-tabs"></div>
     <div id="desk-labels"></div>
     <div id="subagent-overflow" hidden></div>
-    <div id="label-layer"></div>
     <div id="update-box-label" hidden>新版本</div>
     <div id="speech-layer"></div>
     <div id="inspect-popup" hidden></div>

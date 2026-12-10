@@ -62,7 +62,8 @@ async function open(controller: ControllerId, { switchable = false } = {}): Prom
   const args = ['.'];
   const env: Record<string, string> = { ...(process.env as Record<string, string>), PIXEL_OFFICE_DATA_DIR: dataDir };
   if (switchable) {
-    const project = join(dir, 'demo project');
+    // Named as the fixture payloads' cwd, so their events land in this room (12/10 第 11 點).
+    const project = join(dir, 'demo-office');
     mkdirSync(project);
     const fake = join(dir, 'fake-terminal.cjs');
     writeFileSync(fake, `require('fs').appendFileSync(${JSON.stringify(join(dir, 'terminal.jsonl'))}, process.argv[2] + '\\n');\n`);

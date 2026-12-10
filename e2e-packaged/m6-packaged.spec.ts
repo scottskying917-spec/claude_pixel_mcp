@@ -126,7 +126,7 @@ test('M6 with no mode flag the packaged app launches: Claude Code in the project
     await expect.poll(() => existsSync(record)).toBe(true);
     const plan = { ...switchTerminalCommand({ system: terminalPrograms(), projectDir: project, wtPath: findWindowsTerminal(process.env, linkExists), controller: 'claude' }), cwd: project };
     expect(JSON.parse(readFileSync(record, 'utf8'))).toEqual({ plan, cwd: project });
-    expect(JSON.parse(readFileSync(join(dataDir, 'electron-user-data', 'launcher.json'), 'utf8'))).toEqual({ lastProject: project });
+    expect(JSON.parse(readFileSync(join(dataDir, 'electron-user-data', 'launcher.json'), 'utf8'))).toEqual({ lastProject: project, projects: [project] });
   });
 
   await test.step('the window is the office, titled Pixel Office and the folder name', async () => {

@@ -5,10 +5,10 @@ import { opensModelMenu } from '../shared/model-switch.ts';
 import { opensWorkflowBoard } from '../shared/workflow.ts';
 import { OFFICE_ROWS, TILE_SIZE, parseOffice } from '../shared/office.ts';
 import { spriteKey } from '../shared/looks.ts';
-import { MODEL_IDS, type FindMeEvent, type Look, type OfficeSnapshot, type UpdateState } from '../shared/types.ts';
+import { MODEL_IDS, type FindMeEvent, type Look, type OfficeSnapshot, type RoomSwitch, type UpdateState } from '../shared/types.ts';
 import { bannerShown, updateBannerText, updateStartable } from '../shared/update.ts';
 import type { Visits } from '../shared/visits.ts';
-import { answerFindMe, applySnapshot, createWorld, dumpState } from '../shared/world.ts';
+import { answerFindMe, applySnapshot, changesRoom, createWorld, dumpState, enterRoom } from '../shared/world.ts';
 import { AccountsWindow, accountsLines } from './accounts-window.ts';
 import { FileCabinet, cabinetLines } from './file-cabinet.ts';
 import { FindMeLogView, logLines } from './find-me-log-view.ts';
@@ -18,7 +18,7 @@ import { ModelSwitchMenu, renderLines, renderMenu } from './model-switch-menu.ts
 import { OfficeScene } from './office-scene.ts';
 import { SetupWindow, setupLines } from './setup-window.ts';
 import { SubagentList } from './subagent-list.ts';
-import { projectHud } from './visuals.ts';
+import { NO_PROJECT_ROOM, roomTabs, type RoomTab } from './visuals.ts';
 import { WorkflowBoard, boardLines } from './workflow-board.ts';
 
 const ZOOM = 3;
@@ -30,19 +30,70 @@ const visits: Visits = new Map();
 const names = new Map<string, string>();
 const nameOf = (look: Look) => names.get(spriteKey(look)) ?? look;
 
-const hudEl = document.getElementById('project-hud')!;
+const tabsEl = document.getElementById('room-tabs')!;
+/** The tabs as last drawn, so a snapshot that changes none of them leaves the page alone. */
+let tabsShown = '';
 
-/** Applies a snapshot, and lists the projects it names on the HUD at the top (M4 D7) as plain text. */
+/**
+ * Applies a snapshot, the room it shows entered first when it is another (12/10 第 11 點), and draws the tabs at the
+ * top. An older snapshot is ignored.
+ */
 function show(snapshot: OfficeSnapshot): void {
+  if (snapshot.seq < world.snapshotSeq) return;
+  if (changesRoom(world, snapshot)) enterRoom(world, office, visits, snapshot, Date.now());
   applySnapshot(world, office, snapshot);
-  const text = projectHud(world.projects);
-  hudEl.hidden = text === null;
-  if (text !== null && hudEl.textContent !== text) hudEl.textContent = text;
+  drawTabs(roomTabs(world.rooms));
 }
 
-// Subscribe before asking, so a push that lands meanwhile is not missed; an older snapshot is ignored.
+/** One tab per room: its number key, its folder's name, 「!」 and 「✕」 when they apply, then 「＋」. Plain text only. */
+function drawTabs(tabs: RoomTab[]): void {
+  const key = JSON.stringify(tabs);
+  if (key === tabsShown) return;
+  tabsShown = key;
+  const span = (className: string, text: string, title?: string) => {
+    const el = document.createElement('span');
+    el.className = className;
+    el.textContent = text;
+    if (title) el.title = title;
+    return el;
+  };
+  tabsEl.replaceChildren(
+    ...tabs.map((tab) => {
+      const el = document.createElement('div');
+      el.className = `tab${tab.current ? ' current' : ''}`;
+      el.dataset.room = String(tab.id);
+      if (tab.key !== null) el.append(span('num', String(tab.key)));
+      el.append(span('name', tab.label));
+      if (tab.attention) el.append(span('mark', '!'));
+      if (tab.closable) el.append(span('close', '✕', '取消釘選'));
+      el.title = tab.label;
+      return el;
+    }),
+    span('add', '＋', '加一個專案'),
+  );
+}
+
+// Subscribe before asking, so a push that lands meanwhile is not missed.
 window.pixelApi.onSnapshot(show);
 void window.pixelApi.getSnapshot().then(show);
+
+/** The current room's id, as main numbers the rooms. */
+const currentRoom = () => world.rooms.find((r) => r.current)?.id ?? null;
+
+/** Main switched rooms: the new one shows, and the calls that waited there walk over now. Its banner goes. */
+function entered({ snapshot, calls }: RoomSwitch): void {
+  show(snapshot);
+  const nowMs = Date.now();
+  for (const call of calls) answerFindMe(world, office, visits, call, nowMs);
+  if (world.banner && world.banner.offersRoom !== null && world.banner.offersRoom === currentRoom()) hideBanner();
+}
+
+/** A tab, a number key, a banner or a toast: to room `id`, unless a window is open. */
+async function goToRoom(id: number | undefined): Promise<void> {
+  if (id === undefined || scene.isWindowOpen()) return;
+  const result = await window.pixelApi.switchRoom(id);
+  if (result) entered(result);
+}
 
 const menuEl = document.getElementById('model-switch-menu')!;
 // 「使用說明」 in the menu closes it and opens the cabinet on the manual; 「一鍵設定」 the setup window; 「新增模型」 the
@@ -179,32 +230,40 @@ const bannerEl = document.getElementById('find-me-banner')!;
 const SWITCH_HINT = '點這裡（或按 M）打開切換選單';
 let bannerTimer: number | undefined;
 
+const ROOM_HINT = '→ 點這裡切過去';
+
 /**
  * The in-window stand-in for the toast (D6): `<name>：<summary>` at the bottom right for BANNER_MS. For Opus running
  * out it adds a hint line and takes a click, which opens the model switch menu (M5); for a workflow that ran out it takes
- * a click that opens the workflow board (M8 D6); every other banner ignores the mouse.
+ * a click that opens the workflow board (M8 D6). A call from another room (`room`, 12/10 第 11 點) says who looks for
+ * the player there and takes a click that switches to it. Every other banner ignores the mouse.
  */
-function showBanner(event: FindMeEvent): void {
+function showBanner(event: FindMeEvent, room: number | null): void {
   const { model, look, summary } = event;
-  const offersSwitch = opensModelMenu(event);
-  const offersWorkflow = opensWorkflowBoard(event);
-  const text = document.createTextNode(`${nameOf(look)}：${summary}`);
-  if (offersSwitch) {
+  const offersRoom = room;
+  const offersSwitch = offersRoom === null && opensModelMenu(event);
+  const offersWorkflow = offersRoom === null && opensWorkflowBoard(event);
+  const text = document.createTextNode(offersRoom === null ? `${nameOf(look)}：${summary}` : `${event.project ?? NO_PROJECT_ROOM}：${nameOf(look)} 找你`);
+  const hintText = offersRoom !== null ? ROOM_HINT : offersSwitch ? SWITCH_HINT : null;
+  if (hintText !== null) {
     const hint = document.createElement('div');
     hint.className = 'hint';
-    hint.textContent = SWITCH_HINT;
+    hint.textContent = hintText;
     bannerEl.replaceChildren(text, hint);
   } else {
     bannerEl.replaceChildren(text);
   }
-  bannerEl.classList.toggle('switch', offersSwitch || offersWorkflow);
+  bannerEl.classList.toggle('switch', offersSwitch || offersWorkflow || offersRoom !== null);
   bannerEl.hidden = false;
-  world.banner = { model, summary, offersSwitch, offersWorkflow };
+  world.banner = { model, summary, offersSwitch, offersWorkflow, offersRoom };
   window.clearTimeout(bannerTimer);
-  bannerTimer = window.setTimeout(() => {
-    bannerEl.hidden = true;
-    world.banner = null;
-  }, BANNER_MS);
+  bannerTimer = window.setTimeout(hideBanner, BANNER_MS);
+}
+
+function hideBanner(): void {
+  window.clearTimeout(bannerTimer);
+  bannerEl.hidden = true;
+  world.banner = null;
 }
 
 /** Plays `src` at volume 0 in isolated mode (D7); returns whether `play()` resolved. */
@@ -241,15 +300,19 @@ async function playSound(): Promise<void> {
   }
 }
 
+/** The id of the room a call came from, when that is not the current one: its creature walks over only once the player goes there. */
+const elsewhere = (event: FindMeEvent): number | null => (event.room !== null && event.room !== currentRoom() ? event.room : null);
+
 // 「AI 找我」: the creature walks over (a finished subagent then leaves by a door) and the log window gains a row; a
-// Tier 1 call also gets the banner and the sound.
+// Tier 1 call also gets the banner and the sound. One from another room (12/10 第 11 點) only says so, on the banner.
 window.pixelApi.onFindMe((event) => {
   const { toast, ...entry } = event;
-  answerFindMe(world, office, visits, event, Date.now());
+  const room = elsewhere(event);
+  if (room === null) answerFindMe(world, office, visits, event, Date.now());
   world.notifications = countFindMe(world.notifications, event);
   log.add(entry);
   if (!toast) return;
-  showBanner(event);
+  showBanner(event, room);
   void playSound();
 });
 
@@ -276,17 +339,20 @@ const scene = new OfficeScene({
   visits,
   idle: idleSettings(window.pixelApi.isolated, window.pixelApi.idleArgs),
   names,
-  labelLayer: document.getElementById('label-layer')!,
   speechLayer: document.getElementById('speech-layer')!,
   onReady: publishTestApi,
   onUpdateBox: startUpdate,
+  onRoomKey: (index) => void goToRoom(world.rooms[index]?.id),
 });
 
-// Opus running out: a click on its banner, or on its toast (main brings the office forward first), opens the menu.
+// Opus running out: a click on its banner, or on its toast (main brings the office forward first), opens the menu. A
+// call from another room: to that room.
 bannerEl.addEventListener('click', () => {
-  if (world.banner?.offersSwitch) scene.openModelMenu();
+  if (world.banner && world.banner.offersRoom !== null) void goToRoom(world.banner.offersRoom);
+  else if (world.banner?.offersSwitch) scene.openModelMenu();
   else if (world.banner?.offersWorkflow) scene.openWorkflowBoard();
 });
+window.pixelApi.onOpenRoom((id) => void goToRoom(id));
 // The update banner sits over every window, but like the box it waits for an open one to close.
 updateEl.addEventListener('click', () => {
   if (!scene.isWindowOpen()) startUpdate();
@@ -300,10 +366,19 @@ void window.pixelApi.getSetup().then(
   () => undefined,
 );
 window.pixelApi.onOpenWorkflowBoard(() => scene.openWorkflowBoard());
-// A click on the project name switches the project: main asks for the folder and restarts there. Not while a window is
-// open, nor while an update downloads or installs, which the restart would cut short.
-hudEl.addEventListener('click', () => {
-  if (!scene.isWindowOpen() && update.phase !== 'downloading' && update.phase !== 'installing') void window.pixelApi.switchProject();
+// The tabs (12/10 第 11 點): a tab switches to its room, its 「✕」 unpins it, and 「＋」 adds a project's room. Not while a
+// window is open, which takes every click.
+tabsEl.addEventListener('click', (event) => {
+  if (scene.isWindowOpen()) return;
+  const target = event.target as HTMLElement;
+  const tab = target.closest<HTMLElement>('.tab');
+  if (target.closest('.add')) {
+    void window.pixelApi.addRoom().then((result) => result && entered(result));
+  } else if (tab && target.closest('.close')) {
+    void window.pixelApi.unpinRoom(Number(tab.dataset.room));
+  } else if (tab) {
+    void goToRoom(Number(tab.dataset.room));
+  }
 });
 
 new Phaser.Game({

@@ -7,7 +7,7 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import type { AccountId } from '../src/shared/accounts.ts';
 import { findWindowsTerminal, switchTerminalCommand } from '../src/shared/launcher.ts';
 import { linkExists, terminalPrograms } from '../src/shared/system-exe.ts';
@@ -90,6 +90,8 @@ const clickTile = (tile: Tile) => page.mouse.click((tile.x + 0.5) * TILE_SIZE * 
 const terminals = () => (existsSync(terminalLog) ? readFileSync(terminalLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { plan: { file: string; args: string[]; cwd: string }; cwd: string }) : []);
 const statusRuns = () => (existsSync(statusLog) ? readFileSync(statusLog, 'utf8').trim().split('\n') : []);
 const controllerFile = () => join(dataDir, 'electron-user-data', 'controller.json');
+/** The project's own entry in controller.json: each room keeps its own controller (12/10 第 11 點). */
+const savedController = () => (JSON.parse(readFileSync(controllerFile(), 'utf8')) as { projects: Record<string, unknown> }).projects[basename(project)];
 const rulesFile = () => join(dataDir, 'claude-rules', 'pixel-office-workflow.md');
 
 /** A Codex rollout as Codex writes them: 5 h window 10% used, weekly 70% used. */
@@ -247,7 +249,7 @@ test('12/9-4 M menu: 新增模型 opens the window; Codex switches in at its eff
     expect(plan).toEqual({ ...real, cwd: project });
     expect(cwd).toBe(project);
     expect(plan.args.at(-1)!.startsWith(`${cli} -c model_reasoning_effort=high '`)).toBe(true);
-    expect(JSON.parse(readFileSync(controllerFile(), 'utf8'))).toEqual({ controller: 'codex', codex: { effort: 'high' } });
+    expect(savedController()).toEqual({ controller: 'codex', codex: { effort: 'high' } });
     const opus = (await state()).creatures.find((c) => c.id === 'opus')!;
     expect(opus.look).toBe('codex');
     // Codex's weekly window is the tighter one: 30% left.

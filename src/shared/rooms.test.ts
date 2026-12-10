@@ -1,0 +1,252 @@
+import { describe, expect, it } from 'vitest';
+import { DEMO_HOME, preToolUse, sessionEnd, stop } from '../../fixtures/hook-payloads.ts';
+import { hookPayloadToPixelEvent } from './model-detector.ts';
+import { MAX_PINNED_ROOMS, PENDING_CALLS_KEPT, ROOM_GRACE_MS, addRoom, applyRoomEvent, buildRoomsSnapshot, createRooms, officeSeq, switchRoom, takeCalls, tidyRooms, unpinRoom, type Rooms } from './rooms.ts';
+
+const T0 = Date.parse('2026-12-10T01:00:00Z');
+const SEC = 1_000;
+const dirOf = (name: string) => `${DEMO_HOME}\\projects\\${name}`;
+const at = (name: string) => ({ name, dir: dirOf(name) });
+
+/** Every folder under DEMO_HOME is one, named as its last part. */
+const folderName = (cwd: string) => (cwd.startsWith(DEMO_HOME) ? cwd.split('\\').at(-1)! : null);
+
+/** Rooms whose machines are plain office machines; `opened` lists the names each was prepared for. */
+function office(start: string | null, pinned: string[] = []) {
+  const opened: (string | null)[] = [];
+  const rooms = createRooms({ start: start === null ? null : at(start), pinned: pinned.map(at), prepare: (_m, name) => opened.push(name), folderName });
+  return { rooms, opened };
+}
+/** `payload` from session `session` working in project `folder` (no folder: none named), at `offsetMs`. */
+function feed(rooms: Rooms, offsetMs: number, folder: string | null, payload: Record<string, unknown>, session = `s-${folder}`) {
+  const e = hookPayloadToPixelEvent({ ...payload, session_id: session, cwd: folder === null ? undefined : dirOf(folder) }, new Date(T0 + offsetMs), DEMO_HOME)!;
+  return applyRoomEvent(rooms, e);
+}
+const edit = (id: string) => preToolUse('Edit', { file_path: 'a.ts' }, id);
+const tabs = (rooms: Rooms) => buildRoomsSnapshot(rooms, T0).rooms.map((r) => `${r.name}${r.current ? '*' : ''}${r.pinned ? '📌' : ''}`);
+const idOf = (rooms: Rooms, name: string) => rooms.list.find((r) => r.name === name)!.id;
+
+describe('createRooms', () => {
+  it('opens the pinned rooms in their saved order, then the start, which is pinned and current', () => {
+    const { rooms, opened } = office('beta', ['gamma', 'alpha']);
+    expect(tabs(rooms)).toEqual(['gamma📌', 'alpha📌', 'beta*📌']);
+    expect(opened).toEqual(['gamma', 'alpha', 'beta']);
+    expect(rooms.current.dir).toBe(dirOf('beta'));
+  });
+
+  it('keeps one room for a start already pinned, in the folder the office was opened on', () => {
+    const { rooms } = office('alpha', ['alpha', 'beta']);
+    expect(tabs(rooms)).toEqual(['alpha*📌', 'beta📌']);
+    const other = createRooms({ start: { name: 'alpha', dir: 'C:\\elsewhere\\alpha' }, pinned: [at('alpha')], prepare: () => undefined, folderName });
+    expect(other.current.dir).toBe('C:\\elsewhere\\alpha');
+  });
+
+  it('with no start, opens on the first pinned room, else on a room with no name', () => {
+    expect(tabs(office(null, ['alpha', 'beta']).rooms)).toEqual(['alpha*📌', 'beta📌']);
+    expect(tabs(office(null).rooms)).toEqual(['null*']);
+  });
+
+  it(`keeps at most ${MAX_PINNED_ROOMS} pinned, leaving out the oldest saved one, never the start`, () => {
+    const names = Array.from({ length: MAX_PINNED_ROOMS }, (_, i) => `p${i + 1}`);
+    const { rooms, opened } = office('start', names);
+    expect(tabs(rooms)).toEqual([...names.slice(1).map((n) => `${n}📌`), 'start*📌']);
+    expect(opened).not.toContain('p1');
+    expect(tabs(office('p1', names).rooms)).toEqual(['p1*📌', ...names.slice(1).map((n) => `${n}📌`)]);
+  });
+});
+
+describe('applyRoomEvent', () => {
+  it("puts each project's work in its own room, and one that names no project in the current room", () => {
+    const { rooms } = office('alpha');
+    expect(feed(rooms, 0, 'beta', edit('t1')).name).toBe('beta');
+    expect(feed(rooms, SEC, null, edit('t2'), 's-none').name).toBe('alpha');
+    expect(tabs(rooms)).toEqual(['alpha*📌', 'beta']);
+    expect(rooms.list.find((r) => r.name === 'beta')!.machine.sessions.size).toBe(1);
+    expect(rooms.current.machine.sessions.size).toBe(1);
+  });
+
+  it('gives the room with no name to the first project whose work shows up, and opens rooms for the next', () => {
+    const { rooms, opened } = office(null);
+    feed(rooms, 0, 'alpha', edit('t1'));
+    feed(rooms, SEC, 'beta', edit('t2'));
+    expect(tabs(rooms)).toEqual(['alpha*', 'beta']);
+    expect(opened).toEqual([null, 'beta']);
+  });
+
+  it("learns an unpinned room's folder from its newest event, and never moves a pinned one's", () => {
+    const { rooms } = office('alpha');
+    expect(feed(rooms, 0, 'beta', edit('t1')).dir).toBe(dirOf('beta'));
+    const other = { ...edit('t2'), cwd: `${DEMO_HOME}\\elsewhere\\alpha` };
+    expect(applyRoomEvent(rooms, hookPayloadToPixelEvent({ ...other, session_id: 's-x' }, new Date(T0), DEMO_HOME)!).dir).toBe(dirOf('alpha'));
+  });
+
+  it('keeps a session in the room its first event went to, whatever folder it works in later, subagents too', () => {
+    const { rooms } = office('proj');
+    const src = (payload: Record<string, unknown>) => applyRoomEvent(rooms, hookPayloadToPixelEvent({ ...payload, session_id: 's-proj', cwd: `${dirOf('proj')}\\src` }, new Date(T0 + SEC), DEMO_HOME)!);
+    feed(rooms, 0, 'proj', edit('t1'), 's-proj');
+    expect(src(edit('t2')).name).toBe('proj');
+    expect(src(stop()).name).toBe('proj');
+    expect(src({ ...edit('t3'), agent_id: 'a-1', agent_type: 'general-purpose' }).name).toBe('proj');
+    expect(tabs(rooms)).toEqual(['proj*📌']);
+  });
+
+  it("routes a session by its project again once it has ended, and learns no folder that is not its room's name", () => {
+    const { rooms } = office('alpha');
+    feed(rooms, 0, 'beta', edit('t1'), 's-1');
+    expect(feed(rooms, SEC, 'beta', { ...edit('t2'), cwd: `${dirOf('beta')}\\src` }, 's-1').dir).toBe(dirOf('beta'));
+    feed(rooms, 2 * SEC, 'beta', sessionEnd(), 's-1');
+    expect(rooms.sessions.size).toBe(0);
+    expect(feed(rooms, 3 * SEC, 'gamma', edit('t3'), 's-1').name).toBe('gamma');
+  });
+
+  it('forgets a session once its room has closed', () => {
+    const { rooms } = office('alpha');
+    feed(rooms, 0, 'beta', edit('t1'), 's-1');
+    rooms.list[1].machine.sessions.clear();
+    rooms.list[1].machine.creatures.forEach((c) => (c.activity = null));
+    tidyRooms(rooms, T0 + ROOM_GRACE_MS);
+    expect(tabs(rooms)).toEqual(['alpha*📌']);
+    expect(rooms.sessions.size).toBe(0);
+    expect(feed(rooms, ROOM_GRACE_MS + SEC, 'gamma', edit('t2'), 's-1').name).toBe('gamma');
+  });
+});
+
+describe('takeCalls', () => {
+  it("hands on the current room's calls, and keeps another room's for the player's visit too, each naming its room", () => {
+    const { rooms } = office('alpha');
+    feed(rooms, 0, 'alpha', stop());
+    feed(rooms, SEC, 'beta', stop());
+    const calls = takeCalls(rooms, true);
+    expect(calls.map((c) => [c.reason, c.project, c.room])).toEqual([['opus_stop', 'alpha', idOf(rooms, 'alpha')], ['opus_stop', 'beta', idOf(rooms, 'beta')]]);
+    expect(rooms.current.pending).toEqual([]);
+    expect(rooms.list[1].pending.map((c) => c.project)).toEqual(['beta']);
+    expect(buildRoomsSnapshot(rooms, T0).rooms.map((r) => [r.name, r.findMe, r.attention])).toEqual([['alpha', 0, true], ['beta', 1, true]]);
+  });
+
+  it('drops every call of the startup replay', () => {
+    const { rooms } = office('alpha');
+    feed(rooms, 0, 'beta', stop());
+    expect(takeCalls(rooms, false)).toEqual([]);
+    expect(rooms.list[1].pending).toEqual([]);
+  });
+
+  it(`keeps a room's newest ${PENDING_CALLS_KEPT} calls`, () => {
+    const { rooms } = office('alpha');
+    for (let i = 0; i < PENDING_CALLS_KEPT + 5; i++) feed(rooms, i * SEC, 'beta', stop([], `s-${i}`), `s-${i}`);
+    takeCalls(rooms, true);
+    expect(rooms.list[1].pending).toHaveLength(PENDING_CALLS_KEPT);
+  });
+});
+
+describe('switchRoom', () => {
+  it('makes the room current and hands on the calls that waited there, once', () => {
+    const { rooms } = office('alpha');
+    feed(rooms, 0, 'beta', stop());
+    takeCalls(rooms, true);
+    const seq = officeSeq(rooms);
+    expect(switchRoom(rooms, idOf(rooms, 'beta'))!.map((c) => c.reason)).toEqual(['opus_stop']);
+    expect(officeSeq(rooms)).toBeGreaterThan(seq);
+    expect(tabs(rooms)).toEqual(['alpha📌', 'beta*']);
+    expect(switchRoom(rooms, idOf(rooms, 'beta'))).toEqual([]);
+    expect(switchRoom(rooms, 99)).toBeNull();
+  });
+
+  it("drops a waiting call once its creature has started new work: the player's reply in the terminal", () => {
+    const { rooms } = office('alpha');
+    feed(rooms, 0, 'beta', stop());
+    takeCalls(rooms, true);
+    feed(rooms, SEC, 'beta', edit('t1'));
+    expect(tidyRooms(rooms, T0 + SEC)).toBe(true);
+    expect(switchRoom(rooms, idOf(rooms, 'beta'))).toEqual([]);
+  });
+});
+
+describe('tidyRooms', () => {
+  it(`closes a quiet room nobody pinned ${ROOM_GRACE_MS / 60_000} minutes after its last event, never the current or a pinned one`, () => {
+    const { rooms } = office('alpha', ['gamma']);
+    feed(rooms, 0, 'beta', edit('t1'));
+    feed(rooms, SEC, 'beta', sessionEnd());
+    const seq = officeSeq(rooms);
+    expect(tidyRooms(rooms, T0 + SEC + ROOM_GRACE_MS - 1)).toBe(false);
+    expect(tidyRooms(rooms, T0 + SEC + ROOM_GRACE_MS)).toBe(true);
+    expect(tabs(rooms)).toEqual(['gamma📌', 'alpha*📌']);
+    // The office's seq never goes down when a room closes.
+    expect(officeSeq(rooms)).toBeGreaterThan(seq);
+    expect(tidyRooms(rooms, T0 + 24 * 60 * 60_000)).toBe(false);
+  });
+
+  it('keeps a room while it has a session, or a call waiting', () => {
+    const { rooms } = office('alpha');
+    feed(rooms, 0, 'beta', edit('t1'));
+    feed(rooms, SEC, 'gamma', stop());
+    feed(rooms, 2 * SEC, 'gamma', sessionEnd());
+    takeCalls(rooms, true);
+    tidyRooms(rooms, T0 + 20 * 60_000);
+    expect(tabs(rooms)).toEqual(['alpha*📌', 'beta', 'gamma']);
+  });
+});
+
+describe('addRoom and unpinRoom (「＋」 and 「✕」)', () => {
+  it("adds a project's room pinned at the end; a name already there is that room, pinned in the folder picked", () => {
+    const { rooms } = office('alpha');
+    feed(rooms, 0, 'beta', edit('t1'));
+    expect(addRoom(rooms, 'gamma', dirOf('gamma')).created).toBe(true);
+    expect(tabs(rooms)).toEqual(['alpha*📌', 'beta', 'gamma📌']);
+    expect(addRoom(rooms, 'beta', 'C:\\picked\\beta')).toMatchObject({ created: false, room: { name: 'beta', pinned: true, dir: 'C:\\picked\\beta' } });
+    expect(addRoom(rooms, 'alpha', 'C:\\picked\\alpha')).toMatchObject({ created: false, room: { dir: dirOf('alpha') } });
+    expect(tabs(rooms)).toEqual(['alpha*📌', 'beta📌', 'gamma📌']);
+  });
+
+  it(`keeps at most ${MAX_PINNED_ROOMS} pinned, unpinning the oldest that is not current`, () => {
+    const names = Array.from({ length: MAX_PINNED_ROOMS }, (_, i) => `p${i + 1}`);
+    const { rooms } = office('p1', names.slice(1));
+    addRoom(rooms, 'extra', dirOf('extra'));
+    expect(rooms.list.filter((r) => r.pinned)).toHaveLength(MAX_PINNED_ROOMS);
+    expect(rooms.list.find((r) => r.name === 'p2')!.pinned).toBe(false);
+    expect(rooms.current.name).toBe('p1');
+  });
+
+  it(`pinning a room that showed up by its work keeps it pinned past ${MAX_PINNED_ROOMS}, unpinning the oldest other`, () => {
+    const { rooms } = office('alpha');
+    feed(rooms, 0, 'busy', edit('t1'));
+    for (let i = 1; i < MAX_PINNED_ROOMS; i++) addRoom(rooms, `p${i}`, dirOf(`p${i}`));
+    switchRoom(rooms, idOf(rooms, 'alpha'));
+    addRoom(rooms, 'busy', dirOf('busy'));
+    expect(rooms.list.filter((r) => r.pinned).map((r) => r.name)).toEqual(['alpha', 'busy', ...Array.from({ length: MAX_PINNED_ROOMS - 2 }, (_, i) => `p${i + 2}`)]);
+  });
+
+  it('unpins a pinned room that is not current and has no session, closing it at once when quiet', () => {
+    const { rooms } = office('alpha', ['beta', 'gamma']);
+    feed(rooms, 0, 'gamma', edit('t1'));
+    expect(unpinRoom(rooms, idOf(rooms, 'alpha'))).toBe(false);
+    expect(unpinRoom(rooms, idOf(rooms, 'gamma'))).toBe(false);
+    expect(unpinRoom(rooms, idOf(rooms, 'beta'))).toBe(true);
+    expect(tabs(rooms)).toEqual(['gamma📌', 'alpha*📌']);
+    expect(unpinRoom(rooms, 99)).toBe(false);
+  });
+
+  it('leaves a room with a call waiting open once unpinned, until the player has been there', () => {
+    const { rooms } = office('alpha', ['beta']);
+    feed(rooms, 0, 'beta', stop());
+    feed(rooms, SEC, 'beta', sessionEnd());
+    takeCalls(rooms, true);
+    expect(unpinRoom(rooms, idOf(rooms, 'beta'))).toBe(true);
+    tidyRooms(rooms, T0 + 20 * 60_000);
+    expect(tabs(rooms)).toEqual(['beta', 'alpha*📌']);
+    switchRoom(rooms, idOf(rooms, 'beta'));
+    switchRoom(rooms, idOf(rooms, 'alpha'));
+    tidyRooms(rooms, T0 + 20 * 60_000);
+    expect(tabs(rooms)).toEqual(['alpha*📌']);
+  });
+});
+
+describe('buildRoomsSnapshot', () => {
+  it("shows the current room's creatures, and every room's tab by name only", () => {
+    const { rooms } = office('alpha');
+    feed(rooms, 0, 'beta', edit('t1'));
+    const shown = buildRoomsSnapshot(rooms, T0 + SEC);
+    expect(shown.creatures.every((c) => c.project !== 'beta')).toBe(true);
+    expect(shown.rooms[1]).toEqual({ id: idOf(rooms, 'beta'), name: 'beta', current: false, pinned: false, sessions: 1, busy: 1, findMe: 0, attention: false });
+    expect(JSON.stringify(shown)).not.toContain('projects\\\\');
+  });
+});

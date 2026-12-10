@@ -11,7 +11,7 @@
 - `launch-last` with no `--project` opens the last project from `launcher.json`, with no dialog.
 - `launch-first` with no last project asks for the folder: a cancel exits 0 with nothing started, a pick launches there and is remembered.
 - `launch-updated` (`--updated`, the installer restarting the app) opens the office on the last project and no terminal.
-- `launch-one-window` (default mode): every start takes the single-instance lock before anything else, so with the office open a double-click only brings it to the front, with no dialog and no terminal. Switch projects with a click on the project name (`multi-project.md`).
+- `launch-one-window` (default mode): every start takes the single-instance lock before anything else, so with the office open a double-click only brings it to the front, with no dialog and no terminal. Add or switch projects with the tabs at the top (`multi-project.md`).
 
 ## How to get to it (user POV)
 

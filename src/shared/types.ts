@@ -208,6 +208,13 @@ export interface ModelMenuDump {
 export type SwitchLaunchChoice = { kind: 'new' } | { kind: 'resume-picker' } | { kind: 'resume'; id: string };
 
 /**
+ * Every way main starts a controller's terminal: a switch's choice, or `interactive`, the CLI alone with no hand-off
+ * prompt (a room's 「＋」, 12/10 第 11 點 審查第 3 點), so nothing runs until the player types. Main only: the renderer
+ * never asks for it.
+ */
+export type TerminalLaunch = SwitchLaunchChoice | { kind: 'interactive' };
+
+/**
  * One conversation the second step may offer (12/8 v2), read from agy's or Claude Code's own files on this computer.
  * Only the cleaned snippet leaves the main process; the files are never copied or kept.
  */
@@ -263,7 +270,10 @@ export interface FindMeCall {
   instanceId: string;
   tier: FindMeTier;
   reason: FindMeReason;
-  /** The project folder's name only. */
+  /**
+   * The folder name of the room it was raised in, whose creature walks over (12/10 第 11 點); null: whichever room is
+   * current, as for the calls no project owns (the workflow board's, a room with no project).
+   */
   project: string | null;
   /** Plain text. */
   summary: string;
@@ -272,8 +282,15 @@ export interface FindMeCall {
 /** One `find-me.jsonl` line. Parse it with `parseFindMeLine`. */
 export type FindMeEntry = { v: 1 } & FindMeCall;
 
-/** What `office:find-me` pushes: the logged entry, and whether it was toast-worthy (Tier 1, isolated mode or not). */
-export type FindMeEvent = FindMeEntry & { toast: boolean };
+/**
+ * A call as the office hands it on (12/10 第 11 點): `room` is the id of the room it was raised in, for as long as the
+ * office runs, so the renderer never matches rooms by name; null: whichever room is current (the workflow board's).
+ * The log keeps no room id: the next run numbers its rooms anew.
+ */
+export type RoomCall = FindMeCall & { room: number | null };
+
+/** What `office:find-me` pushes: the logged entry, its room, and whether it was toast-worthy (Tier 1, isolated mode or not). */
+export type FindMeEvent = FindMeEntry & { room: number | null; toast: boolean };
 
 /** Which sound played for the last Tier 1 call: built-in default, or the user's custom file. */
 export type SoundSource = 'default' | 'custom';
@@ -356,27 +373,43 @@ export interface CreatureSnapshot {
 }
 
 /**
- * A project in the office (M4 D7): the bound one, or one an active session works in. A folder name only, never a path,
- * a cwd or anything a STATE.md says besides whether Grok is out.
+ * One room of the office (12/10 第 11 點): a project, with its own creatures and desks. A folder name only, never a
+ * path, a cwd or anything its STATE.md says.
  */
-export interface ProjectSnapshot {
-  name: string;
-  /** Active sessions working in it; the bound project may have none. */
+export interface RoomSnapshot {
+  /** Stable while the office runs: the renderer asks main to switch or unpin by it. */
+  id: number;
+  /** The folder's name; null for the room of an office opened with no project, until a project's work shows up. */
+  name: string | null;
+  current: boolean;
+  /** Kept as a tab while idle: the project the office opened for, and those added with 「＋」 (`launcher.json`). */
+  pinned: boolean;
+  /** Active sessions working in it. */
   sessions: number;
-  /** Its own STATE.md's 額度 block says Grok is out. */
-  grokExhausted: boolean;
+  /** Creatures at work in it: anything but idle. */
+  busy: number;
+  /** 「AI 找我」 calls raised while it was not the current room, still waiting for the player to come. */
+  findMe: number;
+  /** Its tab shows 「!」: a call waits, or someone in it waits on the player (a permission, a finished turn). */
+  attention: boolean;
 }
 
 export interface OfficeSnapshot {
-  /** Grows with every change. */
+  /** Grows with every change in any room. */
   seq: number;
   generatedAtMs: number;
-  /** While agy is the controller, Opus's quota comes from the agy group its model runs on: Claude, or Gemini for Neon and Carbon. */
+  /** The current room's controller. While agy is it, Opus's quota comes from the agy group its model runs on: Claude, or Gemini for Neon and Carbon. */
   controller: ControllerId;
-  /** The five fixed creatures first, then one per live subagent. */
+  /** The current room's: the five fixed creatures first, then one per live subagent. */
   creatures: CreatureSnapshot[];
-  /** The bound project first (when the office was opened for one), then each active session's, once per name. */
-  projects: ProjectSnapshot[];
+  /** Every room, in tab order; exactly one is current. */
+  rooms: RoomSnapshot[];
+}
+
+/** What a room switch hands the renderer: the new room's snapshot, and the calls that waited for the player there. */
+export interface RoomSwitch {
+  snapshot: OfficeSnapshot;
+  calls: RoomCall[];
 }
 
 // ---- `window.__pixelOffice.state()` and `--dump-state` ----
@@ -447,6 +480,8 @@ export interface BannerDump {
   offersSwitch: boolean;
   /** A temporary workflow ran out: the banner takes a click, which opens the workflow board (M8 D6). */
   offersWorkflow: boolean;
+  /** A call from another room: the banner takes a click, which switches to that room, by its id (12/10 第 11 點); null otherwise. */
+  offersRoom: number | null;
 }
 
 export interface LogViewDump {
@@ -510,8 +545,10 @@ export interface OfficeStateDump {
   subagentList: SubagentListDump | null;
   /** The line under each fixed desk: the workflow roles it covers (12/9 第 3 點); empty for none. */
   deskLabels: Readonly<Record<ModelId, string>>;
-  /** What the HUD lists (M4 D7): the bound project first, then each active session's, once per name. */
-  projects: ProjectSnapshot[];
+  /** The tabs at the top (12/10 第 11 點), in their order; every other field is the current room's. */
+  rooms: RoomSnapshot[];
+  /** The current room's folder name; null for the room of an office opened with no project. */
+  currentRoom: string | null;
   /** How long a creature has nothing to do before it dozes or heads for the pantry; null: never (isolated by default). */
   idleThresholdMs: number | null;
   popup: PopupDump | null;

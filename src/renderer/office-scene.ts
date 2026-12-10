@@ -20,7 +20,7 @@ import { parseManifest } from '../shared/manifest.ts';
 import { hasModifier, isConfirm, opensMenu, type KeyInput, type ModelSwitchMenu } from './model-switch-menu.ts';
 import type { SetupWindow } from './setup-window.ts';
 import { opensSubagentList, type SubagentList } from './subagent-list.ts';
-import { creatureBadge, projectLabel } from './visuals.ts';
+import { creatureBadge } from './visuals.ts';
 import { opensBoard, type WorkflowBoard } from './workflow-board.ts';
 
 const TILE_CHARS = Object.keys(TILES);
@@ -167,14 +167,14 @@ export interface OfficeSceneParts {
   idle: IdleSettings;
   /** Sprite key to character name: the scene fills it from the manifest. */
   names: Map<string, string>;
-  /** Where the creatures' project tags go, over the canvas and under the speech bubbles. */
-  labelLayer: HTMLElement;
   /** Where the creatures' speech bubbles go, over the canvas. */
   speechLayer: HTMLElement;
   /** Runs once the office is drawn and listens for keys. */
   onReady: () => void;
   /** A click on the update box, or Enter or Space next to it, while it stands. */
   onUpdateBox: () => void;
+  /** A number key 1 to 9 with no window open (12/10 第 11 點): the room of that tab, counted from 0. */
+  onRoomKey: (index: number) => void;
 }
 
 export class OfficeScene extends Phaser.Scene {
@@ -182,6 +182,7 @@ export class OfficeScene extends Phaser.Scene {
   private readonly world: World;
   private readonly onReady: () => void;
   private readonly onUpdateBox: () => void;
+  private readonly onRoomKey: (index: number) => void;
   private readonly popup: InspectPopup;
   private readonly menu: ModelSwitchMenu;
   private readonly log: FindMeLogView;
@@ -197,8 +198,9 @@ export class OfficeScene extends Phaser.Scene {
   private readonly idle: IdleSettings;
   private readonly rng: () => number;
   private readonly names: Map<string, string>;
-  private readonly labelLayer: HTMLElement;
   private readonly speechLayer: HTMLElement;
+  /** The room whose creatures are drawn: when the world's changes, they are all drawn again where it has them. */
+  private roomShown: number | null = null;
   /** Each creature's activity on the last frame, to see new work begin (D5: new work calls a visitor back). */
   private readonly activity = new Map<CreatureKey, SeenActivity>();
   /** One per `world.creatures` entry: a subagent's comes and goes with it. */
@@ -217,7 +219,7 @@ export class OfficeScene extends Phaser.Scene {
    */
   private readonly seenKeys = new WeakSet<KeyboardEvent>();
 
-  constructor({ office, world, popup, menu, log, subagents, overflowLabel, deskLabels, cabinet, board, setup, accounts, visits, idle, names, labelLayer, speechLayer, onReady, onUpdateBox }: OfficeSceneParts) {
+  constructor({ office, world, popup, menu, log, subagents, overflowLabel, deskLabels, cabinet, board, setup, accounts, visits, idle, names, speechLayer, onReady, onUpdateBox, onRoomKey }: OfficeSceneParts) {
     super('office');
     this.office = office;
     this.world = world;
@@ -236,10 +238,10 @@ export class OfficeScene extends Phaser.Scene {
     this.idle = idle;
     this.rng = idleRng(idle);
     this.names = names;
-    this.labelLayer = labelLayer;
     this.speechLayer = speechLayer;
     this.onReady = onReady;
     this.onUpdateBox = onUpdateBox;
+    this.onRoomKey = onRoomKey;
   }
 
   preload(): void {
@@ -284,6 +286,7 @@ export class OfficeScene extends Phaser.Scene {
       if (opensAccounts(event, !player.moving && isAdjacentToConsole(this.office, player.tile))) return this.openWindow(this.accounts);
       if (opensSubagentList(event, !player.moving && this.overflow() > 0 && isByDoor(this.office, player.tile))) return this.openWindow(this.subagents);
       if (isConfirm(event) && !event.repeat && !hasModifier(event) && !player.moving && this.updateBoxStands() && isByUpdateBox(this.office, player.tile)) return this.onUpdateBox();
+      if (/^[1-9]$/.test(event.key) && !event.repeat && !hasModifier(event)) return this.onRoomKey(Number(event.key) - 1);
       const facing = KEY_FACING[event.key];
       // Ctrl/Alt/Win + arrow belong to the OS (window snapping, etc.), and their keyup may never reach us.
       if (!facing || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
@@ -317,6 +320,7 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   update(_time: number, delta: number): void {
+    if (this.world.room !== this.roomShown) this.showRoom();
     const stands = this.updateBoxStands();
     this.updateBox.setVisible(stands);
     this.updateGlow.setVisible(stands);
@@ -332,6 +336,26 @@ export class OfficeScene extends Phaser.Scene {
       return;
     }
     this.walkOn();
+  }
+
+  /**
+   * Another room (12/10 第 11 點): every creature is drawn anew where the world has it, with nothing kept of the last
+   * room's, and the player stands still on the tile `enterRoom` left it on, a step under way cut short.
+   */
+  private showRoom(): void {
+    const first = this.roomShown === null;
+    this.roomShown = this.world.room;
+    if (first) return;
+    for (const overlay of this.overlays.values()) overlay.destroy();
+    this.overlays.clear();
+    this.activity.clear();
+    this.dropInput();
+    this.tweens.killTweensOf(this.player);
+    const player = this.world.player;
+    Object.assign(player, { moving: false, walkMs: 0 });
+    const { x, y } = tileToPixel(player.tile);
+    this.player.setPosition(x, y).setDepth(y);
+    showFrame(this.player, player.facing, 0);
   }
 
   /** Live subagents not drawn: every guest seat and waiting tile is taken. */
@@ -501,13 +525,13 @@ export class OfficeScene extends Phaser.Scene {
       this.activity.delete(key);
     }
     for (const c of this.world.creatures) {
-      if (!this.overlays.has(c.key)) this.overlays.set(c.key, new CreatureOverlay(this, this.addActor(spriteKey(shownLook(c)), c.tile, c.facing), c.tile, this.labelLayer, this.speechLayer));
+      if (!this.overlays.has(c.key)) this.overlays.set(c.key, new CreatureOverlay(this, this.addActor(spriteKey(shownLook(c)), c.tile, c.facing), c.tile, this.speechLayer));
     }
   }
 
   /** Draws what the world says, and opens the inspect card next to a busy creature unless a window is open. */
   private showStatus(delta: number): void {
-    for (const c of this.world.creatures) this.overlays.get(c.key)!.sync(c, creatureBadge(c.id, this.world.controller), projectLabel(c, this.world.projects), delta);
+    for (const c of this.world.creatures) this.overlays.get(c.key)!.sync(c, creatureBadge(c.id, this.world.controller), delta);
     const popup = this.openOne() ? null : inspectPopup(this.office, this.world, Date.now());
     // The dump and the card change in the same frame, so a test never sees one without the other.
     this.world.popup = popup;

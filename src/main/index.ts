@@ -1,8 +1,8 @@
 import { app, BrowserWindow, dialog, ipcMain, Notification } from 'electron';
 import { spawn } from 'node:child_process';
-import { appendFileSync, readdirSync, readFileSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { cabinetSpec } from '../shared/cabinet.ts';
 import { recordHookFromStdin } from '../hook/record-hook.ts';
 import { appUserModelId, defaultUserDataDir, displayPath, resolveDataPaths } from '../shared/data-paths.ts';
@@ -11,19 +11,20 @@ import { idleArgs } from '../shared/idle-settings.ts';
 import { redactHome } from '../shared/redact.ts';
 import { checkDataDir, formatDoctor, runDoctor, type FsReader } from '../shared/doctor.ts';
 import { ACCOUNTS, controllerOfAccount, defaultAgyModel, isAccountAction, isAccountId, pickDefaultController, refusedProgramText, type AccountStatus } from '../shared/accounts.ts';
-import { accountLaunchPlan, launchTarget, loadLastProject, relaunchArgs, sameFolder, saveLastProject, switchLaunchPlan, writeTextAtomic, type SpawnPlan } from '../shared/launcher.ts';
+import { accountLaunchPlan, launchTarget, loadLauncher, saveLauncher, switchLaunchPlan, writeTextAtomic, type SpawnPlan } from '../shared/launcher.ts';
+import { MAX_PINNED_ROOMS } from '../shared/rooms.ts';
 import { startMode } from '../shared/start-mode.ts';
 import type { SetupResult } from '../shared/setup.ts';
 import { STATUSLINE_SCRIPT } from '../shared/statusline.ts';
 import { linkExists } from '../shared/system-exe.ts';
-import type { ClaudeLaunch, CodexLaunch, ControllerId, FindMeEntry, OfficeStateDump, SwitchLaunchChoice, UpdateState } from '../shared/types.ts';
+import type { ClaudeLaunch, CodexLaunch, ControllerId, FindMeEvent, OfficeSnapshot, OfficeStateDump, RoomSwitch, SwitchLaunchChoice, UpdateState } from '../shared/types.ts';
 import { parseManifest } from '../shared/manifest.ts';
 import { createAccountsService, type AccountsService } from './services/accounts-service.ts';
 import { createAgyConversationsService } from './services/agy-conversations-service.ts';
 import { createClaudeConversationsService } from './services/claude-conversations-service.ts';
 import { createAgyModelsService, type AgyModelsService } from './services/agy-models-service.ts';
 import { listCabinet, readCabinetItem } from './services/cabinet-reader.ts';
-import { loadController, saveController } from './services/controller-store.ts';
+import { controllerFor, loadControllers, ownController, saveControllers, withController, type SavedControllers } from './services/controller-store.ts';
 import { createCustomSoundReader, type CustomSoundReader } from './services/custom-sound.ts';
 import { createModelSwitch, type ModelSwitch } from './services/model-switch-service.ts';
 import { createSetupService, type SetupService, type SetupTarget } from './services/setup-service.ts';
@@ -115,15 +116,15 @@ const USER_DATA = app.getPath('userData');
 const dataPaths = (projectDir: string | undefined) => resolveDataPaths({ dataDir, homeDir: HOME, userDataDir: USER_DATA, projectDir });
 
 let mainWindow: BrowserWindow | null = null;
-/** The project the office is bound to, which a click on its name swaps. */
-let officeProject: string | undefined;
 let store: OfficeStore | undefined;
+/** `controller.json` as last read or written: each room's controller (12/10 第 11 點). */
+let controllers: SavedControllers = { found: false, fallback: { controller: 'claude', claude: null, codex: null }, projects: {} };
 let modelSwitch: ModelSwitch | undefined;
 let notifier: Notifier | undefined;
 let customSound: CustomSoundReader | undefined;
 let updates: UpdateService | undefined;
 let workflow: WorkflowService | undefined;
-/** The project the cabinet lists, from the same source as the model switch's `knownProject`. */
+/** The project the cabinet lists: the current room's, as the model switch's `knownProject`. */
 let cabinetProject: () => string | undefined = () => projectArg;
 
 /** Toasts name the creature as the inspect card does, from the sprite manifest; the model id when it cannot be read. */
@@ -137,11 +138,14 @@ const CREATURE_NAMES: ReadonlyMap<string, string> = (() => {
 /** Shown toasts, held so Windows keeps their click handler alive; the oldest are let go. */
 const liveToasts: Notification[] = [];
 
-/** A silent Tier 1 toast (D6); a click brings the office to the front, and opens the model menu for Opus running out (M5). Never called in isolated mode. */
-function showToast(entry: FindMeEntry): void {
+/**
+ * A silent Tier 1 toast (D6); a click brings the office to the front, and switches to the call's room when it came from
+ * another (12/10 第 11 點), or opens the model menu for Opus running out (M5). Never called in isolated mode.
+ */
+function showToast(event: FindMeEvent): void {
   if (!Notification.isSupported()) return;
-  const toast = new Notification({ ...findMeToast(entry, CREATURE_NAMES), silent: true });
-  toast.on('click', () => onToastClick(entry, mainWindow));
+  const toast = new Notification({ ...findMeToast(event, CREATURE_NAMES), silent: true });
+  toast.on('click', () => onToastClick(event, mainWindow, store?.currentRoom().id ?? null));
   liveToasts.push(toast);
   if (liveToasts.length > 10) liveToasts.shift();
   toast.show();
@@ -184,7 +188,7 @@ async function showDefaultController(controllerFile: string, office: OfficeStore
     (id) => accounts().checkOne(id),
     async (id) => controllerOfAccount(id, id === 'agy' ? defaultAgyModel((await agyModels.load()).all.map((m) => m.id)) : null),
   );
-  if (controller !== null && controller !== 'claude' && !loadController(controllerFile).found && office.snapshot().controller === 'claude') office.setController(controller, null);
+  if (controller !== null && controller !== 'claude' && !loadControllers(controllerFile).found && office.snapshot().controller === 'claude') office.setController(controller, null);
 }
 
 let setupService: SetupService | undefined;
@@ -199,15 +203,18 @@ function setup(): SetupService {
 const userDataFile = (name: string) => join(app.getPath('userData'), name);
 
 /**
- * Starts the one office store for `projectDir`, pushing each snapshot to every window; stops it before quitting.
- * The saved controller is in place before the first snapshot. The model switch opens its terminals in `projectDir`.
+ * Starts the one office store on `projectDir` (else the room the office was on last), with the rooms pinned in
+ * `launcher.json`, pushing each snapshot to every window; stops it before quitting. Each room's saved controller is in
+ * place before the first snapshot. The model switch, the cabinet and new terminals work in the current room's folder.
  * With `notify` false (`--dump-state`, which only reads), no creature comes to find the player: nothing is logged and
  * no toast shows, even when a live event arrives while the dump waits for the page.
  */
 function startStore(projectDir: string | undefined, { notify }: { notify: boolean }): OfficeStore {
-  const paths = dataPaths(projectDir);
+  const launcherFile = userDataFile('launcher.json');
+  const start = projectDir ?? lastFolder(launcherFile);
+  const paths = dataPaths(start);
   const controllerFile = userDataFile('controller.json');
-  const saved = loadController(controllerFile);
+  controllers = loadControllers(controllerFile);
   const findMe = createNotifier({
     logPath: paths.findMeLog,
     homeDir: HOME,
@@ -227,10 +234,13 @@ function startStore(projectDir: string | undefined, { notify }: { notify: boolea
   const office = startOfficeStore({
     paths,
     homeDir: HOME,
-    projectDir,
-    controller: saved.controller,
-    claude: saved.claude,
-    onSnapshot: (snapshot) => broadcast('office:snapshot', snapshot),
+    projectDir: start,
+    pinned: loadLauncher(launcherFile).projects.filter(isFolder),
+    controllerOf: (name) => controllerFor(controllers, name),
+    onSnapshot: (snapshot) => {
+      broadcast('office:snapshot', snapshot);
+      showRoomTitle(snapshot);
+    },
     onCalls: notify ? (calls) => findMe.notify(calls) : undefined,
     onError: (error) => warn(`office data: ${(error as Error).message}`),
   });
@@ -238,25 +248,27 @@ function startStore(projectDir: string | undefined, { notify }: { notify: boolea
   app.once('before-quit', () => office.close());
   const agyModels = createAgyModelsService({ mode: paths.mode, cachePath: paths.agyModels });
   void agyModels.load(); // warm, so the first menu opens without waiting on agy
-  const launcherFile = userDataFile('launcher.json');
-  const knownProject = () => projectDir ?? lastFolder(launcherFile);
-  cabinetProject = knownProject;
+  const currentProject = () => roomFolder(office.currentRoom());
+  cabinetProject = currentProject;
   modelSwitch = createModelSwitch({
     agyModels,
     // Read on every menu, never cached: a conversation from a minute ago must show.
     agyConversations: createAgyConversationsService({ agyDir: paths.agyDataDir, homeDir: HOME }),
     claudeConversations: createClaudeConversationsService({ projectsDir: paths.claudeProjectsDir, homeDir: HOME }),
-    isDirectory: (path) => diskReader.stat(path)?.isDirectory === true,
-    knownProject,
+    isDirectory: isFolder,
+    knownProject: currentProject,
     // Isolated runs never open a dialog: it would block a test.
-    pickProject: dataDir ? undefined : () => pickProject(launcherFile),
+    pickProject: dataDir ? undefined : () => pickProject(office),
     openTerminal: (controller: ControllerId, dir: string, launch: SwitchLaunchChoice, claude: ClaudeLaunch | null, codex: CodexLaunch | null) =>
       spawnTerminal(switchLaunchPlan({ projectDir: dir, controller, launch, claude, codex, env: process.env, execPath: process.execPath, exists: linkExists })),
-    savedClaude: saved.claude,
-    savedCodex: saved.codex,
+    saved: () => controllerFor(controllers, office.currentRoom().name),
     codexAccount: () => accounts().known('codex'),
     checkCodex: () => accounts().checkOne('codex'),
-    persist: (next) => saveController(controllerFile, next),
+    persist: (next) => {
+      const updated = withController(controllers, office.currentRoom().name, next);
+      saveControllers(controllerFile, updated);
+      controllers = updated;
+    },
     store: { snapshot: () => office.snapshot(), setController: (controller, claude) => office.setController(controller, claude) },
   });
   // The workflow board (M8): the only writer of workflow.json and the rules file. `--dump-state` only reads.
@@ -268,21 +280,38 @@ function startStore(projectDir: string | undefined, { notify }: { notify: boolea
     quotaInputs: () => office.quotaInputs(),
     controller: () => office.snapshot().controller,
     codexAccount: () => accounts().known('codex'),
-    notify: notify ? (calls) => findMe.notify(calls) : undefined,
+    // The board's calls belong to no room: whichever is current shows them.
+    notify: notify ? (calls) => findMe.notify(calls.map((call) => ({ ...call, room: null }))) : undefined,
     onStatus: (status) => broadcast('office:workflow', status),
     onError: (error) => warn(`workflow: ${(error as Error).message}`),
   });
   workflow = board;
   app.once('before-quit', () => board.close());
   // `--dump-state` reports what is saved, and runs no status command.
-  if (notify && !saved.found) void office.initialLoad().then(() => showDefaultController(controllerFile, office, agyModels)).catch((error: unknown) => warn(`default controller: ${(error as Error).message}`));
+  if (notify && !controllers.found) void office.initialLoad().then(() => showDefaultController(controllerFile, office, agyModels)).catch((error: unknown) => warn(`default controller: ${(error as Error).message}`));
   return office;
 }
 
-/** The last project, while it is still a folder. */
+const isFolder = (path: string) => diskReader.stat(path)?.isDirectory === true;
+
+/** The last room's folder, while it is still a folder. */
 function lastFolder(launcherFile: string): string | undefined {
-  const last = loadLastProject(launcherFile);
-  return last !== undefined && diskReader.stat(last)?.isDirectory ? last : undefined;
+  const last = loadLauncher(launcherFile).lastProject;
+  return last !== undefined && isFolder(last) ? last : undefined;
+}
+
+/**
+ * A room's folder, while it is one. One that only an event named (its cwd) is inside the data dir in an isolated run
+ * (the office store's rule); a pinned one came from the test itself.
+ */
+const roomFolder = ({ dir }: { dir: string | null }): string | undefined => (dir !== null && isFolder(dir) ? dir : undefined);
+
+/** The window's title names the current room's project (12/10 第 11 點). */
+const titleOf = (name: string | null) => (name === null ? 'Pixel Office' : `Pixel Office: ${name}`);
+
+function showRoomTitle(snapshot: OfficeSnapshot): void {
+  const title = titleOf(snapshot.rooms.find((r) => r.current)?.name ?? null);
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.getTitle() !== title) mainWindow.setTitle(title);
 }
 
 /**
@@ -302,16 +331,38 @@ async function pickFolder(title: string, defaultPath: string | undefined): Promi
   return picked.canceled ? undefined : picked.filePaths[0];
 }
 
-/** Asks for the folder a new terminal opens in, and remembers it as the last project. */
-async function pickProject(launcherFile: string): Promise<string | undefined> {
-  const dir = await pickFolder('選擇新終端機要開啟的專案資料夾', loadLastProject(launcherFile));
-  if (dir !== undefined) rememberProject(launcherFile, dir);
+/**
+ * The model switch's folder, when the current room has none: the picked folder's room becomes current and pinned, as
+ * 「＋」 makes it, before the terminal opens there, so the controller is saved for it. Undefined on a cancel.
+ */
+async function pickProject(office: OfficeStore): Promise<string | undefined> {
+  const picked = await pickFolder('選擇新終端機要開啟的專案資料夾', loadLauncher(userDataFile('launcher.json')).lastProject);
+  const dir = picked === undefined ? undefined : resolve(picked);
+  if (dir === undefined || !isFolder(dir) || office.addRoom(dir) === null) return undefined;
+  rememberRooms(office);
   return dir;
 }
 
+/** Remembers `dir` as the room a double-click opens, pinned, keeping the other pinned rooms. */
 function rememberProject(launcherFile: string, dir: string): void {
+  const { projects } = loadLauncher(launcherFile);
+  saveLauncherOrWarn(launcherFile, { lastProject: dir, projects: projects.includes(dir) ? projects : [...projects, dir].slice(-MAX_PINNED_ROOMS) });
+}
+
+/**
+ * Remembers the rooms as they are now: the pinned ones, and the current one's folder for the next double-click when
+ * it is pinned (a room that only showed up by its work is not one to open on).
+ */
+function rememberRooms(office: OfficeStore): void {
+  if (MODE === 'dump-state') return;
+  const launcherFile = userDataFile('launcher.json');
+  const current = office.currentRoom();
+  saveLauncherOrWarn(launcherFile, { lastProject: (current.pinned ? roomFolder(current) : undefined) ?? loadLauncher(launcherFile).lastProject, projects: office.pinnedDirs() });
+}
+
+function saveLauncherOrWarn(launcherFile: string, config: Parameters<typeof saveLauncher>[1]): void {
   try {
-    saveLastProject(launcherFile, dir);
+    saveLauncher(launcherFile, config);
   } catch (error) {
     warn(`could not remember the project: ${(error as Error).message}`);
   }
@@ -324,9 +375,9 @@ function requireSwitch(): ModelSwitch {
 
 // The renderer asks once at startup, then follows 'office:snapshot' pushes.
 ipcMain.handle('office:get-snapshot', async () => {
-  if (!store) throw new Error('the office store has not started');
-  await store.initialLoad();
-  return store.snapshot();
+  const office = requireStore();
+  await office.initialLoad();
+  return office.snapshot();
 });
 
 // The menu (U3) asks for its rows, then for a controller's conversations (12/8), then for one controller id and a
@@ -393,43 +444,62 @@ const currentCabinet = () => cabinetSpec({ dataDir, homeDir: HOME, projectDir: c
 ipcMain.handle('cabinet:list', () => listCabinet(currentCabinet(), HOME));
 ipcMain.handle('cabinet:read', (_event, id: unknown) => readCabinetItem(currentCabinet(), HOME, id));
 
-/** An update downloading or installing, which a restart would cut short. */
-const updating = () => {
-  const phase = updates?.state().phase;
-  return phase === 'downloading' || phase === 'installing';
-};
+function requireStore(): OfficeStore {
+  if (!store) throw new Error('the office store has not started');
+  return store;
+}
+
+// The tabs at the top (12/10 第 11 點): the renderer names a room only by the id its snapshot gave, and never a folder.
+ipcMain.handle('room:switch', (_event, id: unknown): RoomSwitch | null => {
+  const office = requireStore();
+  const calls = typeof id === 'number' ? office.switchRoom(id) : null;
+  if (calls === null) return null;
+  rememberRooms(office);
+  return { snapshot: office.snapshot(), calls };
+});
+ipcMain.handle('room:unpin', (_event, id: unknown): boolean => {
+  const office = requireStore();
+  const unpinned = typeof id === 'number' && office.unpinRoom(id);
+  if (unpinned) rememberRooms(office);
+  return unpinned;
+});
 
 /**
- * A click on the project name: asks for a folder (the current one first), remembers it, and restarts the app there,
- * which opens Claude Code in it and the office for it. A cancel, the same folder, a click while one is being asked, or
- * an update downloading or installing (checked here too, not only by the renderer) change nothing. An isolated run
- * appends the restart's arguments to `<dataDir>/relaunches.jsonl` and keeps running.
+ * 「＋」: asks for a folder. Its project's room is pinned and switched to; a new one also gets a new terminal in it
+ * (`openRoomTerminal`). A cancel, a folder that is not one, or a click while one is being asked change nothing (null).
  */
-let switchingProject = false;
-ipcMain.handle('project:switch', async (): Promise<boolean> => {
-  if (switchingProject || updating()) return false;
-  switchingProject = true;
+let addingRoom = false;
+ipcMain.handle('room:add', async (): Promise<RoomSwitch | null> => {
+  const office = requireStore();
+  if (addingRoom) return null;
+  addingRoom = true;
   try {
-    const launcherFile = userDataFile('launcher.json');
-    const picked = await pickFolder('選擇要換到的專案資料夾', officeProject ?? loadLastProject(launcherFile));
-    if (picked === undefined || updating()) return false;
-    const dir = resolve(picked);
-    if (sameFolder(dir, officeProject, process.platform) || !diskReader.stat(dir)?.isDirectory) return false;
-    rememberProject(launcherFile, dir);
-    const args = relaunchArgs(process.argv.slice(1), dir);
-    if (dataDir) {
-      appendFileSync(join(dataDir, 'relaunches.jsonl'), `${JSON.stringify(args)}\n`);
-      return true;
-    }
-    // Let go of the lock first, or the new start could find this one still holding it and quit.
-    app.releaseSingleInstanceLock();
-    app.relaunch({ args });
-    app.quit();
-    return true;
+    const picked = await pickFolder('選擇要加進辦公室的專案資料夾', roomFolder(office.currentRoom()));
+    const dir = picked === undefined ? undefined : resolve(picked);
+    const added = dir !== undefined && isFolder(dir) ? office.addRoom(dir) : null;
+    if (dir === undefined || added === null) return null;
+    rememberRooms(office);
+    if (added.created) await openRoomTerminal(dir, office.currentRoom().name);
+    return { snapshot: office.snapshot(), calls: added.calls };
   } finally {
-    switchingProject = false;
+    addingRoom = false;
   }
 });
+
+/**
+ * A new room's terminal (審查第 3 點): never an autonomous run, so the CLI starts alone with no hand-off prompt. A
+ * project with its own saved controller gets that one, once it passes the checks a switch makes; any other gets plain
+ * Claude Code, as a double-click opens it. Nothing is saved. A failure only warns.
+ */
+async function openRoomTerminal(dir: string, name: string | null): Promise<void> {
+  const own = name === null ? null : ownController(controllers, name);
+  const { controller, claude, codex } = own !== null && (await requireSwitch().mayStart(own.controller)) ? own : { controller: 'claude' as const, claude: null, codex: null };
+  try {
+    await spawnTerminal(switchLaunchPlan({ projectDir: dir, controller, launch: { kind: 'interactive' }, claude: controller === 'claude' ? claude : null, codex: controller === 'codex' ? codex : null, env: process.env, execPath: process.execPath, exists: linkExists }));
+  } catch (error) {
+    warn(`could not open the terminal: ${(error as Error).message}`);
+  }
+}
 
 // A new version (auto-update): the renderer asks once, then follows 'office:update' pushes; a click or Enter starts it.
 ipcMain.handle('update:get', (): UpdateState => updates?.state() ?? { phase: 'none' });
@@ -440,7 +510,7 @@ ipcMain.on('window-focus-get', (event) => {
   event.returnValue = BrowserWindow.fromWebContents(event.sender)?.isFocused() ?? false;
 });
 
-function createWindow(show: boolean, projectDir?: string): BrowserWindow {
+function createWindow(show: boolean, title: string): BrowserWindow {
   const window = new BrowserWindow({
     show,
     width: 960,
@@ -448,8 +518,7 @@ function createWindow(show: boolean, projectDir?: string): BrowserWindow {
     useContentSize: true,
     resizable: false,
     autoHideMenuBar: true,
-    // A drive root (C:\) has an empty basename, so it is shown whole.
-    title: projectDir ? `Pixel Office: ${basename(projectDir) || projectDir}` : 'Pixel Office',
+    title,
     backgroundColor: '#1d1b26',
     webPreferences: {
       preload: join(APP_ROOT, 'dist-electron', 'preload', 'index.cjs'),
@@ -464,7 +533,7 @@ function createWindow(show: boolean, projectDir?: string): BrowserWindow {
   // The office is the only page this window shows: no popups, no drag-and-drop or link navigation.
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
-  window.on('page-title-updated', (event) => event.preventDefault()); // the title names the project, not the page
+  window.on('page-title-updated', (event) => event.preventDefault()); // the title names the room's project, not the page
   const sendFocus = () => {
     if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('window-focus', window.isFocused());
   };
@@ -477,8 +546,9 @@ function createWindow(show: boolean, projectDir?: string): BrowserWindow {
 
 /** Boots the office in a hidden window and prints its state once the test API is published. */
 async function dumpState(): Promise<void> {
-  const loading = startStore(projectArg, { notify: false }).initialLoad();
-  const window = createWindow(false);
+  const started = startStore(projectArg, { notify: false });
+  const loading = started.initialLoad();
+  const window = createWindow(false, titleOf(started.currentRoom().name));
   // A missing or broken dist/ fails now, not after the full timeout.
   window.webContents.once('did-fail-load', (_event, _code, description) => die(`the office page failed to load: ${description}`, 1));
   await loading;
@@ -508,13 +578,12 @@ async function startUpdates(): Promise<void> {
   }
 }
 
-/** Opens the office for `projectDir`. The start already holds the one-window lock. */
+/** Opens the office on `projectDir`'s room. The start already holds the one-window lock. */
 function openOffice(projectDir: string | undefined): void {
-  officeProject = projectDir;
   app.on('window-all-closed', () => app.quit());
   void app.whenReady().then(() => {
-    startStore(projectDir, { notify: true });
-    mainWindow = createWindow(true, projectDir);
+    const office = startStore(projectDir, { notify: true });
+    mainWindow = createWindow(true, titleOf(office.currentRoom().name));
     mainWindow.on('closed', () => (mainWindow = null));
     void startUpdates();
   });
@@ -568,7 +637,7 @@ async function launch(): Promise<void> {
   const dir = target.ask ? await pickFolder('選擇要用 Claude Code 開啟的專案資料夾', undefined) : target.dir;
   if (target.ask && dir === undefined) return app.exit(0);
   if (dir !== undefined) {
-    if (!diskReader.stat(dir)?.isDirectory) die(`--launch: not a folder: ${displayPath(dir, HOME)}`, 2);
+    if (!isFolder(dir)) die(`--launch: not a folder: ${displayPath(dir, HOME)}`, 2);
     rememberProject(configFile, dir);
     // A failed terminal only warns: the office is still useful.
     if (target.terminal) await spawnTerminal(switchLaunchPlan({ projectDir: dir, controller: 'claude', env: process.env, execPath: process.execPath, exists: linkExists }));

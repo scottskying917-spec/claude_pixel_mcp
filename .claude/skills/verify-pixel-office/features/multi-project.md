@@ -1,22 +1,24 @@
-# Several projects
+# Several projects: one room each
 
-Sessions from several projects share one office (M4 D7). A HUD on the top wall lists them, `專案：alpha · beta`, the project the office was opened for first. While two or more projects have a session, each busy creature carries a short tag of its project right of its head. Each card shows its own project. Grok reads the 額度 block of every watched project's `.ai/STATE.md`, so one project saying Grok is out turns Grok red. Only folder names show: never a path, a cwd, or any other text of a STATE.md. The file cabinet and the model menu stay on the bound project.
+One room per project (12/10 第 11 點): every project's work lands in its own room, with its own Koru, subagents and Grok colour, and the office shows one room at a time. Tabs on the top wall (`#room-tabs`) list the rooms by folder name, the current one lit; a click on a tab or a number key 1–9 switches rooms (not while a window is open). The player stays on the same tile, or moves to the nearest free one when a creature sits there in the new room, and the window's title becomes `Pixel Office: <name>`. Only folder names show: never a path, a cwd, or any other text of a STATE.md.
 
-## Sub-features
+## Behaviours
 
-- `projects-hud`: `#project-hud` reads `專案：<names>` in `state().projects` order: the bound project first, even with no session, then each active session's project. It never takes the focus.
-- `projects-switch`: a click on `#project-hud` (pointer cursor, its border lights on hover, title `點這裡換專案資料夾`) asks for a folder, the bound one first, remembers it in `launcher.json`, and restarts the app with `--launch --project <folder>`: Claude Code opens there and the office is bound to it. A cancel, the same folder, a click while the menu, the log or the cabinet is open, or one while an update downloads or installs change nothing. In isolated mode the dialog reads `<dataDir>/pick-folder.txt` (no file: a cancel) and the restart appends its arguments to `<dataDir>/relaunches.jsonl` instead of quitting; `e2e/m7-project-switch.spec.ts` covers it.
-- `projects-tags`: with two or more projects active, each busy creature with a project shows `#label-layer .project-label`, beside its head and below the top of the head. One project, or idle creatures: no tags.
-- `projects-card`: each card shows `專案：<its project>`.
-- `projects-grok`: Grok turns red when any watched project's STATE.md 額度 block says Grok is out; `projects[].grokExhausted` marks which one.
-- `projects-end`: a `SessionEnd` drops its project from the HUD (a session also ends 30 minutes after its last event), and the tags go once one project is left.
-- `projects-no-leak`: neither the dump nor the page text holds a path of the run or STATE.md free text.
-- `projects-hud-clear`: the HUD covers none of the inspect card, the log window and the model menu, which are drawn over it.
-- `projects-bound`: the model menu names the bound project, never another session's.
+- `rooms-tabs`: one `.tab` per room in `state().rooms` order (pinned ones as saved, then each other as it showed up), each `<number><name>` with `.current` on the current one, then `.add` (「＋」). It never takes the focus. `state().currentRoom` names the current room.
+- `rooms-switch`: a click on a tab, or the keys 1–9, switch rooms; a key past the last tab, or any of them while a window is open, does nothing. The current room, when pinned, is saved as `launcher.json`'s `lastProject`; switching to a room that only showed up by its work leaves it as it was.
+- `rooms-own-creatures`: each room has its own office machine: its Koru works only on its project, its subagents take its own guest seats from the first, and the other room's never show. A session stays in the room its first event went to, even when it works in a subfolder (`cd src`, a worktree subagent) later.
+- `rooms-add`: 「＋」 asks for a folder (isolated mode: `<dataDir>/pick-folder.txt`, no file = a cancel). A folder outside the data dir is accepted, as the test named it, but its `.ai/STATE.md` is not read in isolated mode. A new project gets a pinned room, the office switches there, and a new terminal opens in it with the CLI alone, never a hand-off prompt (isolated: the fake terminal): the project's own saved controller from `controller.json`'s `projects` when it passes the model switch's checks (an agy model in agy's list, Codex installed and not logged out by its last check), else plain `claude`; nothing is saved. A project with a pinned room only switches; one whose room only showed up by its work is pinned in the picked folder, with no terminal. A cancel changes nothing. At most 8 pinned; past that the oldest pinned room that is neither current nor the one just pinned is unpinned.
+- `rooms-unpin`: 「✕」 shows on a pinned room that is neither current nor has a session; a click unpins it, and a quiet one closes at once. An unpinned room closes once quiet (no session, work, subagent, background job or waiting call) for 5 minutes.
+- `rooms-calls`: a call from another room shows the banner `<name>：<角色> 找你` with `→ 點這裡切過去`, its tab a red `!`, the sound and the toast (titled `Pixel Office: <name>`; never shown in isolated runs); nobody walks in the current room. A click on the banner, the toast or the tab switches there, and the creature then walks over. A call no longer due (its creature started new work since) is dropped. Calls with no project (quota, workflow) show in the current room. The log lists every room's.
+- `rooms-grok`: Grok reads the current room's own `.ai/STATE.md` 額度 block, so it is red only in the room whose file says Grok is out.
+- `rooms-controller`: each room keeps its own controller (`controller.json`'s `projects`, the top-level entry for every other room); the model menu, the conversation list and new terminals use the current room's folder.
+- `rooms-card`: each card shows `專案：<its project>`.
+- `rooms-no-leak`: neither the dump nor the page text holds a path of the run or STATE.md free text.
+- `rooms-tabs-clear`: the tabs cover none of the inspect card, the banner and the model menu, which are drawn over them.
 
 ## How to get to it (user POV)
 
-- Open the office for one project (`npm run launch` or `electron . --project <folder>`) and work in Claude Code in another project too. Both names show at the top, and busy creatures wear their project's tag.
+- Open the office for one project (`npm run launch` or `electron . --project <folder>`) and work in Claude Code in another project too: a second tab shows. Or click 「＋」 and pick a folder.
 
 ## Driving it with drive.ts
 
@@ -26,19 +28,19 @@ Preconditions:
 - The journey writes `alpha/.ai/STATE.md` and `beta/.ai/STATE.md` in the data dir itself, each with a task and a phase in free text holding a marker, then a 額度 block. `beta`'s first block has a `neon` line only, so Grok is not out yet. Nothing goes in `fixtures/demo-data/`.
 
 - **Whole feature.** Run `D app --journey multi-project -- --project "{tmp}/data/alpha"`. It prints a `PASS` line per check and `RESULT PASS` in about 45 s. Without the bound project it stops at once with the command to use. The journey takes these steps:
-  1. The HUD reads `專案：alpha`, `projects` is `[{ name: "alpha", sessions: 0, grokExhausted: false }]`, Grok is not red, and no tag shows.
-  2. Hook payloads with a `session_id` and a `cwd`: a subagent start from session `s-alpha` in `alpha`, and a subagent start and an Edit from `s-beta` in `beta`. The HUD reads `專案：alpha · beta`, and `projects` lists both with one session each. See `NN-hud-two-projects.png`.
-  3. Once both subagents sit, three tags show: `alpha` beside the subagent on `{2,7}`, `beta` beside Opus on `{5,4}`, and `beta` beside the subagent on `{14,7}`, each placed from its screen position. See `NN-project-tags.png`.
-  4. The player walks up to `y:6`, then left to `{2,6}`: the alpha subagent's card shows `專案：alpha`. The dump and the page text hold no form of the run's temp path (as is, with `/`, JSON-escaped, or its folder name), no marker, and no `任務` or `階段`. Then right to `{14,6}`: the beta subagent's card shows `專案：beta`, and the HUD's box does not overlap it. See `NN-card-beta.png`.
-  5. `beta`'s STATE.md is rewritten with a `grok` line. Grok turns red, and `projects` marks only `beta` `grokExhausted`. See `NN-grok-red.png`.
-  6. The player walks to `{15,2}` below the file icon and presses Enter: the log window opens clear of the HUD (see `NN-log-window.png`), and Esc closes it. `m` opens the model menu: it names `專案 alpha`, never `beta`, and is clear of the HUD (see `NN-model-menu.png`). Esc closes it. The leak check runs again.
-  7. A `SessionEnd` from `s-beta`. The HUD reads `專案：alpha`, `projects` is `[{ name: "alpha", sessions: 1, grokExhausted: false }]`, every tag is gone, and the beta subagent still works with project `beta`. See `NN-one-project-no-tags.png`. The leak check runs a last time, and the guards saw no real toast.
-- **Proof.** Use `result.json` (the HUD text, `projects`, the tags with their tiles, the boxes compared), `steps.jsonl` (each `hook:` step with its session and project), and the seven PNGs.
+  1. The tabs read `1alpha* ＋`, `rooms` holds alpha alone, pinned and current, and Grok is not red.
+  2. Hook payloads with a `session_id` and a `cwd`: a subagent start from session `s-alpha` in `alpha`, and a subagent start and an Edit from `s-beta` in `beta`. The tabs read `1alpha* 2beta ＋`; alpha's room shows alpha's subagent on `{2,7}`, none of beta's, and Koru not working. See `NN-room-alpha.png`.
+  3. The `2` key: beta's room, its Koru working on `beta`, its subagent on `{2,7}`, the title `Pixel Office: beta`. See `NN-room-beta.png`.
+  4. The player walks up to `y:6`, then left to `{2,6}`: the beta subagent's card shows `專案：beta`, clear of the tabs, and the leak check runs: the dump and the page text hold no form of the run's temp path (as is, with `/`, JSON-escaped, or its folder name), no marker, and no `任務` or `階段`. See `NN-card-beta.png`.
+  5. `beta`'s STATE.md is rewritten with a `grok` line: Grok turns red; the `1` key goes to alpha, where Grok is not red.
+  6. A `Stop` from `s-beta` while in alpha: the banner reads `beta：Koru 找你` with `→ 點這裡切過去`, the tab `2beta!`, Koru stays seated; the banner is clear of the tabs. See `NN-call-from-beta.png`. A click on the banner goes to beta, and beta's Koru walks over. See `NN-koru-walks-in-beta.png`.
+  7. `m` opens the model menu: it names `專案 beta`, never `alpha`, clear of the tabs (see `NN-model-menu.png`). Esc closes it, a click on alpha's tab goes back, and the leak check runs a last time; the guards saw no real toast.
+- **Proof.** Use `result.json` (the tabs, `rooms`, the boxes compared), `steps.jsonl` (each `hook:` step with its session and project), and the PNGs.
 
 ## Gotchas
 
 - `--mkdir` makes folders under `{tmp}`, not inside the data dir, and writes no STATE.md, so the journey makes its own two projects. Bind `{tmp}/data/alpha` exactly.
-- In isolated mode the bound project's own STATE.md is the data dir's `STATE.md` (the fixture's, whose Grok reset has passed). `alpha/.ai/STATE.md` is read only once an event comes from `alpha`.
-- The dump says `seated` as the last step starts; a tag rides with the sprite until that step ends, so the journey polls until each tag sits beside its tile.
-- The file cabinet staying on its bound project, the banner clear of the HUD, a session timing out after 30 minutes, the 16-project cap and the junction check on a `cwd` are covered by `e2e/m4-multi-project.spec.ts` and the unit tests, not by this journey.
-- Arrow keys need the office to have the OS focus. A walk that makes no progress fails with the window focus, and on a busy desktop that is environmental: rerun before concluding.
+- In isolated mode the bound project's own STATE.md is the data dir's `STATE.md` (the fixture's, whose Grok reset has passed). `beta/.ai/STATE.md` is read once an event comes from `beta`.
+- 「＋」, 「✕」, pinned rooms surviving a restart, and each room's own controller are covered by `e2e/m15-rooms.spec.ts`; the file cabinet staying on the data dir's project in isolated mode by `e2e/m4-multi-project.spec.ts`; the room rules (grace, pending calls, the 8-pin cap) by `src/shared/rooms.test.ts`.
+- Two folders with the same name are one room (a known limit).
+- Arrow keys and number keys need the office to have the OS focus. A walk that makes no progress fails with the window focus, and on a busy desktop that is environmental: rerun before concluding.

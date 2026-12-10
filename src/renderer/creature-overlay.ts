@@ -13,7 +13,7 @@ import { STEP_MS } from '../shared/motion.ts';
 import { spriteKey } from '../shared/looks.ts';
 import { shownLook, walkFrame, type Creature } from '../shared/world.ts';
 import { showFrame, tileToPixel } from './actor.ts';
-import { MONITOR_SCREEN, QUOTA_TINT, STATE_CUE, ZZZ, formatDuration, labelLeft, quotaBar, type CreatureBadge, type Cue } from './visuals.ts';
+import { MONITOR_SCREEN, QUOTA_TINT, STATE_CUE, ZZZ, formatDuration, quotaBar, type CreatureBadge, type Cue } from './visuals.ts';
 
 type Bitmap = readonly string[];
 
@@ -157,10 +157,6 @@ export class CreatureOverlay {
   private readonly bob: Phaser.Tweens.Tween;
   /** Plain text only, never focused or clicked. */
   private readonly speech: HTMLElement;
-  /** Its project tag (M4 D7), plain text right of its head; hidden with none to show. */
-  private readonly label: HTMLElement;
-  /** The tag's width in screen pixels, measured when its text last changed. */
-  private labelWidth = 0;
   private bounce: Phaser.Tweens.Tween | null = null;
   /** Where the sprite stands while it bounces, to put it back. */
   private bounceY = 0;
@@ -171,8 +167,8 @@ export class CreatureOverlay {
   private walkMs = 0;
   private shown = '';
 
-  /** `sprite` stands on `tile`; its project tag goes in `labelLayer` and its speech bubble in `speechLayer`, over the canvas. */
-  constructor(scene: Phaser.Scene, sprite: Phaser.GameObjects.Sprite, tile: Tile, labelLayer: HTMLElement, speechLayer: HTMLElement) {
+  /** `sprite` stands on `tile`; its speech bubble goes in `speechLayer`, over the canvas. */
+  constructor(scene: Phaser.Scene, sprite: Phaser.GameObjects.Sprite, tile: Tile, speechLayer: HTMLElement) {
     this.scene = scene;
     this.sprite = sprite;
     this.tile = { ...tile };
@@ -186,16 +182,10 @@ export class CreatureOverlay {
     this.speech = speechLayer.appendChild(document.createElement('div'));
     this.speech.className = 'speech';
     this.speech.hidden = true;
-    this.label = labelLayer.appendChild(document.createElement('div'));
-    this.label.className = 'project-label';
-    this.label.hidden = true;
   }
 
-  /**
-   * Draws `creature` as the world has it, with `label` (its project tag) or none. Cheap when nothing changed, so the
-   * scene calls it every frame.
-   */
-  sync(creature: Creature, badge: CreatureBadge, label: string | null, deltaMs: number): void {
+  /** Draws `creature` as the world has it. Cheap when nothing changed, so the scene calls it every frame. */
+  sync(creature: Creature, badge: CreatureBadge, deltaMs: number): void {
     // The look follows the model in use (12/9 第 3 點): the same sprite takes the new sheet, where it stands.
     const sheet = spriteKey(shownLook(creature));
     if (this.sprite.texture.key !== sheet && this.scene.textures.exists(sheet)) this.sprite.setTexture(sheet);
@@ -204,7 +194,6 @@ export class CreatureOverlay {
     // Seated and still: the bounce may run, and the head layer stays put while the sprite bobs.
     const home = seat !== null && creature.visit === 'seated' && sameTile(creature.tile, creature.seat!) && this.step === null;
     this.head.setPosition(this.sprite.x, home ? seat.y : this.sprite.y);
-    this.placeLabel(label);
     this.placeSpeech(creature.speech);
     const monitorKey = `${creature.monitorColor}|${seat?.x},${seat?.y}`;
     if (monitorKey !== this.monitorShown) {
@@ -268,7 +257,6 @@ export class CreatureOverlay {
     this.monitor.destroy();
     this.head.destroy();
     this.speech.remove();
-    this.label.remove();
   }
 
   /** Starts a step whenever the world moves the creature to another tile, and shows the walk frames while it steps. */
@@ -299,23 +287,6 @@ export class CreatureOverlay {
     const zoom = this.scene.scale.zoom;
     this.speech.style.left = `${Math.round(this.sprite.x * zoom)}px`;
     this.speech.style.top = `${Math.round((this.sprite.y - this.sprite.height) * zoom)}px`;
-  }
-
-  /**
-   * The project tag beside the head, its top on the head's top: clear of the cues and the `zzz` drawn over the head and
-   * of the speech bubble's tail above it. It follows the head layer, which holds still while the creature bounces.
-   */
-  private placeLabel(text: string | null): void {
-    this.label.hidden = text === null;
-    if (text === null) return;
-    if (this.label.textContent !== text) {
-      this.label.textContent = text;
-      // Measured once per text, not every frame: reading a width makes the page lay out.
-      this.labelWidth = this.label.offsetWidth;
-    }
-    const zoom = this.scene.scale.zoom;
-    this.label.style.left = `${labelLeft(this.head.x, this.sprite.width, this.labelWidth, zoom, this.scene.scale.width * zoom)}px`;
-    this.label.style.top = `${Math.round((this.head.y - this.sprite.height) * zoom) + 2}px`;
   }
 
   /** Bounces on the spot at `y`, or stops and puts the sprite back where it bounced. */

@@ -7,7 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { resolveDataPaths, type DataPaths } from '../../shared/data-paths.ts';
 import type { PixelEvent } from '../../shared/formats.ts';
-import type { FindMeCall, ModelId, OfficeSnapshot } from '../../shared/types.ts';
+import type { ControllerId, ModelId, OfficeSnapshot, RoomCall } from '../../shared/types.ts';
 import { startOfficeStore, type OfficeStore, type OfficeStoreOptions } from './office-store.ts';
 
 const FIXTURES = resolve(import.meta.dirname, '..', '..', '..', 'fixtures', 'demo-data');
@@ -17,7 +17,7 @@ let dir: string;
 let data: string;
 let store: OfficeStore | undefined;
 let pushed: OfficeSnapshot[];
-let calls: FindMeCall[];
+let calls: RoomCall[];
 let agyCalls: number;
 
 beforeEach(() => {
@@ -57,6 +57,9 @@ function start(paths = isolated(), options: Partial<OfficeStoreOptions> = {}): O
   return store;
 }
 
+/** Every room's saved controller is `controller`, as `controller.json` would give it. */
+const savedAs = (controller: ControllerId): Partial<OfficeStoreOptions> => ({ controllerOf: () => ({ controller, claude: null }) });
+
 const iso = (ms: number) => new Date(ms).toISOString();
 const event = (fields: Partial<PixelEvent> & Pick<PixelEvent, 'event'>): string =>
   `${JSON.stringify({ v: 2, ts: iso(Date.now()), source: 'emit', ...fields })}\n`;
@@ -86,7 +89,7 @@ describe('initial load', () => {
     );
     expect(creature(await start().initialLoad(), 'opus').state).toBe('idle');
     store!.close();
-    expect(creature(await start(isolated(), { controller: 'agy:gemini-4-neon-high' }).initialLoad(), 'opus').state).toBe('waiting_user');
+    expect(creature(await start(isolated(), savedAs('agy:gemini-4-neon-high')).initialLoad(), 'opus').state).toBe('waiting_user');
   });
 
   it('sets quotas from every source at startup, so seq is above 0', async () => {
@@ -123,7 +126,7 @@ describe('STATE.md quota block', () => {
     expect(await grokAfter(`## 額度\n- grok exhausted_at=${iso(Date.now() - 2 * MINUTE)} resets_at=${iso(Date.now() - MINUTE)}\n`)).toBe('unmeasured'));
 });
 
-describe('projects (M4 D7)', () => {
+describe('rooms (12/10 第 11 點)', () => {
   /** A project folder in the data dir with `quota` in its own `.ai/STATE.md`, among free text that must never show. */
   const projectDir = (name: string, quota: string, root = data) => {
     const cwd = join(root, name);
@@ -133,37 +136,49 @@ describe('projects (M4 D7)', () => {
   };
   const grokOut = `- grok exhausted_at=${iso(Date.now())} resets_at=${iso(Date.now() + 30 * MINUTE)}`;
   const work = (session: string, cwd: string, project: string | null = cwd) => event({ event: 'PreToolUse', tool_name: 'Edit', detected_model: 'opus', session_id: session, cwd, project });
+  const stop = (session: string, cwd: string) => event({ event: 'Stop', detected_model: 'opus', session_id: session, cwd, project: cwd, summary: '回合結束' });
+  const rooms = (s: OfficeSnapshot) => s.rooms.map(({ name, current, pinned, sessions }) => ({ name, current, pinned, sessions }));
+  const idOf = (name: string) => latest().rooms.find((r) => r.name === name)!.id;
 
-  it("lists the bound project first, then each session's, and reads Grok from the STATE.md of the project an event came from", async () => {
+  it("opens on the project's room, pinned; each project's work goes to its own room, whose Grok reads its own STATE.md", async () => {
     const alpha = projectDir('alpha', '');
     const beta = projectDir('beta', grokOut);
     const first = await start(isolated(), { projectDir: alpha }).initialLoad();
-    expect(first.projects).toEqual([{ name: 'alpha', sessions: 0, grokExhausted: false }]);
+    expect(rooms(first)).toEqual([{ name: 'alpha', current: true, pinned: true, sessions: 0 }]);
     expect(creature(first, 'grok').quota.status).toBe('unknown');
     appendFileSync(join(data, 'events.jsonl'), work('s-alpha', alpha) + work('s-beta', beta));
-    await expect.poll(() => latest().projects).toEqual([
-      { name: 'alpha', sessions: 1, grokExhausted: false },
-      { name: 'beta', sessions: 1, grokExhausted: true },
+    await expect.poll(() => rooms(latest())).toEqual([
+      { name: 'alpha', current: true, pinned: true, sessions: 1 },
+      { name: 'beta', current: false, pinned: false, sessions: 1 },
     ]);
+    // Alpha's Koru works for alpha alone, and alpha's own file says nothing of Grok.
+    expect(creature(latest(), 'opus')).toMatchObject({ state: 'working', project: 'alpha' });
+    await expect.poll(() => creature(latest(), 'grok').quota.status).toBe('unmeasured');
+    expect(store!.currentRoom()).toMatchObject({ name: 'alpha', dir: alpha, pinned: true });
+    expect(store!.switchRoom(idOf('beta'))).toEqual([]);
+    expect(creature(latest(), 'opus')).toMatchObject({ state: 'working', project: 'beta' });
     expect(creature(latest(), 'grok').quota.status).toBe('exhausted');
+    expect(store!.currentRoom()).toMatchObject({ name: 'beta', dir: beta, pinned: false });
     const text = JSON.stringify(pushed.at(-1));
     expect(text).not.toContain('FREE-TEXT-MARKER');
     expect(text).not.toContain(JSON.stringify(dir).slice(1, -1));
   });
 
-  it("shows only a folder name for an event's project, masked like any shown text", async () => {
+  it("shows only a folder name for a room, masked like any shown text; the nameless room takes the first project's", async () => {
     const home = join(dir, 'home');
     appendFileSync(join(data, 'events.jsonl'), work('s-1', join(home, 'gamma'), join(home, 'projects', 'gamma')) + work('s-2', join(home, 'sk-test-secret-1234567890abcdef'), join(home, 'sk-test-secret-1234567890abcdef')));
     const first = await start().initialLoad();
-    expect(first.projects.map((p) => p.name)).toEqual(['gamma', '[REDACTED]']);
-    expect(creature(first, 'opus').project).toBe('[REDACTED]');
-    expect(JSON.stringify(first)).not.toContain('sk-test-secret');
+    expect(first.rooms.map((r) => r.name)).toEqual(['gamma', '[REDACTED]']);
+    expect(creature(first, 'opus').project).toBe('gamma');
+    store!.switchRoom(idOf('[REDACTED]'));
+    expect(creature(latest(), 'opus').project).toBe('[REDACTED]');
+    expect(JSON.stringify(latest())).not.toContain('sk-test-secret');
   });
 
-  it('an event whose project is empty names no project', async () => {
+  it('an event whose project is empty goes to the current room, which keeps no name', async () => {
     appendFileSync(join(data, 'events.jsonl'), work('s-1', join(data, 'x'), ''));
     const first = await start().initialLoad();
-    expect(first.projects).toEqual([]);
+    expect(rooms(first)).toEqual([{ name: null, current: true, pinned: false, sessions: 1 }]);
     expect(creature(first, 'opus').project).toBeNull();
   });
 
@@ -172,18 +187,132 @@ describe('projects (M4 D7)', () => {
     writeFileSync(join(data, 'STATE.md'), '## 額度\n');
     await start().initialLoad();
     appendFileSync(join(data, 'events.jsonl'), work('s-out', outside));
-    await expect.poll(() => latest().projects).toEqual([{ name: 'outside', sessions: 1, grokExhausted: false }]);
+    await expect.poll(() => rooms(latest())).toEqual([{ name: 'outside', current: true, pinned: false, sessions: 1 }]);
     await sleep(300);
     expect(creature(latest(), 'grok').quota.status).toBe('unmeasured');
   });
 
-  it("turns Grok back once a project's own reset passes, with no file change", async () => {
+  it("turns Grok back once the room's own reset passes, with no file change", async () => {
     const beta = projectDir('beta', `- grok exhausted_at=${iso(Date.now())} resets_at=${iso(Date.now() + 1_500)}`);
     writeFileSync(join(data, 'events.jsonl'), work('s-beta', beta));
     const first = await start().initialLoad();
-    expect(first.projects).toEqual([{ name: 'beta', sessions: 1, grokExhausted: true }]);
-    await expect.poll(() => latest().projects[0].grokExhausted, { timeout: 5_000 }).toBe(false);
-    expect(creature(latest(), 'grok').quota.status).toBe('unmeasured');
+    expect(creature(first, 'grok').quota.status).toBe('exhausted');
+    await expect.poll(() => creature(latest(), 'grok').quota.status, { timeout: 5_000 }).toBe('unmeasured');
+  });
+
+  it("hands on another room's calls and keeps them for the player's visit; the room's tab shows 「!」 until then", async () => {
+    const alpha = projectDir('alpha', '');
+    const beta = projectDir('beta', '');
+    await start(isolated(), { projectDir: alpha }).initialLoad();
+    appendFileSync(join(data, 'events.jsonl'), work('s-beta', beta) + stop('s-beta', beta));
+    await expect.poll(() => calls.map((c) => [c.reason, c.project])).toEqual([['opus_stop', 'beta']]);
+    await expect.poll(() => latest().rooms.find((r) => r.name === 'beta')).toMatchObject({ findMe: 1, attention: true, busy: 1 });
+    expect(latest().rooms.find((r) => r.name === 'alpha')).toMatchObject({ findMe: 0, attention: false });
+    const waiting = store!.switchRoom(idOf('beta'));
+    expect(waiting!.map((c) => [c.reason, c.instanceId, c.project])).toEqual([['opus_stop', 'model:opus', 'beta']]);
+    // Koru still waits on the player's reply, so the tab keeps its 「!」, with no call left.
+    expect(latest().rooms.find((r) => r.name === 'beta')).toMatchObject({ current: true, findMe: 0, attention: true });
+    expect(store!.switchRoom(999)).toBeNull();
+  });
+
+  it("drops a waiting call once its creature has gone back to work: the player's reply in the terminal", async () => {
+    const alpha = projectDir('alpha', '');
+    const beta = projectDir('beta', '');
+    await start(isolated(), { projectDir: alpha }).initialLoad();
+    appendFileSync(join(data, 'events.jsonl'), work('s-beta', beta) + stop('s-beta', beta));
+    await expect.poll(() => latest().rooms.find((r) => r.name === 'beta')?.findMe).toBe(1);
+    appendFileSync(join(data, 'events.jsonl'), event({ event: 'PreToolUse', tool_name: 'Edit', detected_model: 'opus', session_id: 's-beta', cwd: beta, project: beta, ts: iso(Date.now() + 1_000) }));
+    await expect.poll(() => latest().rooms.find((r) => r.name === 'beta')).toMatchObject({ findMe: 0, attention: false });
+    expect(store!.switchRoom(idOf('beta'))).toEqual([]);
+  });
+
+  it('runs each room on its own saved controller, and switches only the current one', async () => {
+    const alpha = projectDir('alpha', '');
+    const beta = projectDir('beta', '');
+    const first = await start(isolated(), { projectDir: alpha, pinned: [beta], controllerOf: (name) => ({ controller: name === 'beta' ? 'codex' : 'claude', claude: null }) }).initialLoad();
+    expect(rooms(first)).toEqual([
+      { name: 'beta', current: false, pinned: true, sessions: 0 },
+      { name: 'alpha', current: true, pinned: true, sessions: 0 },
+    ]);
+    expect(first.controller).toBe('claude');
+    store!.setController('agy:gemini-4-neon-high', null);
+    expect(latest().controller).toBe('agy:gemini-4-neon-high');
+    store!.switchRoom(idOf('beta'));
+    expect(latest().controller).toBe('codex');
+    store!.switchRoom(idOf('alpha'));
+    expect(latest().controller).toBe('agy:gemini-4-neon-high');
+  });
+
+  it("「＋」 pins a project's room and switches there; its name again only switches; 「✕」 unpins a quiet room and closes it", async () => {
+    const alpha = projectDir('alpha', '');
+    const gamma = projectDir('gamma', grokOut);
+    await start(isolated(), { projectDir: alpha }).initialLoad();
+    expect(store!.addRoom(gamma)).toEqual({ created: true, calls: [] });
+    expect(rooms(latest())).toEqual([
+      { name: 'alpha', current: false, pinned: true, sessions: 0 },
+      { name: 'gamma', current: true, pinned: true, sessions: 0 },
+    ]);
+    expect(store!.pinnedDirs()).toEqual([alpha, gamma]);
+    // Its own STATE.md is read for as long as it is pinned.
+    await expect.poll(() => creature(latest(), 'grok').quota.status).toBe('exhausted');
+    expect(store!.addRoom(alpha)).toEqual({ created: false, calls: [] });
+    expect(store!.currentRoom().name).toBe('alpha');
+    expect(store!.unpinRoom(idOf('alpha'))).toBe(false);
+    expect(store!.unpinRoom(idOf('gamma'))).toBe(true);
+    expect(rooms(latest())).toEqual([{ name: 'alpha', current: true, pinned: true, sessions: 0 }]);
+    expect(store!.pinnedDirs()).toEqual([alpha]);
+  });
+
+  it("「＋」 on a room that showed up by its work pins it in the picked folder, and reads that folder's STATE.md", async () => {
+    const alpha = projectDir('alpha', '');
+    const beta = projectDir('beta', grokOut);
+    await start(isolated(), { projectDir: alpha }).initialLoad();
+    appendFileSync(join(data, 'events.jsonl'), work('s-beta', beta));
+    await expect.poll(() => rooms(latest()).map((r) => [r.name, r.pinned])).toEqual([['alpha', true], ['beta', false]]);
+    expect(store!.addRoom(beta)).toEqual({ created: false, calls: [] });
+    expect(rooms(latest())).toEqual([
+      { name: 'alpha', current: false, pinned: true, sessions: 0 },
+      { name: 'beta', current: true, pinned: true, sessions: 1 },
+    ]);
+    expect(store!.pinnedDirs()).toEqual([alpha, beta]);
+    await expect.poll(() => creature(latest(), 'grok').quota.status).toBe('exhausted');
+  });
+
+  it("the room with no project takes the first project's controller with its name, and keeps the calls its work raised", async () => {
+    const beta = projectDir('beta', '');
+    await start(isolated(), { controllerOf: (name) => ({ controller: name === 'beta' ? 'agy:gemini-4-neon-high' : 'claude', claude: null }) }).initialLoad();
+    expect(latest().controller).toBe('claude');
+    appendFileSync(join(data, 'events.jsonl'), work('s-beta', beta) + stop('s-beta', beta));
+    await expect.poll(() => rooms(latest())).toEqual([{ name: 'beta', current: true, pinned: false, sessions: 1 }]);
+    expect(latest().controller).toBe('agy:gemini-4-neon-high');
+    await expect.poll(() => calls.map((c) => [c.reason, c.project, c.room])).toEqual([['opus_stop', 'beta', idOf('beta')]]);
+  });
+
+  it("opened on no project with pinned rooms, the first one's own STATE.md is read", async () => {
+    const beta = projectDir('beta', grokOut);
+    const paths = resolveDataPaths({ homeDir: join(dir, 'home'), userDataDir: join(dir, 'user-data') });
+    expect(paths.sources.state).toBeNull();
+    await start(paths, { pinned: [beta] }).initialLoad();
+    expect(store!.currentRoom()).toMatchObject({ name: 'beta', dir: beta, pinned: true });
+    await expect.poll(() => creature(latest(), 'grok').quota.status).toBe('exhausted');
+  });
+
+  it('keeps a session in the room it started in when it moves to a subfolder, and learns no folder from there', async () => {
+    const proj = projectDir('proj', '');
+    const src = join(proj, 'src');
+    mkdirSync(src);
+    await start().initialLoad();
+    appendFileSync(join(data, 'events.jsonl'), work('s-1', proj) + work('s-1', src) + stop('s-1', src));
+    await expect.poll(() => calls.map((c) => c.project)).toEqual(['proj']);
+    expect(rooms(latest())).toEqual([{ name: 'proj', current: true, pinned: false, sessions: 1 }]);
+    expect(store!.currentRoom().dir).toBe(proj);
+  });
+
+  it("keeps a room's tab while it is pinned, and the pinned rooms in their saved order", async () => {
+    const [alpha, beta, gamma] = ['alpha', 'beta', 'gamma'].map((name) => projectDir(name, ''));
+    const first = await start(isolated(), { projectDir: beta, pinned: [gamma, alpha, beta] }).initialLoad();
+    expect(rooms(first).map((r) => [r.name, r.current])).toEqual([['gamma', false], ['alpha', false], ['beta', true]]);
+    expect(store!.pinnedDirs()).toEqual([gamma, alpha, beta]);
   });
 });
 
@@ -249,7 +378,7 @@ describe('controller', () => {
 
   it('starts with the controller it is given, Opus already reading agy', async () => {
     writeQuotas();
-    const first = await start(isolated(), { controller: AGY_OPUS }).initialLoad();
+    const first = await start(isolated(), savedAs(AGY_OPUS)).initialLoad();
     expect(first.controller).toBe(AGY_OPUS);
     expect(opusPct(first)).toBe(5);
     expect(creature(first, 'sonnet').quota.remainingPct).toBe(60);
@@ -305,7 +434,7 @@ describe('Codex quota (12/9 第 4 點 L7)', () => {
 
   it('polls the sessions again, so a newer reading shows with no file watch', async () => {
     writeRollout(75);
-    await start(isolated(), { tickMs: 50, codexPollMs: 30, controller: 'codex' }).initialLoad();
+    await start(isolated(), { tickMs: 50, codexPollMs: 30, ...savedAs('codex') }).initialLoad();
     expect(creature(latest(), 'opus').quota.remainingPct).toBe(25);
     writeRollout(95);
     await expect.poll(() => creature(latest(), 'opus').quota.remainingPct).toBe(5);

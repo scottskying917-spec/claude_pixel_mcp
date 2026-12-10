@@ -16,6 +16,7 @@ const event = (over: Partial<FindMeEvent>): FindMeEvent => ({
   tier: 1,
   reason: 'opus_stop',
   project: 'demo',
+  room: null,
   summary: '這輪做完了',
   toast: true,
   ...over,

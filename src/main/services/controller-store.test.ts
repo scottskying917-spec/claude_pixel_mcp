@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { loadController, saveController } from './controller-store.ts';
+import type { CurrentModel } from '../../shared/model-switch.ts';
+import { controllerFor, loadControllers, ownController, saveControllers, withController, type SavedControllers } from './controller-store.ts';
 
 let dir: string;
 let file: string;
@@ -13,6 +14,14 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const CLAUDE = { controller: 'claude', claude: null, codex: null } as const;
+const NONE: SavedControllers = { found: false, fallback: CLAUDE, projects: {} };
+
+/** The top-level choice, as a file from before 12/10 holds only it. */
+const loadController = (path: string) => {
+  const saved = loadControllers(path);
+  return { ...saved.fallback, found: saved.found };
+};
+const saveController = (path: string, model: CurrentModel) => saveControllers(path, withController(NONE, null, model));
 
 it('a missing file means Claude Code with no launch saved, and says no file was there (L4: a first start)', () => {
   expect(loadController(file)).toEqual({ ...CLAUDE, found: false });
@@ -70,4 +79,35 @@ it('a failed write throws, keeps the old file and removes its temp file', () => 
   expect(() => saveController(target, CLAUDE)).toThrow();
   expect(readdirSync(join(dir, 'user-data')).filter((name) => name.endsWith('.tmp'))).toEqual([]);
   expect(loadController(file).controller).toBe('agy:claude-opus-5-5-high');
+});
+
+it('keeps each project\'s room its own choice under projects, the top-level one every other room\'s (12/10 第 11 點)', () => {
+  const codex = { controller: 'codex', claude: null, codex: { effort: 'high' } } as const;
+  const agy = { controller: 'agy:gemini-4-neon-high', claude: { model: 'sonnet', effort: 'low' }, codex: null } as const;
+  let saved = withController(NONE, 'beta', codex);
+  saved = withController(saved, null, agy);
+  saveControllers(file, saved);
+  expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ controller: agy.controller, claude: agy.claude, projects: { beta: { controller: 'codex', codex: { effort: 'high' } } } });
+  const loaded = loadControllers(file);
+  expect(loaded).toEqual({ found: true, fallback: agy, projects: { beta: codex } });
+  expect(controllerFor(loaded, 'beta')).toEqual(codex);
+  expect(controllerFor(loaded, 'alpha')).toEqual(agy);
+  expect(controllerFor(loaded, null)).toEqual(agy);
+  // A project named like an Object property is still only a name.
+  expect(controllerFor(loaded, 'constructor')).toEqual(agy);
+  expect(controllerFor(withController(loaded, '__proto__', CLAUDE), '__proto__')).toEqual(CLAUDE);
+  // Only beta has one of its own: what a room's 「＋」 may start (審查第 3 點).
+  expect(ownController(loaded, 'beta')).toEqual(codex);
+  expect(ownController(loaded, 'alpha')).toBeNull();
+  expect(ownController(loaded, 'constructor')).toBeNull();
+});
+
+it('reads a 0.4.0 file as every room\'s choice, and an odd projects entry as Claude Code', () => {
+  mkdirSync(join(dir, 'user-data'));
+  writeFileSync(file, '{"controller": "codex", "codex": {"effort": "low"}}');
+  expect(controllerFor(loadControllers(file), 'any')).toEqual({ controller: 'codex', claude: null, codex: { effort: 'low' } });
+  writeFileSync(file, '{"controller": "codex", "projects": {"beta": {"controller": "agy:gpt;calc"}, "gamma": 7}}');
+  expect(loadControllers(file).projects).toEqual({ beta: CLAUDE, gamma: CLAUDE });
+  writeFileSync(file, '{"controller": "codex", "projects": ["beta"]}');
+  expect(loadControllers(file).projects).toEqual({});
 });

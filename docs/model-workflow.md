@@ -46,8 +46,8 @@ Claude 各模型的相對成本（依 API 定價；訂閱額度也是越貴的�
 
 ```mermaid
 flowchart TD
-  U(["使用者"]) --> O["Opus 主控<br/>規劃、寫程式、跑測試、最終判斷"]
-  O -->|"Google 研究、大量讀檔"| N["Neon（gemini-neon）"]
+  U(["使用者"]) --> O["Opus 主控<br/>規劃、寫程式、跑測試、最終判斷<br/>自己用 WebSearch 做 Google 研究"]
+  O -->|"大量讀檔"| N["Neon（gemini-neon）"]
   O -->|"程式碼審查、一致性檢查"| N
   O -->|"X 搜尋、社群反應"| G["Grok（grok-x）"]
   N -.->|"結果"| O
@@ -55,6 +55,7 @@ flowchart TD
 ```
 
 - Grok 只做研究，任何和程式碼有關的工作都不用 Grok。
+- Google 和 X 兩邊都要查時同時進行：先用背景執行叫 Grok 搜 X，主控接著馬上自己查 Google，不等 Grok 跑完（2026-12-10 起）。
 - 彙整研究結果時要交叉比對。X 上的貼文只算「社群訊號」，結論以官方或可信來源為準。
 
 ## 3. 三階段開發流程
@@ -105,13 +106,10 @@ flowchart TD
 - <模型 ID> exhausted_at=<ISO 8601 時間> resets_at=<ISO 8601 時間>
 ```
 
-各種工作的備援順序：
+各種工作的備援順序（Google 研究由主控自己用 WebSearch 查，不需要備援）：
 
 ```mermaid
 flowchart LR
-  subgraph G1["Google 研究"]
-    g1["Neon"] --> g2["Hydrogen"] --> g3["Claude WebSearch"]
-  end
   subgraph G2["X 研究"]
     x1["Grok"] --> x2["Neon<br/>限定 site:x.com"] --> x3["Claude WebSearch"]
   end
@@ -196,7 +194,7 @@ pstack 的席位：
 | 階段 1 分析 | Neon High（推薦）、Carbon High、Hydrogen High、主控自己做、Fable 子代理 medium、Sonnet 子代理 high |
 | 一般審查 | Neon High（推薦）、Carbon High、Hydrogen High、Fable 子代理 medium、Opus 子代理 medium、Sonnet 子代理 high、Sonnet 子代理 medium |
 | 高風險審查 | Neon High（推薦）、Neon XHigh、Carbon High、Fable 子代理 medium、Opus 子代理 high、Sonnet 子代理 high |
-| Google 研究 | Neon High（推薦）、Hydrogen High、主控直接用 WebSearch、Sonnet 子代理 medium |
+| Google 研究 | 主控直接用 WebSearch（推薦）、Neon High、Hydrogen High、Sonnet 子代理 medium |
 | X 研究 | Grok（推薦）、Neon（限定 site:x.com）、主控直接用 WebSearch |
 | 大量讀檔、log | Neon High（推薦）、Hydrogen High、Haiku 子代理 medium、Sonnet 子代理 medium |
 

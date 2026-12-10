@@ -189,7 +189,7 @@ export function createWorkflowService({
         options: ROLE_OPTIONS[role].map((o) => {
           const model = agyModelOfOption(o);
           const note = runnerNote(o.runner, codex);
-          return { id: o.id, label: optionLabel(o), available: model === null || listed.has(model), quota: optionQuota(o.runner, current, groups, inputs.boundQuota, nowMs), note };
+          return { id: o.id, label: optionLabel(o), available: model === null || listed.has(model), quota: optionQuota(o.runner, current, groups, inputs.roomQuota, nowMs), note };
         }),
       })),
       active: file.active,

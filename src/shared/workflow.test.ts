@@ -55,7 +55,7 @@ describe('roles and options (D3)', () => {
   });
 
   it('the defaults are the standard workflow of CLAUDE.md, and carry 「（推薦）」', () => {
-    expect(STANDARD_ASSIGNMENT).toEqual({ analysis: 'agy:gemini-4-neon-high', review: 'agy:gemini-4-neon-high', risky_review: 'agy:gemini-4-neon-high', google: 'agy:gemini-4-neon-high', x: 'grok', bulk_read: 'agy:gemini-4-neon-high' });
+    expect(STANDARD_ASSIGNMENT).toEqual({ analysis: 'agy:gemini-4-neon-high', review: 'agy:gemini-4-neon-high', risky_review: 'agy:gemini-4-neon-high', google: 'websearch', x: 'grok', bulk_read: 'agy:gemini-4-neon-high' });
     expect(optionLabel(ROLE_OPTIONS.analysis[0])).toBe('Neon High（推薦）');
     expect(optionLabel(ROLE_OPTIONS.x[0])).toBe('Grok（推薦）');
     expect(optionLabel(ROLE_OPTIONS.analysis[3])).toBe('主控自己做');
@@ -193,7 +193,7 @@ const statusline = (usedWeek: number, updatedMs = NOW): StatuslineState => ({
 const inputs = (over: Partial<WorkflowQuotaInputs> = {}): WorkflowQuotaInputs => ({
   statusline: statusline(15),
   agyUsage: { data: usage({ weekly: 0.07, weeklyReset: '2026-12-12T22:23:00Z' }), fetchedAtMs: NOW },
-  boundQuota: null,
+  roomQuota: null,
   codexUsage: null,
   ...over,
 });
@@ -346,7 +346,9 @@ describe('the rules file (D1)', () => {
     expect(text).toContain('| 階段 3 程式碼審查（一般） | Sonnet 子代理 high | Claude 子代理，全新 context、只讀；model sonnet、effort high |');
     expect(text).toContain('| 階段 3 程式碼審查（高風險） | Fable 子代理 medium | Claude 子代理，全新 context、只讀；model fable、effort medium |');
     expect(text).toContain('| 大量檔案／log 唯讀分析 | Haiku 子代理 medium | Explore 子代理，只讀；model haiku、effort medium |');
-    expect(text).toContain('| X 研究、社群反應 | Grok | 透過 grok-x；只做研究，X 貼文標成「社群訊號」 |');
+    expect(text).toContain('| X 研究、社群反應 | Grok | 透過 grok-x，用背景執行；只搜 X，X 貼文標成「社群訊號」 |');
+    expect(text).toContain('| Google 研究 | 主控直接用 WebSearch | 主控直接用 WebSearch，和 X 研究同時進行；要比對很多來源時才派 Sonnet 子代理（effort medium） |');
+    expect(text).toContain('- 研究要查 Google 和 X 兩邊時同時進行：先用背景執行開始 X 研究，接著馬上做 Google 研究，不要等 X 研究跑完；兩邊都好了再彙整。');
     expect(text).toContain('| pstack interrogate 審查席的 inherit-parent 席 | Sonnet 子代理 high |');
     expect(text).toContain('| pstack arena 評審席的 inherit-parent 席 | 空著 |');
     expect(text.endsWith('\n')).toBe(true);
@@ -360,7 +362,9 @@ describe('the rules file (D1)', () => {
     expect(text).toContain('| pstack arena 評審席的 inherit-parent 席 | Neon High |');
     // Grok shows up only on the X research row and the rule that keeps it there.
     const grokLines = text.split('\n').filter((l) => l.includes('Grok'));
-    expect(grokLines).toEqual(['| X 研究、社群反應 | Grok | 透過 grok-x；只做研究，X 貼文標成「社群訊號」 |', '- Grok 只做 X 研究，任何和程式碼有關的工作都不用 Grok。']);
+    expect(grokLines).toEqual(['| X 研究、社群反應 | Grok | 透過 grok-x，用背景執行；只搜 X，X 貼文標成「社群訊號」 |', '- Grok 只做 X 研究，任何和程式碼有關的工作都不用 Grok。']);
+    // Google research is the controller's own WebSearch in the standard workflow too (12/10).
+    expect(text).toContain('| Google 研究 | 主控直接用 WebSearch |');
   });
 
   it('a mix of options or a saved template is 「自訂分工」', () => {
@@ -373,7 +377,7 @@ describe('desk labels (12/9 第 3 點)', () => {
   const template = (id: string) => BUILT_IN_TEMPLATES.find((t) => t.id === id)!.assignment;
 
   it('labels each desk with the roles its creature takes: the standard workflow puts every Gemini role on Neon', () => {
-    expect(deskLabels(STANDARD_ASSIGNMENT)).toEqual({ opus: '主控', neon: '分析、審查、高風險、Google、讀檔', hydrogen: '', grok: 'X', sonnet: '' });
+    expect(deskLabels(STANDARD_ASSIGNMENT)).toEqual({ opus: '主控：Google', neon: '分析、審查、高風險、讀檔', hydrogen: '', grok: 'X', sonnet: '' });
   });
 
   it("puts the controller's own work and WebSearch on its desk, and every subagent role with its model on Sonnet's", () => {

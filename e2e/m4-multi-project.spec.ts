@@ -63,33 +63,31 @@ async function open(): Promise<void> {
 const state = (): Promise<OfficeStateDump> => page.evaluate(() => window.__pixelOffice.state());
 const byKey = async (key: string): Promise<CreatureDump | undefined> => (await state()).creatures.find((c) => c.instanceId === key);
 const shot = (name: string) => page.screenshot({ path: join(SHOTS, `${name}.png`) });
-const hud = () => page.locator('#project-hud');
-const visibleLabels = () => page.locator('#label-layer .project-label:not([hidden])');
+const tabsBar = () => page.locator('#room-tabs');
+/** Each tab as `<number><name>[!][✕]`, the current one starred, then 「＋」. */
+const tabTexts = () => page.locator('#room-tabs > *').evaluateAll((els) => els.map((el) => `${el.textContent}${el.classList.contains('current') ? '*' : ''}`));
+const tab = (name: string) => page.locator('#room-tabs .tab').filter({ has: page.locator('.name', { hasText: new RegExp(`^${name}$`) }) });
+const title = () => app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getTitle());
+/** The room's tab, as the dump lists it. */
+const roomDump = async (name: string) => (await state()).rooms.find((r) => r.name === name);
 
 type Box = { x: number; y: number; width: number; height: number };
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
-/** The HUD covers none of `selector`'s box, and the window draws over it, not under it. */
-async function hudClearOf(selector: string): Promise<void> {
+/** The tabs cover none of `selector`'s box, and the window draws over them, not under. */
+async function tabsClearOf(selector: string): Promise<void> {
   const other = (await page.locator(selector).boundingBox())!;
-  expect(overlaps((await hud().boundingBox())!, other), `the HUD over ${selector}`).toBe(false);
-  const onTop = await page.evaluate((sel) => {
-    const hudEl = document.getElementById('project-hud')!;
-    return hudEl.compareDocumentPosition(document.querySelector(sel)!) & Node.DOCUMENT_POSITION_FOLLOWING;
-  }, selector);
-  expect(onTop, `${selector} comes after the HUD, so it paints over it`).toBeTruthy();
+  for (const box of await page.locator('#room-tabs > *').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON() as Box))) {
+    expect(overlaps(box, other), `a tab over ${selector}`).toBe(false);
+  }
+  const onTop = await page.evaluate((sel) => document.getElementById('room-tabs')!.compareDocumentPosition(document.querySelector(sel)!) & Node.DOCUMENT_POSITION_FOLLOWING, selector);
+  expect(onTop, `${selector} comes after the tabs, so it paints over them`).toBeTruthy();
 }
 
-/** Each visible label: its text and the tile of the head it sits beside, from its screen position. */
-async function labels(): Promise<{ text: string; tile: Tile; box: Box }[]> {
-  const out = [];
-  for (const label of await visibleLabels().all()) {
-    const box = (await label.boundingBox())!;
-    // Right of the head: its left edge one pixel past the sprite's right edge, its top two screen pixels under the head's.
-    const tile = { x: Math.round((box.x - (TILE_SIZE + 1) * ZOOM) / ROW), y: Math.round((box.y - 2) / ROW) };
-    out.push({ text: (await label.textContent())!, tile, box });
-  }
-  return out.sort((a, b) => a.tile.x - b.tile.x);
+/** To room `name` by a click on its tab, and waits until the office shows it. */
+async function toRoom(name: string): Promise<void> {
+  await tab(name).click();
+  await expect.poll(async () => (await state()).currentRoom).toBe(name);
 }
 
 /** One tap, then waits for the step to land; fails if the player does not move. */
@@ -147,105 +145,97 @@ test.afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-test('M4-U5 two projects in one office: the HUD lists both, busy creatures carry their project, Grok reads every STATE.md', async () => {
+test('M4-U5 two projects, two rooms: one tab each, every room its own Koru, subagents and Grok, and the menu follows the room shown (12/10 第 11 點)', async () => {
   test.setTimeout(180_000);
   await open();
 
-  await test.step('the bound project is listed alone before any session, and Grok is not out', async () => {
-    await expect(hud()).toHaveText('專案：alpha');
+  await test.step('the project it was opened on is the only tab before any session, and Grok is not out', async () => {
+    await expect.poll(tabTexts).toEqual(['1alpha*', '＋']);
     const s = await state();
-    expect(s.projects).toEqual([{ name: 'alpha', sessions: 0, grokExhausted: false }]);
+    expect(s.rooms).toEqual([{ id: expect.any(Number), name: 'alpha', current: true, pinned: true, sessions: 0, busy: 0, findMe: 0, attention: false }]);
+    expect(s.currentRoom).toBe('alpha');
     expect(s.creatures.find((c) => c.id === 'grok')!.quotaColor).toBe('normal');
-    await expect(visibleLabels()).toHaveCount(0);
-    // It takes a click (which switches the project) but never a tab stop, and sits on the top wall, where nothing else is drawn.
-    expect(await hud().evaluate((el) => [getComputedStyle(el).pointerEvents, getComputedStyle(el).cursor, el.tabIndex, el.childElementCount, el.getAttribute('title')])).toEqual(['auto', 'pointer', -1, 0, '點這裡換專案資料夾']);
-    const box = (await hud().boundingBox())!;
+    expect(await title()).toBe('Pixel Office: alpha');
+    // Tabs take a click but never a tab stop, and sit on the top wall, where nothing else is drawn.
+    expect(await tab('alpha').evaluate((el) => [getComputedStyle(el).pointerEvents, getComputedStyle(el).cursor, el.tabIndex])).toEqual(['auto', 'pointer', -1]);
+    const box = (await tabsBar().boundingBox())!;
     expect(box.y).toBeGreaterThanOrEqual(0);
     expect(box.y + box.height).toBeLessThanOrEqual(ROW);
   });
 
-  await test.step('a session in each project: the HUD lists both, the bound one first', async () => {
+  await test.step("a session in each project: beta gets its own tab, and alpha's room shows only alpha's work", async () => {
     hook(subagentStart('agent-alpha', 'Explore'), 's-alpha', alpha);
     hook(subagentStart('agent-beta', 'Explore'), 's-beta', beta);
     hook(preToolUse('Edit', { file_path: 'src/b.ts', old_string: 'a', new_string: 'b' }, 'toolu_m4u5_1'), 's-beta', beta);
-    await expect(hud()).toHaveText('專案：alpha · beta');
-    await expect.poll(async () => (await state()).projects).toEqual([
-      { name: 'alpha', sessions: 1, grokExhausted: false },
-      { name: 'beta', sessions: 1, grokExhausted: false },
-    ]);
-    await shot('01-hud-two-projects');
-  });
-
-  await test.step('each busy creature carries its own project beside its head, subagents included; idle ones none', async () => {
+    await expect.poll(tabTexts).toEqual(['1alpha*', '2beta', '＋']);
+    await expect.poll(() => roomDump('beta')).toMatchObject({ current: false, pinned: false, sessions: 1, busy: 2 });
     await expect.poll(() => byKey('subagent:agent-alpha'), { timeout: 15_000 }).toMatchObject({ visit: 'seated', tile: G1, project: 'alpha', state: 'working' });
-    await expect.poll(() => byKey('subagent:agent-beta'), { timeout: 15_000 }).toMatchObject({ visit: 'seated', tile: G2, project: 'beta', state: 'working' });
-    expect(await byKey('model:opus')).toMatchObject({ state: 'working', project: 'beta' });
-    await expect(visibleLabels()).toHaveCount(3);
-    const shown = await labels();
-    expect(shown.map(({ text, tile }) => ({ text, tile }))).toEqual([
-      { text: 'alpha', tile: G1 },
-      { text: 'beta', tile: office.seats.opus },
-      { text: 'beta', tile: G2 },
-    ]);
-    // Under the head's top edge: clear of the cue, the zzz and the speech bubble's tail, all drawn above the head.
-    for (const { tile, box } of shown) expect(box.y).toBeGreaterThanOrEqual(tile.y * ROW);
-    await shot('02-labels-on-busy-creatures');
+    expect(await byKey('subagent:agent-beta')).toBeUndefined();
+    expect((await byKey('model:opus'))!.state).not.toBe('working');
+    await shot('01-room-alpha');
   });
 
-  await test.step("each subagent's card shows its own project", async () => {
+  await test.step("beta's room: its own Koru at work, its own subagent on the first guest seat, the title its name", async () => {
+    await toRoom('beta');
+    await expect.poll(tabTexts).toEqual(['1alpha', '2beta*', '＋']);
+    await expect.poll(() => byKey('subagent:agent-beta'), { timeout: 15_000 }).toMatchObject({ visit: 'seated', tile: G1, project: 'beta', state: 'working' });
+    expect(await byKey('subagent:agent-alpha')).toBeUndefined();
+    expect(await byKey('model:opus')).toMatchObject({ state: 'working', project: 'beta' });
+    await expect.poll(title).toBe('Pixel Office: beta');
+    await shot('02-room-beta');
+  });
+
+  await test.step("beta's subagent's card shows its own project", async () => {
     await walkTo({ x: G1.x, y: G1.y - 1 }, 'yx');
-    await expect.poll(async () => (await state()).popup).toMatchObject({ instanceId: 'subagent:agent-alpha', project: 'alpha' });
-    await expect(page.locator('#inspect-popup')).toContainText('專案：alpha');
-    await expectNoLeak();
-    await walkTo({ x: G2.x, y: G2.y - 1 });
     await expect.poll(async () => (await state()).popup).toMatchObject({ instanceId: 'subagent:agent-beta', project: 'beta' });
     await expect(page.locator('#inspect-popup')).toContainText('專案：beta');
-    await hudClearOf('#inspect-popup');
+    await tabsClearOf('#inspect-popup');
+    await expectNoLeak();
   });
 
-  await test.step("Grok turns red when only beta's STATE.md says Grok is out", async () => {
+  await test.step("Grok turns red in beta's room only, whose own STATE.md says Grok is out", async () => {
     writeState(beta, `- grok exhausted_at=${iso(Date.now())} resets_at=${iso(Date.now() + 60 * 60_000)}`);
     await expect.poll(async () => (await state()).creatures.find((c) => c.id === 'grok')!.quotaColor).toBe('red');
-    expect((await state()).projects).toEqual([
-      { name: 'alpha', sessions: 1, grokExhausted: false },
-      { name: 'beta', sessions: 1, grokExhausted: true },
-    ]);
+    await toRoom('alpha');
+    await expect.poll(async () => (await state()).creatures.find((c) => c.id === 'grok')!.quotaColor).toBe('normal');
+    await toRoom('beta');
+    await expect.poll(async () => (await state()).creatures.find((c) => c.id === 'grok')!.quotaColor).toBe('red');
   });
 
-  await test.step('a call from beta shows the banner, and the HUD covers none of it', async () => {
+  await test.step("a call from the room shown shows the banner, and the tabs cover none of it", async () => {
     hook(permissionRequest('Bash', { command: 'npm publish' }), 's-beta', beta);
     await expect(page.locator('#find-me-banner')).toBeVisible();
-    await hudClearOf('#find-me-banner');
+    await tabsClearOf('#find-me-banner');
+    await expect(tab('beta').locator('.mark')).toHaveText('!');
   });
 
   // In isolated mode the cabinet's project is always the data dir's own `cabinet/project` folder (M3 D8).
-  await test.step('the file cabinet and the model menu stay on what they were bound to, never beta', async () => {
+  await test.step("the model menu names the room shown, and the cabinet stays on the data dir's", async () => {
     await walkTo({ x: 16, y: 2 }, 'xy');
     await page.keyboard.press('Enter');
     await expect(page.locator('#file-cabinet')).toBeVisible();
     await expect(page.locator('#file-cabinet')).toContainText('專案：project');
-    await expect(page.locator('#file-cabinet')).not.toContainText('beta');
-    await hudClearOf('#file-cabinet');
+    await tabsClearOf('#file-cabinet');
     await page.keyboard.press('Escape');
     await expect(page.locator('#file-cabinet')).toBeHidden();
     await page.keyboard.press('m');
     await expect(page.locator('#model-switch-menu')).toBeVisible();
-    await expect(page.locator('#model-switch-menu')).toContainText('專案 alpha');
-    await expect(page.locator('#model-switch-menu')).not.toContainText('beta');
-    await hudClearOf('#model-switch-menu');
-    expect(await page.evaluate(async () => [(await window.pixelApi.listCabinet()).projectName, (await window.pixelApi.listModelOptions()).projectName])).toEqual(['project', 'alpha']);
+    await expect(page.locator('#model-switch-menu')).toContainText('專案 beta');
+    await tabsClearOf('#model-switch-menu');
     await page.keyboard.press('Escape');
     await expect(page.locator('#model-switch-menu')).toBeHidden();
+    await toRoom('alpha');
+    expect(await page.evaluate(async () => [(await window.pixelApi.listCabinet()).projectName, (await window.pixelApi.listModelOptions()).projectName])).toEqual(['project', 'alpha']);
     await expectNoLeak();
   });
 
-  await test.step("beta's session ends: only alpha is left, and every label goes, though beta's subagent still works", async () => {
+  await test.step("beta's session ends: its tab stays while its subagent still works", async () => {
     hook(sessionEnd(), 's-beta', beta);
-    await expect(hud()).toHaveText('專案：alpha');
-    await expect.poll(async () => (await state()).projects).toEqual([{ name: 'alpha', sessions: 1, grokExhausted: false }]);
-    await expect(visibleLabels()).toHaveCount(0);
+    await expect.poll(() => roomDump('beta')).toMatchObject({ sessions: 0 });
+    await expect.poll(tabTexts).toEqual(['1alpha*', '2beta', '＋']);
+    await toRoom('beta');
     expect(await byKey('subagent:agent-beta')).toMatchObject({ state: 'working', project: 'beta' });
-    await shot('03-one-project-no-labels');
+    await shot('03-beta-session-ended');
     await expectNoLeak();
   });
 });

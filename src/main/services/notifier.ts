@@ -9,7 +9,7 @@ import { writeTextAtomic } from '../../shared/launcher.ts';
 import { spriteKey } from '../../shared/looks.ts';
 import { opensModelMenu } from '../../shared/model-switch.ts';
 import { opensWorkflowBoard } from '../../shared/workflow.ts';
-import type { FindMeCall, FindMeEntry, FindMeEvent } from '../../shared/types.ts';
+import type { FindMeEntry, FindMeEvent, RoomCall } from '../../shared/types.ts';
 
 export interface NotifierDeps {
   /** `find-me.jsonl`. */
@@ -18,7 +18,7 @@ export interface NotifierDeps {
   homeDir: string;
   /** Isolated mode (tests, verify runs) never shows a real toast. */
   isolated: boolean;
-  showToast(entry: FindMeEntry): void;
+  showToast(event: FindMeEvent): void;
   send(event: FindMeEvent): void;
   onError(error: unknown): void;
   /** How many call ids it remembers to drop a repeat. */
@@ -27,7 +27,7 @@ export interface NotifierDeps {
 
 export interface Notifier {
   /** Never throws: a failed write or toast goes to `onError`, and the call still reaches the renderer. */
-  notify(calls: readonly FindMeCall[]): void;
+  notify(calls: readonly RoomCall[]): void;
   /** The log, newest first, at most 100. */
   list(): FindMeEntry[];
 }
@@ -62,10 +62,10 @@ export function createNotifier({ logPath, homeDir, isolated, showToast, send, on
       for (const call of calls) {
         if (!firstTime(call.id)) continue;
         const line = formatFindMeLine(call, homeDir);
-        const entry = JSON.parse(line) as FindMeEntry;
+        const event: FindMeEvent = { ...(JSON.parse(line) as FindMeEntry), room: call.room, toast: call.tier === 1 };
         attempt(() => append(line));
-        if (entry.tier === 1 && !isolated) attempt(() => showToast(entry));
-        attempt(() => send({ ...entry, toast: entry.tier === 1 }));
+        if (event.toast && !isolated) attempt(() => showToast(event));
+        attempt(() => send(event));
       }
     },
     list() {
@@ -81,9 +81,12 @@ export function createNotifier({ logPath, homeDir, isolated, showToast, send, on
   };
 }
 
-/** A Tier 1 toast's text (D6): the creature's name as the inspect card shows it (by its look), then the summary. */
+/**
+ * A Tier 1 toast's text (D6): the room's project in the title, as the window's title names it (12/10 第 11 點), then
+ * the creature's name as the inspect card shows it (by its look) and the summary.
+ */
 export const findMeToast = (entry: FindMeEntry, names: ReadonlyMap<string, string>): { title: string; body: string } => ({
-  title: 'Pixel Office',
+  title: entry.project === null ? 'Pixel Office' : `Pixel Office: ${entry.project}`,
   body: `${names.get(spriteKey(entry.look)) ?? entry.look}：${entry.summary}`,
 });
 
@@ -115,19 +118,23 @@ export function bringToFront(win: FrontableWindow | null | undefined): void {
 export const OPEN_MODEL_MENU = 'office:open-model-menu';
 /** The channel main sends on a toast click that should open the workflow board, its workflow ran out (M8 D6). */
 export const OPEN_WORKFLOW_BOARD = 'office:open-workflow-board';
+/** The channel main sends, with the room's id, on a toast click for a call from another room (12/10 第 11 點). */
+export const OPEN_ROOM = 'office:open-room';
 
 export interface ToastTarget extends FrontableWindow {
-  webContents: { isDestroyed(): boolean; send(channel: string): void };
+  webContents: { isDestroyed(): boolean; send(channel: string, ...args: unknown[]): void };
 }
 
 /**
- * A toast click: brings the office forward; for Opus running out asks it to open the model switch menu, and for a
- * workflow that ran out, the workflow board.
+ * A toast click: brings the office forward; for a call from a room other than `currentRoom` (an id) asks it to switch
+ * there, where the creature then walks over; for Opus running out to open the model switch menu, and for a workflow
+ * that ran out, the workflow board.
  */
-export function onToastClick(entry: Pick<FindMeEntry, 'reason'>, win: ToastTarget | null | undefined): void {
+export function onToastClick(event: Pick<FindMeEvent, 'reason' | 'room'>, win: ToastTarget | null | undefined, currentRoom: number | null): void {
   if (!win || win.isDestroyed()) return;
   bringToFront(win);
   if (win.webContents.isDestroyed()) return;
-  if (opensModelMenu(entry)) win.webContents.send(OPEN_MODEL_MENU);
-  else if (opensWorkflowBoard(entry)) win.webContents.send(OPEN_WORKFLOW_BOARD);
+  if (event.room !== null && event.room !== currentRoom) win.webContents.send(OPEN_ROOM, event.room);
+  else if (opensModelMenu(event)) win.webContents.send(OPEN_MODEL_MENU);
+  else if (opensWorkflowBoard(event)) win.webContents.send(OPEN_WORKFLOW_BOARD);
 }

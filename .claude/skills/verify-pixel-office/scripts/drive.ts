@@ -12,7 +12,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { _electron, type ElectronApplication, type Page } from 'playwright';
 import { DEMO_AGY, DEMO_CLAUDE, DEMO_SNIPPETS, seedDemoConversations } from '../../../../fixtures/conversation-fixtures.ts';
-import { FAKE_KEY, KEYED_DESCRIPTION_SHOWN, agentInput, agentLaunched, permissionRequest, postToolUse, preToolUse, sessionEnd, subagentStart, subagentStop, type Caller } from '../../../../fixtures/hook-payloads.ts';
+import { FAKE_KEY, KEYED_DESCRIPTION_SHOWN, agentInput, agentLaunched, permissionRequest, postToolUse, preToolUse, sessionEnd, stop, subagentStart, subagentStop, type Caller } from '../../../../fixtures/hook-payloads.ts';
 import { MONITOR_SCREEN, STATE_CUE, ZZZ, popupLines, type Cue } from '../../../../src/renderer/visuals.ts';
 import { findAgyGroup, parseAgyUsage } from '../../../../src/shared/formats.ts';
 import { HOOK_EVENTS, packagedAgyHookSnippet } from '../../../../src/shared/hook-snippet.ts';
@@ -1792,11 +1792,15 @@ async function overflow(s: Session, running: string[]): Promise<void> {
 /** What each project's STATE.md says besides its 額度 block: it must never reach the screen or the dump. */
 const FREE_TEXT = 'FREE-TEXT-MARKER-verify';
 
-/** Two projects in one office: the HUD, project tags, each card's project, Grok from every STATE.md, and no leak. */
+/**
+ * Two projects, two rooms (12/10 第 11 點): a tab each, every room its own Koru, subagents and Grok, the number keys and
+ * a click switching, a call from the other room on the banner and its tab, its creature walking over once the player
+ * goes there, and no leak.
+ */
 async function multiProject(s: Session): Promise<void> {
   const { press, hook, waitState, shot, walkTo } = stepsFor(s);
   const office = parseOffice(OFFICE_ROWS);
-  const [G1, G2] = office.guestSeats;
+  const [G1] = office.guestSeats;
   const [alpha, beta] = ['alpha', 'beta'].map((name) => join(s.scratch.dataDir, name));
   const argv = await s.app.evaluate(() => process.argv);
   const at = argv.indexOf('--project');
@@ -1812,31 +1816,22 @@ async function multiProject(s: Session): Promise<void> {
   const quotaLine = (model: string) => `- ${model} exhausted_at=${new Date().toISOString()} resets_at=${new Date(Date.now() + HOUR_MS).toISOString()}`;
   /** A hook payload from session `id`, working in `cwd`. */
   const from = (payload: object, id: string, cwd: string) => ({ ...payload, session_id: id, cwd });
-  const hud = () => s.page.evaluate(() => document.getElementById('project-hud')!.textContent ?? '');
-  const labels = async () =>
-    (
-      await s.page.evaluate(() =>
-        [...document.querySelectorAll('#label-layer .project-label:not([hidden])')].map((el) => {
-          const r = el.getBoundingClientRect();
-          return { text: el.textContent ?? '', x: r.x, y: r.y };
-        }),
-      )
-    )
-      // Right of the head: the left edge one pixel past the sprite, the top two screen pixels under the head's.
-      .map((l) => ({ ...l, tile: { x: Math.round((l.x - (TILE_SIZE + 1) * ZOOM) / ROW), y: Math.round((l.y - 2) / ROW) } }))
-      .sort((a, b) => a.tile.x - b.tile.x);
-  const clearOfHud = async (selector: string) => {
+  /** Each tab as `<number><name>[!][✕]`, the current one starred, then 「＋」. */
+  const tabs = () => s.page.evaluate(() => [...document.querySelectorAll('#room-tabs > *')].map((el) => `${el.textContent}${el.classList.contains('current') ? '*' : ''}`).join(' '));
+  const clickTab = (name: string) =>
+    s.page.evaluate((n) => [...document.querySelectorAll<HTMLElement>('#room-tabs .tab')].find((el) => el.querySelector('.name')?.textContent === n)!.click(), name);
+  const clearOfTabs = async (selector: string) => {
     const r = await s.page.evaluate((sel) => {
       const box = (el: Element) => {
         const b = el.getBoundingClientRect();
         return { x: b.x, y: b.y, width: b.width, height: b.height };
       };
-      const hudEl = document.getElementById('project-hud')!;
+      const tabsEl = document.getElementById('room-tabs')!;
       const other = document.querySelector(sel)!;
-      return { hud: box(hudEl), other: box(other), drawnOver: Boolean(hudEl.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING) };
+      return { tabs: [...tabsEl.children].map(box), other: box(other), drawnOver: Boolean(tabsEl.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING) };
     }, selector);
-    const overlap = r.hud.x < r.other.x + r.other.width && r.other.x < r.hud.x + r.hud.width && r.hud.y < r.other.y + r.other.height && r.other.y < r.hud.y + r.hud.height;
-    check(s, `the HUD covers none of ${selector}, which is drawn over it`, r.other.width > 0 && !overlap && r.drawnOver, r);
+    const overlap = r.tabs.some((t) => t.x < r.other.x + r.other.width && r.other.x < t.x + t.width && t.y < r.other.y + r.other.height && r.other.y < t.y + t.height);
+    check(s, `the tabs cover none of ${selector}, which is drawn over them`, r.other.width > 0 && !overlap && r.drawnOver, r);
   };
   const noLeak = async (when: string) => {
     const dump = show(await readState(s));
@@ -1848,89 +1843,82 @@ async function multiProject(s: Session): Promise<void> {
 
   writeState(alpha);
   writeState(beta, quotaLine('neon'));
-  const alone = await until(s, hud, (t) => t === '專案：alpha');
+  const alone = await until(s, tabs, (t) => t === '1alpha* ＋');
   const start = await readState(s);
-  check(s, 'the bound project alpha is listed alone before any session, Grok is not out, and no creature carries a tag', alone === '專案：alpha' && show(start.projects) === show([{ name: 'alpha', sessions: 0, grokExhausted: false }]) && creatureOf(start, 'grok').quotaColor !== 'red' && (await labels()).length === 0, { hud: alone, projects: start.projects });
+  check(s, 'the project the office opened on is the only tab, pinned and current, and Grok is not out', alone === '1alpha* ＋' && start.currentRoom === 'alpha' && start.rooms.length === 1 && start.rooms[0].pinned && creatureOf(start, 'grok').quotaColor !== 'red', { tabs: alone, rooms: start.rooms });
 
   await hook('alpha SubagentStart', from(subagentStart('agent-alpha', 'Explore'), 's-alpha', alpha));
   await hook('beta SubagentStart', from(subagentStart('agent-beta', 'Explore'), 's-beta', beta));
   await hook('beta Edit', from(preToolUse('Edit', { file_path: 'src/b.ts', old_string: 'a', new_string: 'b' }, 'toolu_multi_1'), 's-beta', beta));
-  const both = await until(s, hud, (t) => t === '專案：alpha · beta');
-  await waitState('projects.1.name=beta');
-  const two = await readState(s);
-  check(s, 'a session in each project: the HUD lists both, the bound one first', both === '專案：alpha · beta' && show(two.projects) === show([{ name: 'alpha', sessions: 1, grokExhausted: false }, { name: 'beta', sessions: 1, grokExhausted: false }]), { hud: both, projects: two.projects });
-  await shot('hud-two-projects');
-
+  const both = await until(s, tabs, (t) => t === '1alpha* 2beta ＋');
   await waitState('creature:subagent:agent-alpha.visit=seated', 15_000);
-  await waitState('creature:subagent:agent-beta.visit=seated', 15_000);
-  // The dump says seated as the last step starts; a tag rides with the sprite until that step's tween ends.
-  const placed = show([{ text: 'alpha', tile: G1 }, { text: 'beta', tile: office.seats.opus }, { text: 'beta', tile: G2 }]);
-  const tags = await until(s, labels, (l) => show(l.map(({ text, tile }) => ({ text, tile }))) === placed, 2_000);
-  const busy = await readState(s);
+  const inAlpha = await readState(s);
   check(
     s,
-    'each busy creature carries its own project beside its head, subagents included, under the top of the head; idle ones none',
-    show(tags.map(({ text, tile }) => ({ text, tile }))) === placed &&
-      tags.every((l) => l.y >= l.tile.y * ROW) &&
-      creatureOf(busy, 'opus').project === 'beta' &&
-      creatureIn(busy, 'subagent:agent-alpha')?.project === 'alpha' &&
-      creatureIn(busy, 'subagent:agent-beta')?.project === 'beta',
-    tags,
+    "a session in each project: beta gets its own tab, and alpha's room shows alpha's subagent on the first guest seat, none of beta's",
+    both === '1alpha* 2beta ＋' && show(creatureIn(inAlpha, 'subagent:agent-alpha')?.tile) === show(G1) && creatureIn(inAlpha, 'subagent:agent-beta') === undefined && creatureOf(inAlpha, 'opus').state !== 'working',
+    { tabs: both, rooms: inAlpha.rooms },
   );
-  await shot('project-tags');
+  await shot('room-alpha');
+
+  await press('2');
+  await waitState('currentRoom=beta');
+  await waitState('creature:subagent:agent-beta.visit=seated', 15_000);
+  const inBeta = await readState(s);
+  const title = await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getTitle());
+  check(
+    s,
+    "the 2 key shows beta's room: its own Koru at work, its own subagent on the first guest seat, the window titled after it",
+    (await tabs()) === '1alpha 2beta* ＋' && creatureOf(inBeta, 'opus').state === 'working' && creatureOf(inBeta, 'opus').project === 'beta' && show(creatureIn(inBeta, 'subagent:agent-beta')?.tile) === show(G1) && creatureIn(inBeta, 'subagent:agent-alpha') === undefined && title === 'Pixel Office: beta',
+    { title, creatures: inBeta.creatures.filter((c) => c.subagent !== null || c.id === 'opus').map((c) => [c.instanceId, c.state, c.project]) },
+  );
+  await shot('room-beta');
 
   const cardText = () => s.page.evaluate(() => document.getElementById('inspect-popup')!.textContent ?? '');
   await walkTo('ArrowUp', 'y', G1.y - 1);
   await walkTo('ArrowLeft', 'x', G1.x);
-  await waitState('popup.instanceId=subagent:agent-alpha');
-  const alphaCard = await until(s, cardText, (t) => t.includes('專案：alpha'), 2_000);
-  check(s, "alpha's subagent's card shows 專案：alpha", (await readState(s)).popup?.project === 'alpha' && alphaCard.includes('專案：alpha'), alphaCard);
-  await noLeak('with a card open');
-  await walkTo('ArrowRight', 'x', G2.x);
   await waitState('popup.instanceId=subagent:agent-beta');
   const betaCard = await until(s, cardText, (t) => t.includes('專案：beta'), 2_000);
   check(s, "beta's subagent's card shows 專案：beta", (await readState(s)).popup?.project === 'beta' && betaCard.includes('專案：beta') && !betaCard.includes('alpha'), betaCard);
-  await clearOfHud('#inspect-popup');
+  await clearOfTabs('#inspect-popup');
+  await noLeak('with a card open');
   await shot('card-beta');
 
   writeState(beta, quotaLine('grok'));
   await waitState('creature:grok.quotaColor=red');
-  const red = await readState(s);
-  check(s, "Grok turns red when only beta's STATE.md says Grok is out", show(red.projects.map((p) => [p.name, p.grokExhausted])) === show([['alpha', false], ['beta', true]]), red.projects);
-  await shot('grok-red');
+  await press('1');
+  await waitState('currentRoom=alpha');
+  const alphaGrok = await until(s, () => readState(s), (st) => creatureOf(st, 'grok').quotaColor !== 'red', 3_000);
+  check(s, "Grok turns red in beta's room, whose own STATE.md says Grok is out, and stays normal in alpha's", creatureOf(alphaGrok, 'grok').quotaColor !== 'red', creatureOf(alphaGrok, 'grok').quotaColor);
 
-  const besideFile = { x: office.file.x, y: office.file.y + 1 };
-  await walkTo('ArrowRight', 'x', besideFile.x);
-  await walkTo('ArrowUp', 'y', besideFile.y);
-  await press('Enter');
-  await until(s, () => readState(s), (st) => st.logView !== null);
-  await clearOfHud('#find-me-log');
-  await shot('log-window');
-  await press('Escape');
-  await waitState('logView=null');
+  await hook('beta Stop', from(stop([], 's-beta'), 's-beta', beta));
+  const banner = await until(s, () => s.page.evaluate(() => document.getElementById('find-me-banner')!.innerText), (t) => t.includes('beta：'), 5_000);
+  const called = await readState(s);
+  check(
+    s,
+    "beta's Koru finishes while the player is in alpha: the banner names beta and offers the switch, beta's tab shows 「!」, and nobody walks here",
+    banner.includes('beta：Koru 找你') && banner.includes('→ 點這裡切過去') && (await tabs()).includes('2beta!') && creatureOf(called, 'opus').visit === 'seated',
+    { banner, tabs: await tabs() },
+  );
+  await clearOfTabs('#find-me-banner');
+  await shot('call-from-beta');
+  await s.page.evaluate(() => document.getElementById('find-me-banner')!.click());
+  await waitState('currentRoom=beta');
+  const walking = await until(s, () => readState(s), (st) => creatureOf(st, 'opus').visit !== 'seated', 5_000);
+  check(s, "a click on the banner goes to beta, and beta's Koru walks over to the player", creatureOf(walking, 'opus').visit !== 'seated', creatureOf(walking, 'opus').visit);
+  await shot('koru-walks-in-beta');
 
   await press('m');
   await waitState('modelMenu.open=true');
-  const menu = await until(s, () => s.page.evaluate(() => document.getElementById('model-switch-menu')!.textContent ?? ''), (t) => t.includes('專案 alpha'), 2_000);
-  check(s, 'the model menu stays on the bound project alpha, never beta', menu.includes('專案 alpha') && !menu.includes('beta'), menu);
-  await clearOfHud('#model-switch-menu');
+  const menu = await until(s, () => s.page.evaluate(() => document.getElementById('model-switch-menu')!.textContent ?? ''), (t) => t.includes('專案 beta'), 2_000);
+  check(s, 'the model menu names the room shown, beta', menu.includes('專案 beta') && !menu.includes('alpha'), menu);
+  await clearOfTabs('#model-switch-menu');
   await shot('model-menu');
   await press('Escape');
   await waitState('modelMenu.open=false');
+  await clickTab('alpha');
+  await waitState('currentRoom=alpha');
   await noLeak('with the windows closed again');
-
-  await hook('beta SessionEnd', from(sessionEnd(), 's-beta', beta));
-  const one = await until(s, hud, (t) => t === '專案：alpha');
-  const ended = await until(s, () => readState(s), (st) => st.projects.length === 1);
-  const after = await until(s, labels, (l) => l.length === 0);
-  check(
-    s,
-    "beta's session ends: the HUD shows alpha alone and every tag goes, though beta's subagent still works",
-    one === '專案：alpha' && show(ended.projects) === show([{ name: 'alpha', sessions: 1, grokExhausted: false }]) && after.length === 0 && creatureIn(ended, 'subagent:agent-beta')?.state === 'working' && creatureIn(ended, 'subagent:agent-beta')?.project === 'beta',
-    { hud: one, projects: ended.projects, labels: after },
-  );
-  await shot('one-project-no-tags');
-  await noLeak('after the session ended');
   await quiet(s);
 }
 
@@ -2005,7 +1993,7 @@ async function autoUpdate(s: Session): Promise<void> {
  * over with the news. Quota goes in through `emit.ts quota --window week`, as agy's poll would write it.
  */
 /** The desk labels (12/9 第 3 點) under the standard workflow, and under 只用 Claude. */
-const STANDARD_LABELS = { opus: '主控', neon: '分析、審查、高風險、Google、讀檔', hydrogen: '', grok: 'X', sonnet: '' };
+const STANDARD_LABELS = { opus: '主控：Google', neon: '分析、審查、高風險、讀檔', hydrogen: '', grok: 'X', sonnet: '' };
 const CLAUDE_ONLY_LABELS = { opus: '主控：分析、Google', neon: '', hydrogen: '', grok: 'X', sonnet: '審查(Sonnet)、高風險(Fable)、讀檔(Haiku)' };
 
 /**
@@ -2054,7 +2042,7 @@ async function workflowBoard(s: Session): Promise<void> {
   await emit('quota', '--model', 'neon', '--remaining', '0', '--window', 'week', '--resets-at', nextWeek);
   await waitState('creature:neon.quotaColor=red');
 
-  await checkDeskLabels(s, 'with nothing written, each desk is labelled with its roles in the standard workflow', STANDARD_LABELS);
+  await checkDeskLabels(s, 'with nothing written, each desk is labelled with its roles in the standard workflow: Google on the controller, every other Gemini role on Prizu', STANDARD_LABELS);
   await walkTo('ArrowUp', 'y', below.y);
   const blocked = await press('ArrowUp');
   check(s, 'the board stands on the wall above the spawn: the player stops below it, facing it', sameTile(blocked.after.player.tile, below) && blocked.after.player.facing === 'up', blocked.after.player);
@@ -2122,7 +2110,7 @@ async function workflowBoard(s: Session): Promise<void> {
   await waitState('workflowBoard.notice=已停用：規則檔刪掉了，新的 session 會照 CLAUDE.md 的分工');
   const offTitle = (await lines())[0];
   check(s, 'Enter on 停用 deletes the rules file, records nothing written, and the title says CLAUDE.md is in effect', !existsSync(rules) && workflowJson().active === null && offTitle === '分工板 · 目前：還沒寫入過（照 CLAUDE.md 的分工） · 草稿未寫入', { rulesWritten: existsSync(rules), active: workflowJson().active, offTitle });
-  await checkDeskLabels(s, 'turned off, the desk labels go back to the standard workflow: every Gemini role on Prizu', STANDARD_LABELS);
+  await checkDeskLabels(s, 'turned off, the desk labels go back to the standard workflow: Google on the controller, every other Gemini role on Prizu', STANDARD_LABELS);
   await shot('disabled');
   await press('Escape');
   await waitState('workflowBoard=null');

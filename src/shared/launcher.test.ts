@@ -1,10 +1,11 @@
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ClaudeLaunch, CodexLaunch, ControllerId, SwitchLaunchChoice } from './types.ts';
 import type { AccountAction, AccountId } from './accounts.ts';
-import { accountLaunchPlan, findWindowsTerminal, launchTarget, loadLastProject, relaunchArgs, sameFolder, saveLastProject, switchLaunchPlan, switchTerminalCommand } from './launcher.ts';
+import { accountLaunchPlan, findWindowsTerminal, launchTarget, loadLauncher, saveLauncher, switchLaunchPlan, switchTerminalCommand } from './launcher.ts';
+import { MAX_PINNED_ROOMS } from './rooms.ts';
 import { HANDOFF_PROMPT } from './model-switch.ts';
 import { terminalPrograms } from './system-exe.ts';
 
@@ -95,20 +96,34 @@ describe('launcher.json', () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  it('round-trips the last project and leaves no temp file behind', () => {
-    expect(loadLastProject(file)).toBeUndefined();
-    saveLastProject(file, dir);
-    saveLastProject(file, join(dir, 'next'));
-    expect(loadLastProject(file)).toBe(join(dir, 'next'));
+  it('round-trips the last project and the pinned rooms, and leaves no temp file behind', () => {
+    expect(loadLauncher(file)).toEqual({ lastProject: undefined, projects: [] });
+    saveLauncher(file, { lastProject: dir, projects: [] });
+    const next = { lastProject: join(dir, 'next'), projects: [join(dir, 'next'), join(dir, 'other')] };
+    saveLauncher(file, next);
+    expect(loadLauncher(file)).toEqual(next);
     expect(readdirSync(join(dir, 'user-data'))).toEqual(['launcher.json']);
   });
 
-  it('a corrupt file or a wrong type means no last project', () => {
-    saveLastProject(file, dir);
+  it('keeps lastProject where 0.4.0 reads it, and reads a 0.4.0 file as no pinned rooms (12/10 第 11 點)', () => {
+    saveLauncher(file, { lastProject: dir, projects: [dir] });
+    expect(JSON.parse(readFileSync(file, 'utf8')).lastProject).toBe(dir);
+    writeFileSync(file, JSON.stringify({ lastProject: dir }));
+    expect(loadLauncher(file)).toEqual({ lastProject: dir, projects: [] });
+  });
+
+  it('a corrupt file or a wrong type means no last project; only full paths are pinned, the newest eight', () => {
+    expect(MAX_PINNED_ROOMS).toBe(8);
+    saveLauncher(file, { lastProject: dir, projects: [] });
     for (const text of ['{"lastProject": "C:\\\\x', 'null', '42', '[]', '{"lastProject": 7}', '{"lastProject": "relative\\\\dir"}']) {
       writeFileSync(file, text);
-      expect(loadLastProject(file), text).toBeUndefined();
+      expect(loadLauncher(file).lastProject, text).toBeUndefined();
     }
+    const many = Array.from({ length: 10 }, (_, i) => join(dir, `p${i}`));
+    writeFileSync(file, JSON.stringify({ projects: ['relative', 7, null, ...many] }));
+    expect(loadLauncher(file).projects).toEqual(many.slice(-8));
+    writeFileSync(file, JSON.stringify({ projects: 'C:\\x' }));
+    expect(loadLauncher(file).projects).toEqual([]);
   });
 });
 
@@ -216,6 +231,17 @@ describe('switchTerminalCommand with a launch choice (12/8)', () => {
     ['agy:claude-opus-5-5-high', { kind: 'resume', id: ID.toUpperCase() }],
   ] as const)('refuses %s with %j before it reaches a command line', (controller, launch) => {
     for (const wtPath of [WT, null]) expect(() => command(controller, launch as SwitchLaunchChoice, wtPath)).toThrow(/invalid launch/);
+  });
+
+  it("starts each CLI alone for a room's 「＋」, with no hand-off prompt: nothing runs until the player types (審查第 3 點)", () => {
+    const alone = (controller: ControllerId, launch: { claude?: ClaudeLaunch; codex?: CodexLaunch } = {}) =>
+      switchTerminalCommand({ system: SYSTEM, projectDir, wtPath: WT, controller, launch: { kind: 'interactive' }, claude: launch.claude ?? null, codex: launch.codex ?? null }).args.at(-1);
+    expect(alone('claude')).toBe('claude');
+    expect(alone('claude', { claude: { model: 'opus', effort: 'high' } })).toBe('claude --model opus --effort high');
+    expect(alone('agy:claude-opus-5-5-high')).toBe("$env:PIXEL_OFFICE_AGY_ROLE='controller'\\; try { agy --model claude-opus-5-5-high } finally { Remove-Item Env:PIXEL_OFFICE_AGY_ROLE -ErrorAction SilentlyContinue }");
+    expect(alone('codex')).toBe('codex');
+    expect(alone('codex', { codex: { effort: 'xhigh' } })).toBe('codex -c model_reasoning_effort=xhigh');
+    for (const controller of ['claude', 'agy:claude-opus-5-5-high', 'codex'] as const) expect(alone(controller)).not.toContain(HANDOFF_PROMPT);
   });
 
   it('switchLaunchPlan passes the choice on to the real plan and to the fake terminal', () => {
@@ -411,41 +437,5 @@ describe('launchTarget (a double-click asks for a folder only the first time)', 
     expect(launchTarget({ projectArg: undefined, lastProject: BETA, updated: true })).toEqual({ dir: BETA, ask: false, terminal: false });
     expect(launchTarget({ projectArg: ALPHA, lastProject: BETA, updated: true })).toEqual({ dir: ALPHA, ask: false, terminal: false });
     expect(launchTarget({ projectArg: undefined, lastProject: undefined, updated: true })).toEqual({ dir: undefined, ask: false, terminal: false });
-  });
-});
-
-describe('sameFolder (picking the folder the office already shows changes nothing; Neon review)', () => {
-  it('on Windows ignores case, a trailing separator and the slash direction', () => {
-    expect(sameFolder('C:\\work\\alpha', 'c:\\Work\\ALPHA\\', 'win32')).toBe(true);
-    expect(sameFolder('C:/work/alpha', 'C:\\work\\alpha', 'win32')).toBe(true);
-    expect(sameFolder('C:\\work\\alpha', 'C:\\work\\alpha\\..\\alpha', 'win32')).toBe(true);
-    expect(sameFolder('C:\\work\\alpha', 'C:\\work\\beta', 'win32')).toBe(false);
-  });
-
-  it('elsewhere case counts', () => {
-    expect(sameFolder('/work/alpha', '/work/alpha/', 'linux')).toBe(true);
-    expect(sameFolder('/work/alpha', '/work/Alpha', 'linux')).toBe(false);
-  });
-
-  it('a folder never matches none', () => {
-    expect(sameFolder('C:\\work\\alpha', undefined, 'win32')).toBe(false);
-  });
-});
-
-describe('relaunchArgs (a click on the project name switches the project)', () => {
-  const NEW = 'C:/work/new project';
-
-  it('drops the old --project and its value, and launches in the new folder', () => {
-    expect(relaunchArgs(['--project', 'C:/work/old'], NEW)).toEqual(['--launch', '--project', NEW]);
-  });
-
-  it('keeps what else the app started with (the app folder in development), and drops --updated and a second --launch', () => {
-    expect(relaunchArgs(['.', '--launch', '--project', 'C:/work/old', '--updated'], NEW)).toEqual(['.', '--launch', '--project', NEW]);
-    expect(relaunchArgs(['--updated'], NEW)).toEqual(['--launch', '--project', NEW]);
-    expect(relaunchArgs([], NEW)).toEqual(['--launch', '--project', NEW]);
-  });
-
-  it('drops every --project, so the old one can never win on the next start', () => {
-    expect(relaunchArgs(['--project', 'C:/a', '--project', 'C:/b'], NEW)).toEqual(['--launch', '--project', NEW]);
   });
 });

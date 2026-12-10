@@ -3,14 +3,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FAKE_KEY } from '../../../fixtures/hook-payloads.ts';
-import type { FindMeCall, FindMeEntry, FindMeEvent } from '../../shared/types.ts';
-import { bringToFront, createNotifier, findMeToast, type FrontableWindow, type NotifierDeps, onToastClick, OPEN_MODEL_MENU, OPEN_WORKFLOW_BOARD, type ToastTarget } from './notifier.ts';
+import type { FindMeEntry, FindMeEvent, RoomCall } from '../../shared/types.ts';
+import { bringToFront, createNotifier, findMeToast, type FrontableWindow, type NotifierDeps, onToastClick, OPEN_MODEL_MENU, OPEN_ROOM, OPEN_WORKFLOW_BOARD, type ToastTarget } from './notifier.ts';
 
 const HOME = 'C:\\Users\\demo';
 
 let dir: string;
 let logPath: string;
-let toasts: FindMeEntry[];
+let toasts: FindMeEvent[];
 let sent: FindMeEvent[];
 let errors: unknown[];
 
@@ -35,7 +35,7 @@ const notifier = (deps: Partial<NotifierDeps> = {}) =>
   });
 
 let seq = 0;
-const call = (fields: Partial<FindMeCall> = {}): FindMeCall => ({
+const call = (fields: Partial<RoomCall> = {}): RoomCall => ({
   id: `opus_stop:model:opus:s1:${seq++}`,
   ts: '2026-12-06T01:00:00.000Z',
   model: 'opus',
@@ -44,10 +44,11 @@ const call = (fields: Partial<FindMeCall> = {}): FindMeCall => ({
   tier: 1,
   reason: 'opus_stop',
   project: `${HOME}\\projects\\demo-office`,
+  room: 3,
   summary: '這輪做完了',
   ...fields,
 });
-const grokDone = (fields: Partial<FindMeCall> = {}) =>
+const grokDone = (fields: Partial<RoomCall> = {}) =>
   call({ model: 'grok', instanceId: 'model:grok', tier: 2, reason: 'delegate_done', summary: 'Grok：查 Phaser 4 的社群反應', ...fields });
 
 const logLines = () => readFileSync(logPath, 'utf8').split('\n').filter(Boolean);
@@ -58,8 +59,9 @@ describe('notify', () => {
     notifier().notify([stop]);
     const entry: FindMeEntry = { v: 1, id: stop.id, ts: stop.ts, model: 'opus', look: 'opus', instanceId: 'model:opus', tier: 1, reason: 'opus_stop', project: 'demo-office', summary: '這輪做完了' };
     expect(logLines().map((line) => JSON.parse(line))).toEqual([entry]);
-    expect(toasts).toEqual([entry]);
-    expect(sent).toEqual([{ ...entry, toast: true }]);
+    // The room's id goes to the toast and the page, never to the log: the next run numbers its rooms anew.
+    expect(toasts).toEqual([{ ...entry, room: 3, toast: true }]);
+    expect(sent).toEqual([{ ...entry, room: 3, toast: true }]);
   });
 
   it('a Tier 2 call is logged and sent with toast false, and never toasts', () => {
@@ -181,8 +183,9 @@ describe('findMeToast', () => {
   const names = new Map([['creature_opus', 'Koru']]);
   const entry = (look: FindMeEntry['look']): FindMeEntry => ({ v: 1, ...call({ look }) });
 
-  it('titles the toast Pixel Office and names the creature by its look, as the inspect card does', () => {
-    expect(findMeToast(entry('opus'), names)).toEqual({ title: 'Pixel Office', body: 'Koru：這輪做完了' });
+  it("titles the toast with the room's project, as the window's title, and names the creature by its look, as the inspect card does", () => {
+    expect(findMeToast({ ...entry('opus'), project: 'demo-office' }, names)).toEqual({ title: 'Pixel Office: demo-office', body: 'Koru：這輪做完了' });
+    expect(findMeToast({ ...entry('opus'), project: null }, names).title).toBe('Pixel Office');
     // Koru's desk under agy's Gemini looks like Neon, and the toast names what walks over.
     expect(findMeToast(entry('neon'), new Map([...names, ['creature_neon', 'Prizu']])).body).toBe('Prizu：這輪做完了');
   });
@@ -239,41 +242,49 @@ describe('onToastClick (M5)', () => {
       setAlwaysOnTop: (flag) => void ops.push(`setAlwaysOnTop:${flag}`),
       focus: () => void ops.push('focus'),
       moveTop: () => void ops.push('moveTop'),
-      webContents: { isDestroyed: () => contentsGone, send: (channel) => void ops.push(`send:${channel}`) },
+      webContents: { isDestroyed: () => contentsGone, send: (channel, ...args) => void ops.push([`send:${channel}`, ...args].join(' ')) },
     };
     return { win, ops };
   };
 
   it('brings the office forward, then asks it to open the model menu, for Opus running out', () => {
     const { win, ops } = target();
-    onToastClick({ reason: 'opus_exhausted' }, win);
+    onToastClick({ reason: 'opus_exhausted', room: null }, win, 1);
     expect(ops).toEqual(['show', 'setAlwaysOnTop:true', 'focus', 'moveTop', 'setAlwaysOnTop:false', `send:${OPEN_MODEL_MENU}`]);
   });
 
   it('brings the office forward, then asks it to open the workflow board, for a workflow that ran out (M8)', () => {
     const { win, ops } = target();
-    onToastClick({ reason: 'workflow_expired' }, win);
+    onToastClick({ reason: 'workflow_expired', room: null }, win, 1);
     expect(ops.at(-1)).toBe(`send:${OPEN_WORKFLOW_BOARD}`);
     expect(ops).not.toContain(`send:${OPEN_MODEL_MENU}`);
   });
 
   it('only brings the office forward for any other call', () => {
     const { win, ops } = target();
-    onToastClick({ reason: 'opus_stop' }, win);
+    onToastClick({ reason: 'opus_stop', room: 1 }, win, 1);
     expect(ops).not.toContain(`send:${OPEN_MODEL_MENU}`);
     expect(ops).toContain('focus');
   });
 
+  it('asks the office to switch to the room of a call from another, by its id (12/10 第 11 點)', () => {
+    const { win, ops } = target();
+    onToastClick({ reason: 'opus_stop', room: 2 }, win, 1);
+    expect(ops.at(-1)).toBe(`send:${OPEN_ROOM} 2`);
+    onToastClick({ reason: 'waiting_user', room: 2 }, win, null);
+    expect(ops.at(-1)).toBe(`send:${OPEN_ROOM} 2`);
+  });
+
   it('sends nothing once the page is gone, while the window closes', () => {
     const { win, ops } = target(false, true);
-    onToastClick({ reason: 'opus_exhausted' }, win);
+    onToastClick({ reason: 'opus_exhausted', room: null }, win, 1);
     expect(ops).not.toContain(`send:${OPEN_MODEL_MENU}`);
   });
 
   it('does nothing without a live window', () => {
     const { win, ops } = target(true);
-    onToastClick({ reason: 'opus_exhausted' }, win);
-    onToastClick({ reason: 'opus_exhausted' }, null);
+    onToastClick({ reason: 'opus_exhausted', room: null }, win, 1);
+    onToastClick({ reason: 'opus_exhausted', room: null }, null, 1);
     expect(ops).toEqual([]);
   });
 });

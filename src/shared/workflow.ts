@@ -76,7 +76,8 @@ export const ROLE_OPTIONS: Readonly<Record<WorkflowRole, readonly RoleOption[]>>
   analysis: options(NEON_HIGH, CARBON_HIGH, HYDROGEN_HIGH, CONTROLLER, sub('fable', 'medium'), sub('sonnet', 'high'), CODEX),
   review: options(NEON_HIGH, CARBON_HIGH, HYDROGEN_HIGH, sub('fable', 'medium'), sub('opus', 'medium'), sub('sonnet', 'high'), sub('sonnet', 'medium'), CODEX),
   risky_review: options(NEON_HIGH, agy('gemini-4-neon-xhigh', 'Neon XHigh'), CARBON_HIGH, sub('fable', 'medium'), sub('opus', 'high'), sub('sonnet', 'high'), CODEX),
-  google: options(NEON_HIGH, HYDROGEN_HIGH, WEBSEARCH, sub('sonnet', 'medium')),
+  // Google research is the controller's own WebSearch by default, side by side with X research (12/10).
+  google: options(WEBSEARCH, NEON_HIGH, HYDROGEN_HIGH, sub('sonnet', 'medium')),
   x: options({ runner: { kind: 'grok' }, label: 'Grok' }, agy(NEON, 'Neon（限定 site:x.com）'), WEBSEARCH),
   bulk_read: options(NEON_HIGH, HYDROGEN_HIGH, sub('haiku', 'medium'), sub('sonnet', 'medium'), CODEX),
 };
@@ -390,12 +391,12 @@ export function quotaGroupOf(r: Runner, controller: ControllerId): QuotaGroup {
   }
 }
 
-/** What the board needs of the quota sources: the office's inputs, with the bound project's own STATE.md lines. */
+/** What the board needs of the quota sources: the office's inputs, with the current room's own STATE.md lines. */
 export interface WorkflowQuotaInputs {
   statusline: QuotaInputs['statusline'];
   agyUsage: QuotaInputs['agyUsage'];
-  /** The bound project's STATE.md 額度 lines; null without a bound project or a readable file. */
-  boundQuota: QuotaLine[] | null;
+  /** The current room's STATE.md 額度 lines (12/10 第 11 點); null without a readable file. */
+  roomQuota: QuotaLine[] | null;
   codexUsage: CodexUsage | null;
 }
 
@@ -462,15 +463,15 @@ function familyOf(r: Runner): string | null {
 export interface OptionQuota {
   group: QuotaGroup;
   weeklyPct: number | null;
-  /** Grayed until then (D7): its group is out, or the bound STATE.md pauses its model. Still selectable. */
+  /** Grayed until then (D7): its group is out, or the current room's STATE.md pauses its model. Still selectable. */
   pausedUntilMs: number | null;
 }
 
-/** An option's quota line and pause, read from its group and the bound project's STATE.md. */
-export function optionQuota(r: Runner, controller: ControllerId, groups: Readonly<Record<QuotaGroup, GroupQuota>>, boundQuota: readonly QuotaLine[] | null, nowMs: number): OptionQuota {
+/** An option's quota line and pause, read from its group and the current room's STATE.md. */
+export function optionQuota(r: Runner, controller: ControllerId, groups: Readonly<Record<QuotaGroup, GroupQuota>>, roomQuota: readonly QuotaLine[] | null, nowMs: number): OptionQuota {
   const group = quotaGroupOf(r, controller);
   const family = familyOf(r);
-  const stateResets = (boundQuota ?? [])
+  const stateResets = (roomQuota ?? [])
     .filter((line) => family !== null && line.modelId.toLowerCase().split(/[-_.]/).includes(family))
     .map((line) => Date.parse(line.resetsAt))
     .filter((ms) => ms > nowMs);
@@ -591,9 +592,9 @@ function howTo(role: WorkflowRole, r: Runner): string {
     case 'controller':
       return role === 'analysis' ? '主控自己做，不開子代理；STATE.md 記「分析：主控」，沒有 conversation_id' : '主控自己做，不開子代理';
     case 'websearch':
-      return role === 'x' ? '主控直接用 WebSearch，回報時說明 X 的覆蓋率會變差' : '主控直接用 WebSearch；要比對很多來源時才派 Sonnet 子代理（effort medium）';
+      return role === 'x' ? '主控直接用 WebSearch，回報時說明 X 的覆蓋率會變差' : '主控直接用 WebSearch，和 X 研究同時進行；要比對很多來源時才派 Sonnet 子代理（effort medium）';
     case 'grok':
-      return '透過 grok-x；只做研究，X 貼文標成「社群訊號」';
+      return '透過 grok-x，用背景執行；只搜 X，X 貼文標成「社群訊號」';
     case 'codex':
       if (role === 'analysis') return `${CODEX_CALL}；它不改檔，主控把結果寫進 .ai/plan.md`;
       return role === 'review' || role === 'risky_review' ? `${CODEX_CALL}；審查格式照 review.schema.json` : CODEX_CALL;
@@ -666,6 +667,7 @@ export function renderWorkflowRules({ active, templateName, utcOffsetMin }: Rule
     '- 高風險指：發布前、安裝與自動更新、設定檔與 hook、隱私與上傳、大型重構。',
     '- 審查子代理只拿 `.ai/plan.md`、`.ai/diff.patch` 和 diff 碰到的檔案，不給主控的推論。審查重點照 gemini-neon 的範本：邏輯與邊界情況、和計畫及既有程式是否一致、安全、命名與架構；回報格式照 review.schema.json。修正、重審（最多兩輪）、最後回報的規則和 CLAUDE.md 一樣，回報時寫實際的審查模型。',
     '- Grok 只做 X 研究，任何和程式碼有關的工作都不用 Grok。',
+    '- 研究要查 Google 和 X 兩邊時同時進行：先用背景執行開始 X 研究，接著馬上做 Google 研究，不要等 X 研究跑完；兩邊都好了再彙整。',
     ...(WORKFLOW_ROLES.some((role) => option(role).runner.kind === 'codex') || seats.arenaJudge?.runner.kind === 'codex'
       ? [
           // CLAUDE.md's review order has no Codex in it, so there is no "next" after Codex (審查第 9 點).

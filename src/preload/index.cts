@@ -1,7 +1,7 @@
 // Sandboxed preloads cannot load ES modules, so this file compiles to CommonJS (index.cjs).
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import type { AccountAction, AccountId, AccountStatus } from '../shared/accounts.ts';
-import type { CabinetListData, CabinetReadResult, ClaudeLaunch, CodexLaunch, ControllerId, ConversationMenuData, CustomSoundData, FindMeEntry, FindMeEvent, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot, SwitchLaunchChoice, UpdateState } from '../shared/types.ts';
+import type { CabinetListData, CabinetReadResult, ClaudeLaunch, CodexLaunch, ControllerId, ConversationMenuData, CustomSoundData, FindMeEntry, FindMeEvent, ModelSwitchMenuData, ModelSwitchResult, OfficeSnapshot, RoomSwitch, SwitchLaunchChoice, UpdateState } from '../shared/types.ts';
 import type { SetupData, SetupItemId, SetupResult } from '../shared/setup.ts';
 import type { Assignment, ExpiryChoice, WorkflowBoardData, WorkflowResult, WorkflowStatus } from '../shared/workflow.ts';
 
@@ -57,8 +57,18 @@ contextBridge.exposeInMainWorld('pixelApi', {
   listCabinet: (): Promise<CabinetListData> => ipcRenderer.invoke('cabinet:list'),
   /** By an id from `listCabinet` only; main refuses anything else. */
   readCabinetItem: (id: string): Promise<CabinetReadResult> => ipcRenderer.invoke('cabinet:read', id),
-  /** A click on the project name: main asks for the folder and restarts the app there. Resolves whether it switched. */
-  switchProject: (): Promise<boolean> => ipcRenderer.invoke('project:switch'),
+  /** A tab or a number key (12/10 第 11 點): makes room `id` current. Null: no such room. */
+  switchRoom: (id: number): Promise<RoomSwitch | null> => ipcRenderer.invoke('room:switch', id),
+  /** 「＋」: main asks for a project folder, adds its room and switches there. Null: nothing changed. */
+  addRoom: (): Promise<RoomSwitch | null> => ipcRenderer.invoke('room:add'),
+  /** A tab's 「✕」: unpins room `id`. Resolves whether it was unpinned. */
+  unpinRoom: (id: number): Promise<boolean> => ipcRenderer.invoke('room:unpin', id),
+  /** A toast click for a call from another room: switch to the room of that id. Returns the unsubscribe function. */
+  onOpenRoom(listener: (id: number) => void): () => void {
+    const relay = (_event: IpcRendererEvent, id: number) => listener(id);
+    ipcRenderer.on('office:open-room', relay);
+    return () => ipcRenderer.removeListener('office:open-room', relay);
+  },
   /** The new version on offer and how its update goes; main owns it. */
   getUpdate: (): Promise<UpdateState> => ipcRenderer.invoke('update:get'),
   /** Returns the unsubscribe function. */

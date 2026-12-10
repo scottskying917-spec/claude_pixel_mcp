@@ -53,7 +53,8 @@ test('--launch --project opens the terminal in the project, then the office boun
 
   await test.step('launcher.json in the isolated userData remembers the project', () => {
     const config = JSON.parse(readFileSync(join(dataDir, 'electron-user-data', 'launcher.json'), 'utf8'));
-    expect(config).toEqual({ lastProject: project });
+    // The project's room is pinned too (12/10 第 11 點).
+    expect(config).toEqual({ lastProject: project, projects: [project] });
   });
 });
 
@@ -128,6 +129,6 @@ test('the first --launch asks for the folder: a cancel quits with nothing starte
     expect(await titles()).toEqual(['Pixel Office: picked']);
     await expect.poll(() => existsSync(record)).toBe(true);
     expect(JSON.parse(readFileSync(record, 'utf8')).cwd).toBe(project);
-    expect(JSON.parse(readFileSync(join(dataDir, 'electron-user-data', 'launcher.json'), 'utf8'))).toEqual({ lastProject: project });
+    expect(JSON.parse(readFileSync(join(dataDir, 'electron-user-data', 'launcher.json'), 'utf8'))).toEqual({ lastProject: project, projects: [project] });
   });
 });

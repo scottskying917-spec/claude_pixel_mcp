@@ -1,11 +1,12 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, posix, win32 } from 'node:path';
+import { dirname, isAbsolute, win32 } from 'node:path';
 import { AGY_CONTROLLER_ROLE, AGY_ROLE_ENV } from './agy-hook.ts';
 import { ACCOUNTS, CMD_UNSAFE, envValue, findOnPath, isFullPath, lookupPath, type AccountAction, type AccountId } from './accounts.ts';
 import { HANDOFF_PROMPT, agyModelOf, parseClaudeLaunch, parseCodexLaunch, parseControllerId } from './model-switch.ts';
 import { launchChoiceFor } from './conversations.ts';
+import { MAX_PINNED_ROOMS } from './rooms.ts';
 import { terminalPrograms, type TerminalPrograms } from './system-exe.ts';
-import type { ClaudeLaunch, CodexLaunch, ControllerId, SwitchLaunchChoice } from './types.ts';
+import type { ClaudeLaunch, CodexLaunch, ControllerId, TerminalLaunch } from './types.ts';
 
 /** A process to start: never a shell, the arguments go to it as an array. */
 export interface SpawnPlan {
@@ -19,19 +20,23 @@ export interface SpawnPlan {
 /** wt splits its command line at `;`, so an argument (a folder name, say) keeps one only as `\;`. */
 const wtArg = (arg: string) => arg.replaceAll(';', '\\;');
 
-/** What Claude Code adds: its model and effort when the menu chose them (12/9), then nothing, its own picker, or the conversation by id. */
-function claudeFlags(choice: SwitchLaunchChoice, claude: ClaudeLaunch | null): string {
+/**
+ * What Claude Code adds: its model and effort when the menu chose them (12/9), then nothing (a new conversation, or
+ * the CLI alone), its own picker, or the conversation by id.
+ */
+function claudeFlags(choice: TerminalLaunch, claude: ClaudeLaunch | null): string {
   const model = claude === null ? '' : ` --model ${claude.model} --effort ${claude.effort}`;
-  return model + (choice.kind === 'new' ? '' : choice.kind === 'resume' ? ` --resume ${choice.id}` : ' --resume');
+  return model + (choice.kind === 'resume' ? ` --resume ${choice.id}` : choice.kind === 'resume-picker' ? ' --resume' : '');
 }
 
 /**
  * Codex (第 4 點) on its own default model at the menu's effort, a root `-c` that its `resume` takes too: a new
- * conversation with the fixed hand-off prompt in single quotes, which PowerShell takes literally, or its own picker.
+ * conversation with the fixed hand-off prompt in single quotes, which PowerShell takes literally, its own picker, or
+ * the CLI alone.
  */
-function codexCommand(cli: string, choice: SwitchLaunchChoice, codex: CodexLaunch | null): string {
+function codexCommand(cli: string, choice: TerminalLaunch, codex: CodexLaunch | null): string {
   const effort = codex === null ? '' : ` -c model_reasoning_effort=${codex.effort}`;
-  return `${cli}${effort}${choice.kind === 'resume-picker' ? ' resume' : ` '${HANDOFF_PROMPT}'`}`;
+  return `${cli}${effort}${choice.kind === 'resume-picker' ? ' resume' : choice.kind === 'interactive' ? '' : ` '${HANDOFF_PROMPT}'`}`;
 }
 
 /**
@@ -70,8 +75,9 @@ export function powershellCall(program: string, env: Record<string, string | und
 /**
  * The controller's CLI in `projectDir`, in a new window (`shellWindow`), called as `cli` says (its bare name when
  * none is given). Claude Code runs with `--model <alias> --effort <level>` when `claude` is set, then `--resume` (its
- * picker) or `--resume <id>` as `launch` asks. Codex runs as `codexCommand` says. An agy model resumes a conversation by its id, or starts a new one with the
- * fixed hand-off prompt in single quotes, which PowerShell takes literally. PowerShell first marks that agy as the
+ * picker) or `--resume <id>` as `launch` asks. Codex runs as `codexCommand` says. An agy model resumes a conversation
+ * by its id, starts a new one with the fixed hand-off prompt in single quotes, which PowerShell takes literally, or
+ * for `interactive` runs alone, waiting for the player. PowerShell first marks that agy as the
  * controller for its hook (`PIXEL_OFFICE_AGY_ROLE`): set on the command line, since a new wt window does not reliably
  * get the caller's environment, and removed once agy exits, so a `claude` typed later in the same `-NoExit` window
  * does not pass it on.
@@ -82,13 +88,13 @@ export function switchTerminalCommand({ projectDir, wtPath, system, controller, 
   system: TerminalPrograms;
   controller: ControllerId;
   cli?: string;
-  launch?: SwitchLaunchChoice;
+  launch?: TerminalLaunch;
   claude?: ClaudeLaunch | null;
   codex?: CodexLaunch | null;
 }): { file: string; args: string[] } {
   // The types admit any `agy:<text>` and any id; only whitelisted ones may reach a command line, whoever calls this.
   if (parseControllerId(controller) === null) throw new Error(`invalid controller: ${JSON.stringify(controller)}`);
-  const choice = launchChoiceFor(controller, launch);
+  const choice = launch.kind === 'interactive' ? launch : launchChoiceFor(controller, launch);
   if (choice === null) throw new Error(`invalid launch for ${controller}: ${JSON.stringify(launch)}`);
   if (claude !== null && (controller !== 'claude' || parseClaudeLaunch(claude) === null)) throw new Error(`invalid Claude Code launch for ${controller}: ${JSON.stringify(claude)}`);
   if (codex !== null && (controller !== 'codex' || parseCodexLaunch(codex) === null)) throw new Error(`invalid Codex launch for ${controller}: ${JSON.stringify(codex)}`);
@@ -97,7 +103,7 @@ export function switchTerminalCommand({ projectDir, wtPath, system, controller, 
   if (controller === 'codex') return shellWindow({ ...window, title: 'Codex ChatGPT', command: codexCommand(cli ?? 'codex', choice, codex) });
   const model = agyModelOf(controller)!;
   const agyCli = cli ?? 'agy';
-  const agy = choice.kind === 'resume' ? `${agyCli} --model ${model} --conversation ${choice.id}` : `${agyCli} --model ${model} -i '${HANDOFF_PROMPT}'`;
+  const agy = `${agyCli} --model ${model}${choice.kind === 'resume' ? ` --conversation ${choice.id}` : choice.kind === 'interactive' ? '' : ` -i '${HANDOFF_PROMPT}'`}`;
   const command = `$env:${AGY_ROLE_ENV}='${AGY_CONTROLLER_ROLE}'; try { ${agy} } finally { Remove-Item Env:${AGY_ROLE_ENV} -ErrorAction SilentlyContinue }`;
   return shellWindow({ ...window, title: `agy ${model}`, command });
 }
@@ -130,20 +136,22 @@ function throughFakeTerminal(real: SpawnPlan, { env, execPath }: Pick<LaunchInpu
 const wtPathOf = ({ env, exists }: Pick<LaunchInput, 'env' | 'exists'>) => (env.PIXEL_OFFICE_DATA_DIR && env.PIXEL_OFFICE_NO_WT === '1' ? null : findWindowsTerminal(env, exists));
 
 /**
- * What the model switch, or `--launch` for Claude Code, starts for `controller` in `projectDir`: always a new window, never one already open.
+ * What the model switch, `--launch` for Claude Code, or a room's 「＋」 (`interactive`) starts for `controller` in
+ * `projectDir`: always a new window, never one already open.
  * The CLI goes by the full path `powershellCall` finds, else by its bare name, which PowerShell looks up on PATH only.
  * Tests set three seams, honored only in isolated mode: `PIXEL_OFFICE_TERMINAL` (a Node script that receives
  * the real plan as JSON instead of running it), `PIXEL_OFFICE_CLAUDE_CMD` (runs in place of `claude`, never of agy or
  * Codex) and `PIXEL_OFFICE_NO_WT=1` (acts as if wt were missing).
  */
-export function switchLaunchPlan(input: LaunchInput & { controller: ControllerId; launch?: SwitchLaunchChoice; claude?: ClaudeLaunch | null; codex?: CodexLaunch | null }): SpawnPlan {
+export function switchLaunchPlan(input: LaunchInput & { controller: ControllerId; launch?: TerminalLaunch; claude?: ClaudeLaunch | null; codex?: CodexLaunch | null }): SpawnPlan {
   const { projectDir, controller, launch, claude, codex, env, exists } = input;
   const program = controller === 'claude' || controller === 'codex' ? controller : 'agy';
   const fakeClaude = controller === 'claude' && env.PIXEL_OFFICE_DATA_DIR ? env.PIXEL_OFFICE_CLAUDE_CMD : undefined;
   const found = powershellCall(program, env, exists);
   const cli = fakeClaude || (found.ok ? found.call : program);
   const real = { ...switchTerminalCommand({ projectDir, wtPath: wtPathOf(input), system: terminalPrograms(env, exists), controller, cli, launch, claude, codex }), cwd: projectDir, env: {} };
-  // `agy -i` and `codex '<prompt>'` run the hand-off prompt at once and spend quota; nothing stands in for them, so an isolated run must fake the terminal.
+  // `agy -i` and `codex '<prompt>'` run the hand-off prompt at once and spend quota, and neither has a stand-in, so an
+  // isolated run must fake the terminal for agy and Codex whatever the launch.
   return throughFakeTerminal(real, input, controller === 'claude' ? null : `isolated mode launches ${controller === 'codex' ? 'Codex' : 'agy'} only through PIXEL_OFFICE_TERMINAL`);
 }
 
@@ -182,31 +190,24 @@ export function launchTarget({ projectArg, lastProject, updated }: { projectArg:
   return { dir, ask: dir === undefined && !updated, terminal: !updated };
 }
 
-/** Whether two paths name one folder: resolved, and on Windows without regard to case or the slash direction. */
-export function sameFolder(a: string, b: string | undefined, platform: NodeJS.Platform): boolean {
-  if (b === undefined) return false;
-  if (platform !== 'win32') return posix.resolve(a) === posix.resolve(b);
-  return win32.resolve(a).toLowerCase() === win32.resolve(b).toLowerCase();
+/** What `launcher.json` keeps. A file from before 12/10 has only `lastProject`. */
+export interface LauncherConfig {
+  /** The folder of the room the office was on last: what a double-click opens. */
+  lastProject: string | undefined;
+  /** The pinned rooms' folders, in tab order (12/10 第 11 點), at most MAX_PINNED_ROOMS. */
+  projects: string[];
 }
 
-/**
- * The arguments that restart the app on `dir` (a click on the project name): what it started with (the app folder in
- * development), less every `--project <value>`, `--launch` and `--updated`, then `--launch --project <dir>`, so the old
- * folder never wins and Claude Code opens in the new one.
- */
-export function relaunchArgs(argv: readonly string[], dir: string): string[] {
-  const kept = argv.filter((arg, i) => arg !== '--project' && argv[i - 1] !== '--project' && arg !== '--launch' && arg !== '--updated');
-  return [...kept, '--launch', '--project', dir];
-}
-
-/** The folder the last launch used, if `launcher.json` holds a usable one. A missing, corrupt or odd file means none. */
-export function loadLastProject(file: string): string | undefined {
+/** `launcher.json` as far as it is usable: a missing, corrupt or odd file, or an entry that is not a full path, means none. */
+export function loadLauncher(file: string): LauncherConfig {
   try {
-    const config: unknown = JSON.parse(readFileSync(file, 'utf8'));
-    const last = (config as { lastProject?: unknown } | null)?.lastProject;
-    return typeof last === 'string' && isAbsolute(last) ? last : undefined;
+    const config = JSON.parse(readFileSync(file, 'utf8')) as { lastProject?: unknown; projects?: unknown } | null;
+    const full = (value: unknown): value is string => typeof value === 'string' && isAbsolute(value);
+    // The newest pins are kept, as `rememberProject` keeps them.
+    const projects = Array.isArray(config?.projects) ? config.projects.filter(full).slice(-MAX_PINNED_ROOMS) : [];
+    return { lastProject: full(config?.lastProject) ? config.lastProject : undefined, projects };
   } catch {
-    return undefined;
+    return { lastProject: undefined, projects: [] };
   }
 }
 
@@ -223,5 +224,4 @@ export function writeTextAtomic(file: string, text: string): void {
   }
 }
 
-export const saveLastProject = (file: string, projectDir: string): void => writeTextAtomic(file, `${JSON.stringify({ lastProject: projectDir }, null, 2)}
-`);
+export const saveLauncher = (file: string, { lastProject, projects }: LauncherConfig): void => writeTextAtomic(file, `${JSON.stringify({ lastProject, projects }, null, 2)}\n`);

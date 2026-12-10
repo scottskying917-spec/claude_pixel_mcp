@@ -130,13 +130,14 @@ test('keys never walk the player while another window has focus', async () => {
     const start = await tile();
     await running.evaluate(({ BrowserWindow }) => new BrowserWindow({ width: 200, height: 200, title: 'other' }).focus());
     await page.waitForFunction(() => !window.pixelApi.isWindowFocused());
-    expect(await running.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => [w.getTitle(), w.isFocused()]))).toContainEqual(['Pixel Office', false]);
+    // The office's title names its room's project, `Pixel Office: <name>` (12/10 第 11 點).
+    expect(await running.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => w.getTitle() !== 'other').map((w) => w.isFocused()))).toEqual([false]);
     await press('ArrowUp');
     await press('ArrowLeft');
     expect(await tile()).toEqual(start);
 
     // The same key walks once the office has focus again, so the check above is not vacuous.
-    await running.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.getTitle() === 'Pixel Office')!.focus());
+    await running.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.getTitle().startsWith('Pixel Office'))!.focus());
     await page.waitForFunction(() => window.pixelApi.isWindowFocused());
     await press('ArrowUp');
     expect(await tile()).toEqual({ x: start.x, y: start.y - 1 });

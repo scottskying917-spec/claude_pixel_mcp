@@ -2,7 +2,7 @@ import { _electron as electron, expect, test, type ElectronApplication, type Pag
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { findWindowsTerminal, switchTerminalCommand } from '../src/shared/launcher.ts';
 import { linkExists, terminalPrograms } from '../src/shared/system-exe.ts';
 import { DEMO_AGY, DEMO_CLAUDE, DEMO_SNIPPETS, seedDemoConversations } from '../fixtures/conversation-fixtures.ts';
@@ -43,6 +43,8 @@ const switchTo = (controller: string) => page.evaluate((c) => window.pixelApi.sw
 /** A switch as the menu sends it for a Claude Code row: no conversation picked, and Claude Code's model and effort. */
 const switchClaude = (claude: unknown) => page.evaluate((k) => window.pixelApi.switchController('claude', undefined, k as ClaudeLaunch), claude);
 const controllerFile = () => join(dataDir, 'electron-user-data', 'controller.json');
+/** The project's own entry in controller.json: each room keeps its own controller (12/10 第 11 點). */
+const savedController = () => (JSON.parse(readFileSync(controllerFile(), 'utf8')) as { projects: Record<string, unknown> }).projects[basename(project)];
 /** What the fake terminal was asked to start, and the folder it ran in. */
 const terminal = () => JSON.parse(readFileSync(record, 'utf8')) as { plan: { file: string; args: string[]; cwd: string }; cwd: string };
 /** What the real terminal would run, in `at`: the project, or where a resumed Claude Code conversation started. */
@@ -96,7 +98,7 @@ test('M2.5-U2 the model switch IPC opens a new terminal, then moves the controll
     expect(await switchTo(AGY_OPUS)).toEqual({ ok: true, controller: AGY_OPUS });
     await expect.poll(() => existsSync(record)).toBe(true);
     expect(terminal()).toEqual({ plan: realPlan(AGY_OPUS), cwd: project });
-    expect(JSON.parse(readFileSync(controllerFile(), 'utf8'))).toEqual({ controller: AGY_OPUS });
+    expect(savedController()).toEqual({ controller: AGY_OPUS });
     await expect.poll(async () => (await state()).controller).toBe(AGY_OPUS);
     // The fixture's Claude group has only 1970 resets: no reading, so gray.
     await expectCreature('opus', { quotaColor: 'gray', remainingPct: null });
@@ -117,7 +119,7 @@ test('M2.5-U2 the model switch IPC opens a new terminal, then moves the controll
     expect(await switchTo(AGY_CARBON)).toEqual({ ok: true, controller: AGY_CARBON });
     await expect.poll(() => existsSync(record)).toBe(true);
     expect(terminal()).toEqual({ plan: realPlan(AGY_CARBON), cwd: project });
-    expect(JSON.parse(readFileSync(controllerFile(), 'utf8'))).toEqual({ controller: AGY_CARBON });
+    expect(savedController()).toEqual({ controller: AGY_CARBON });
     const neon = await creature('neon');
     // Not the agy Claude group's 5% from the step above.
     expect(neon.remainingPct).not.toBe(5);
@@ -131,7 +133,7 @@ test('M2.5-U2 the model switch IPC opens a new terminal, then moves the controll
     await expect.poll(() => existsSync(record)).toBe(true);
     expect(terminal()).toEqual({ plan: realPlan('claude', undefined, project, sonnet), cwd: project });
     expect(terminal().plan.args.at(-1)).toBe('claude --model sonnet --effort xhigh');
-    expect(JSON.parse(readFileSync(controllerFile(), 'utf8'))).toEqual({ controller: 'claude', claude: sonnet });
+    expect(savedController()).toEqual({ controller: 'claude', claude: sonnet });
     await expectCreature('opus', { quotaColor: 'normal', remainingPct: 45 });
     expect((await state()).controller).toBe('claude');
   });
@@ -140,11 +142,11 @@ test('M2.5-U2 the model switch IPC opens a new terminal, then moves the controll
     rmSync(record);
     expect(await switchTo(AGY_OPUS)).toEqual({ ok: true, controller: AGY_OPUS });
     await expect.poll(() => existsSync(record)).toBe(true);
-    expect(JSON.parse(readFileSync(controllerFile(), 'utf8'))).toEqual({ controller: AGY_OPUS, claude: { model: 'sonnet', effort: 'xhigh' } });
+    expect(savedController()).toEqual({ controller: AGY_OPUS, claude: { model: 'sonnet', effort: 'xhigh' } });
     rmSync(record);
     expect(await switchTo('claude')).toEqual({ ok: true, controller: 'claude' });
     // Claude Code started with no model chosen keeps none.
-    expect(JSON.parse(readFileSync(controllerFile(), 'utf8'))).toEqual({ controller: 'claude' });
+    expect(savedController()).toEqual({ controller: 'claude' });
     expect(await switchClaude({ model: 'haiku', effort: 'low' })).toEqual({ ok: true, controller: 'claude' });
     await app!.close();
     await open();

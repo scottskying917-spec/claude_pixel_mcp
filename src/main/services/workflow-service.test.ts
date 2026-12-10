@@ -30,7 +30,7 @@ const usage = (weekly: number, reset = RESET): AgyUsage => ({
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'pixel-office-workflow-'));
   clock = NOW;
-  quota = { statusline: null, agyUsage: { data: usage(0.6), fetchedAtMs: NOW }, boundQuota: null, codexUsage: null };
+  quota = { statusline: null, agyUsage: { data: usage(0.6), fetchedAtMs: NOW }, roomQuota: null, codexUsage: null };
   models = ALL;
   calls = [];
   statuses = [];

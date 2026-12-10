@@ -20,7 +20,7 @@ const office = parseOffice(OFFICE_ROWS);
 const ZOOM = 3;
 const NAMES = new Map(parseManifest(JSON.parse(readFileSync(join(ROOT, 'dist', 'sprites', 'manifest.json'), 'utf8'))).map((s) => [s.id, s.name]));
 const CLAUDE_ONLY = BUILT_IN_TEMPLATES.find((t) => t.id === 'claude-only')!.assignment;
-const STANDARD_LABELS = { opus: '主控', neon: '分析、審查、高風險、Google、讀檔', hydrogen: '', grok: 'X', sonnet: '' };
+const STANDARD_LABELS = { opus: '主控：Google', neon: '分析、審查、高風險、讀檔', hydrogen: '', grok: 'X', sonnet: '' };
 /** The guest seats and waiting tiles: the subagents the office draws at most. */
 const SPOTS = office.guestSeats.length + office.waitingTiles.length;
 const WALK_TIMEOUT = 20_000;
@@ -37,7 +37,8 @@ test.beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'pixel-office-roles-'));
   dataDir = join(dir, 'data');
   cpSync(join(ROOT, 'fixtures', 'demo-data'), dataDir, { recursive: true });
-  project = join(dir, 'demo project');
+  // Named as the fixture payloads' cwd, so their events land in this room (12/10 第 11 點).
+  project = join(dir, 'demo-office');
   mkdirSync(project);
   // The model switch opens only this fake terminal, which records what it was asked to start.
   const fake = join(dir, 'fake-terminal.cjs');

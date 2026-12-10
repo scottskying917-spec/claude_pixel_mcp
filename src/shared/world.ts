@@ -1,4 +1,4 @@
-import { blocksPlayer, tickIdle, type Idle } from './idle.ts';
+import { blocksPlayer, createIdle, tickIdle, type Idle } from './idle.ts';
 import { monitorColorOf } from './monitor.ts';
 import { STEP_MS, stepTile } from './motion.ts';
 import { tileAt, type Office } from './office.ts';
@@ -24,7 +24,7 @@ import {
   type OfficeSnapshot,
   type OfficeStateDump,
   type PopupDump,
-  type ProjectSnapshot,
+  type RoomSnapshot,
   type SetupWindowDump,
   type SubagentListDump,
   type Tile,
@@ -92,8 +92,10 @@ export interface World {
   creatures: Creature[];
   /** Live subagents not drawn, in arrival order. */
   offstage: Offstage[];
-  /** The projects in the office (M4 D7), as the last snapshot listed them. */
-  projects: ProjectSnapshot[];
+  /** The rooms, as the last snapshot listed them (12/10 第 11 點): everything else here is the current one's. */
+  rooms: RoomSnapshot[];
+  /** The id of the room the creatures are from; null before the first snapshot. */
+  room: number | null;
   /** The fixed creatures' idle walks (M4 D5); null until the window is ready. */
   idle: Idle | null;
   popup: PopupDump | null;
@@ -123,7 +125,8 @@ export function createWorld(office: Office): World {
       return { ...c, key: fixedInstanceId(c.id), seat: { ...seat }, tile: { ...seat }, facing: 'down', visit: 'seated', idle: 'none', speech: null, monitorColor: monitorColorOf(c.state, c.toolName), atSpot: true, leaving: null, leftAtMs: null, callLook: null };
     }),
     offstage: [],
-    projects: [],
+    rooms: [],
+    room: null,
     idle: null,
     popup: null,
     snapshotSeq: 0,
@@ -186,8 +189,40 @@ export function applySnapshot(world: World, office: Office, snapshot: OfficeSnap
   const waiting = new Map(world.offstage.map((o) => [o.snapshot.instanceId, o.walksIn]));
   world.offstage = snapshot.creatures.filter((c) => c.subagent !== null && !drawn.has(c.instanceId)).map((c) => ({ snapshot: c, walksIn: waiting.get(c.instanceId) ?? walksIn }));
   world.controller = snapshot.controller;
-  world.projects = snapshot.projects;
+  world.rooms = snapshot.rooms;
+  world.room = currentRoomOf(snapshot.rooms)?.id ?? null;
   world.snapshotSeq = snapshot.seq;
+}
+
+const currentRoomOf = (rooms: readonly RoomSnapshot[]) => rooms.find((r) => r.current);
+
+/** Whether `snapshot` shows another room than the one the creatures are from: `enterRoom` first, then `applySnapshot`. */
+export const changesRoom = (world: Pick<World, 'room'>, snapshot: Pick<OfficeSnapshot, 'rooms'>): boolean => world.room !== null && currentRoomOf(snapshot.rooms)?.id !== world.room;
+
+/**
+ * The player walks into another room (12/10 第 11 點): its creatures as the window would first show them, everyone at
+ * their seat and its subagents straight on their spots, no visit under way, the idle clocks started again. The player
+ * stays on the same tile, or moves to the nearest free one when a creature sits there in this room.
+ */
+export function enterRoom(world: World, office: Office, visits: Visits, snapshot: OfficeSnapshot, nowMs: number): void {
+  world.creatures = createWorld(office).creatures;
+  world.offstage = snapshot.creatures.filter((c) => c.subagent !== null).map((c) => ({ snapshot: c, walksIn: false }));
+  visits.clear();
+  world.idle = world.idle && createIdle(office, nowMs, world.idle.thresholdMs);
+  world.popup = null;
+  world.player.route = null;
+  world.player.tile = nearestFree(office, world.player.tile, playerBlockers(office, world));
+}
+
+/** `tile` when the player may stand there, else the nearest tile it may, by steps. */
+function nearestFree(office: Office, tile: Tile, blocked: readonly Tile[]): Tile {
+  const seen = new Set([`${tile.x},${tile.y}`]);
+  for (let ring = [tile]; ring.length > 0; ) {
+    const free = ring.find((t) => isWalkable(office, t, blocked));
+    if (free) return { ...free };
+    ring = ring.flatMap((t) => (['up', 'down', 'left', 'right'] as const).map((f) => stepTile(t, f))).filter((t) => tileAt(office, t) !== undefined && !seen.has(`${t.x},${t.y}`) && seen.add(`${t.x},${t.y}`));
+  }
+  return tile;
 }
 
 /**
@@ -393,7 +428,8 @@ export function dumpState(world: World): OfficeStateDump {
     offstageSubagents: world.offstage.length,
     subagentList: world.subagentList && { ...world.subagentList },
     deskLabels: { ...currentDeskLabels(world) },
-    projects: world.projects.map((p) => ({ ...p })),
+    rooms: world.rooms.map((r) => ({ ...r })),
+    currentRoom: currentRoomOf(world.rooms)?.name ?? null,
     idleThresholdMs: world.idle && Number.isFinite(world.idle.thresholdMs) ? world.idle.thresholdMs : null,
     popup: world.popup && {
       ...world.popup,
