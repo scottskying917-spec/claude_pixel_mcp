@@ -58,6 +58,7 @@ beforeEach(() => {
     claudeConversations: { load: (dir) => (effects.push(`list claude in ${dir}`), claudeList) },
     isDirectory: (path) => folders.has(path),
     knownProject: () => PROJECT,
+    projectLabel: () => null,
     openTerminal: async (next, dir, launch, claude, codex) => (effects.push(`open ${next}${claudeText(claude)}${codex === null ? '' : ` -c ${codex.effort}`} in ${dir}${launchText(launch)}`), true),
     saved: () => launches,
     codexAccount: () => codexAccount,
@@ -106,6 +107,11 @@ describe('list', () => {
     const fable = (await service.list()).rows.find((r) => r.current)!;
     expect(fable.key).toBe('claude:fable');
     expect(fable.efforts[fable.start].effort).toBe('max');
+  });
+
+  it("names the project as its room's tab does, so twin folders of one name are told apart (優化第 4 點)", async () => {
+    deps.projectLabel = () => 'demo project（work）';
+    expect((await createModelSwitch(deps).list()).projectName).toBe('demo project（work）');
   });
 
   it('has no project name when no project is known, and never asks for one', async () => {

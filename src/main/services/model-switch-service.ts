@@ -24,6 +24,8 @@ export interface ModelSwitchDeps {
   isDirectory(path: string): boolean;
   /** The current room's project folder, if it still exists (12/10 第 11 點); no dialog. */
   knownProject(): string | undefined;
+  /** The current room's name as its tab shows it, so twin folders of one name are told apart (優化第 4 點); null for none. */
+  projectLabel(): string | null;
   /** Asks the user for a folder when no project is known; absent in isolated mode, which never shows a dialog. */
   pickProject?(): Promise<string | undefined>;
   /** Starts a new terminal for `controller` in `dir`, as `launch` asks, Claude Code and Codex as their launch says; false or a throw means it did not start. */
@@ -153,7 +155,7 @@ export function createModelSwitch(deps: ModelSwitchDeps): ModelSwitch {
       const office = deps.store.snapshot();
       return {
         rows: buildModelRows(all, { controller: office.controller, ...deps.saved() }, account),
-        projectName: project === undefined ? null : basename(project) || project,
+        projectName: project === undefined ? null : (deps.projectLabel() ?? (basename(project) || project)),
         modelsSource: source,
         warning,
         preferAgyOpus: prefersAgyOpus(office),

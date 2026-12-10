@@ -1,6 +1,6 @@
 # Several projects: one room each
 
-One room per project (12/10 第 11 點): every project's work lands in its own room, with its own Koru, subagents and Grok colour, and the office shows one room at a time. Tabs on the top wall (`#room-tabs`) list the rooms by folder name, the current one lit; a click on a tab or a number key 1–9 switches rooms (not while a window is open). The player stays on the same tile, or moves to the nearest free one when a creature sits there in the new room, and the window's title becomes `Pixel Office: <name>`. Only folder names show: never a path, a cwd, or any other text of a STATE.md.
+One room per project (12/10 第 11 點): every project's work lands in its own room, with its own Koru, subagents and Grok colour, and the office shows one room at a time. Tabs on the top wall (`#room-tabs`) list the rooms by folder name, the current one lit. A room is its project folder (優化第 4 點): two folders of one name are two rooms, whose tabs add the folder each is in, `app（work）`, or their place, `app（2）`, when those share a name too; a click on a tab or a number key 1–9 switches rooms (not while a window is open). The player stays on the same tile, or moves to the nearest free one when a creature sits there in the new room, and the window's title becomes `Pixel Office: <name>`. Only folder names show: never a path, a cwd, or any other text of a STATE.md.
 
 ## Behaviours
 
@@ -42,5 +42,5 @@ Preconditions:
 - `--mkdir` makes folders under `{tmp}`, not inside the data dir, and writes no STATE.md, so the journey makes its own two projects. Bind `{tmp}/data/alpha` exactly.
 - In isolated mode the bound project's own STATE.md is the data dir's `STATE.md` (the fixture's, whose Grok reset has passed). `beta/.ai/STATE.md` is read once an event comes from `beta`.
 - 「＋」, 「✕」, pinned rooms surviving a restart, and each room's own controller are covered by `e2e/m15-rooms.spec.ts`; the file cabinet staying on the data dir's project in isolated mode by `e2e/m4-multi-project.spec.ts`; the room rules (grace, pending calls, the 8-pin cap) by `src/shared/rooms.test.ts`.
-- Two folders with the same name are one room (a known limit).
-- Arrow keys and number keys need the office to have the OS focus. A walk that makes no progress fails with the window focus, and on a busy desktop that is environmental: rerun before concluding.
+- Two folders of one name are two rooms (優化第 4 點), their tabs `alpha（data）` and `alpha（other）`: `e2e/m15-rooms.spec.ts` and `src/shared/rooms.test.ts` cover it, while this journey opens folders of different names.
+- Verify runs count the office as focused while no window of the app has the OS focus (優化第 3 點), so another program in front never eats an arrow or number key. A walk that makes no progress fails with the window focus: `app: false` means another window of the app holds it, `app: true` that the office ignored the key. Either is a finding, not the desktop.

@@ -35,9 +35,9 @@ Preconditions:
 
 ## Gotchas
 
-- The pixel is read from a one-CSS-pixel screenshot (`onePixelRgb` in `scripts/actions.ts`). The window draws the office at 3x, so `screenOf` in `drive.ts` follows `drawMonitor` in `src/renderer/creature-overlay.ts`, and the colours come from `MONITOR_SCREEN` in `src/renderer/visuals.ts`. If the monitor art moves, move `screenOf` with it.
+- The pixel is read from a one-CSS-pixel screenshot (`onePixelRgb` in `scripts/actions.ts`). The window draws the office at 3x, so `screenOf` in `scripts/journeys/office-life.ts` follows `drawMonitor` in `src/renderer/creature-overlay.ts`, and the colours come from `MONITOR_SCREEN` in `src/renderer/visuals.ts`. If the monitor art moves, move `screenOf` with it.
 - `emit-hook:` has no payload for a subagent's own tool call or for an unknown tool. The journey builds those with `fixtures/hook-payloads.ts` and pipes them through the same `emit.ts hook` (its `hook:` steps in `steps.jsonl`).
 - `Agent` and `Task` (purple) and `PostToolUse` keeping the tool's colour are covered by `e2e/m4-monitor-card.spec.ts`, not by this journey.
 - A guest desk stays dark (`monitorColor` null, the screen `MONITOR_SCREEN.off`) until its subagent sits there, though `seat` already names it while the subagent walks in or moves up. The `subagents` journey checks both.
 - The card's edge cases (a long row cut with `…`, a card next to a visitor in a corner, always inside the window) are covered by `e2e/m4-monitor-card.spec.ts`.
-- Arrow keys need the office to have the OS focus. A walk that makes no progress fails with the window focus, and on a busy desktop that is environmental: rerun before concluding.
+- Verify runs count the office as focused while no window of the app has the OS focus (優化第 3 點), so another program in front never eats a key. A walk that makes no progress fails with the window focus: `app: false` means another window of the app holds it, `app: true` that the office ignored the key. Either is a finding, not the desktop.

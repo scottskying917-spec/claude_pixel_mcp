@@ -37,7 +37,7 @@ test.beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'pixel-office-roles-'));
   dataDir = join(dir, 'data');
   cpSync(join(ROOT, 'fixtures', 'demo-data'), dataDir, { recursive: true });
-  // Named as the fixture payloads' cwd, so their events land in this room (12/10 第 11 點).
+  // A room is its folder (優化第 4 點): emit() sends every hook payload from this one.
   project = join(dir, 'demo-office');
   mkdirSync(project);
   // The model switch opens only this fake terminal, which records what it was asked to start.
@@ -69,8 +69,9 @@ async function open(): Promise<void> {
   expect(await page.evaluate(() => window.pixelApi.isolated)).toBe(true);
 }
 
+/** `emit.ts`; a hook payload works in the project, so its events land in the office's room. */
 function emit(args: string[], input?: object): void {
-  const r = spawnSync(process.execPath, [join(ROOT, 'scripts', 'emit.ts'), ...args], { env, encoding: 'utf8', input: input && JSON.stringify(input) });
+  const r = spawnSync(process.execPath, [join(ROOT, 'scripts', 'emit.ts'), ...args], { env, encoding: 'utf8', input: input && JSON.stringify({ ...input, cwd: project }) });
   expect(r.status, r.stderr).toBe(0);
 }
 

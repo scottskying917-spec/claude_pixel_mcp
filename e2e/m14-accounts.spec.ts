@@ -7,7 +7,7 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { AccountId } from '../src/shared/accounts.ts';
 import { findWindowsTerminal, switchTerminalCommand } from '../src/shared/launcher.ts';
 import { linkExists, terminalPrograms } from '../src/shared/system-exe.ts';
@@ -91,7 +91,8 @@ const terminals = () => (existsSync(terminalLog) ? readFileSync(terminalLog, 'ut
 const statusRuns = () => (existsSync(statusLog) ? readFileSync(statusLog, 'utf8').trim().split('\n') : []);
 const controllerFile = () => join(dataDir, 'electron-user-data', 'controller.json');
 /** The project's own entry in controller.json: each room keeps its own controller (12/10 第 11 點). */
-const savedController = () => (JSON.parse(readFileSync(controllerFile(), 'utf8')) as { projects: Record<string, unknown> }).projects[basename(project)];
+/** The project's own choice, kept by its folder: resolved, and in lower case on Windows (優化第 4 點). */
+const savedController = () => (JSON.parse(readFileSync(controllerFile(), 'utf8')) as { projects: Record<string, unknown> }).projects[resolve(project).toLowerCase()];
 const rulesFile = () => join(dataDir, 'claude-rules', 'pixel-office-workflow.md');
 
 /** A Codex rollout as Codex writes them: 5 h window 10% used, weekly 70% used. */

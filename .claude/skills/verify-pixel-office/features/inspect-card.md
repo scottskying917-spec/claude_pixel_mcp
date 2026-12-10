@@ -34,4 +34,4 @@ Preconditions:
 - The `上次 逾時` line is the fixture's agy call, which timed out when the events were replayed at start. The fixture is `v: 2`, so its plain summary shows. A `v: 1` line from before M2.6 never shows its own summary: the office rebuilds a phrase from its fields.
 - The card closes by `hidden`. Its last lines stay in the DOM while it is hidden, so assert `hidden` and `popup`, not empty text.
 - A subagent's card names the model it really runs (`Melo · claude-sonnet-5 · Explore`), and its task line is the description of the Agent call that launched it. `e2e/m2-visuals.spec.ts` covers it; this journey does not.
-- Arrow keys need the office to have the OS focus. A walk that makes no progress fails with the window focus, and on a busy desktop that is environmental: rerun before concluding.
+- Verify runs count the office as focused while no window of the app has the OS focus (優化第 3 點), so another program in front never eats a key. A walk that makes no progress fails with the window focus: `app: false` means another window of the app holds it, `app: true` that the office ignored the key. Either is a finding, not the desktop.

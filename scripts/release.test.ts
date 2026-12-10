@@ -49,7 +49,7 @@ describe('the pure parts', () => {
 });
 
 /** A machine where every check passes unless `over` says otherwise; records every command run. */
-function machine(over: { version?: string; status?: string; remoteHead?: string; login?: string; loginError?: string; tags?: string[]; releaseList?: string; latest?: string; appUpdate?: string; missing?: string[]; distFails?: boolean } = {}) {
+function machine(over: { version?: string; status?: string; remoteHead?: string; login?: string; loginError?: string; tags?: string[]; releaseList?: string; latest?: string; appUpdate?: string; missing?: string[]; distFails?: boolean; verifyFails?: boolean } = {}) {
   const ran: string[][] = [];
   const run: Run = (file, args) => {
     ran.push([file, ...args]);
@@ -60,6 +60,7 @@ function machine(over: { version?: string; status?: string; remoteHead?: string;
     if (cmd === 'gh api user --jq .login') return over.loginError ? { status: 1, stdout: '', stderr: over.loginError } : { status: 0, stdout: `${over.login ?? 'demo-owner'}\n` };
     if (cmd.startsWith('gh release list')) return { status: 0, stdout: over.releaseList ?? JSON.stringify((over.tags ?? ['v0.1.0']).map((tagName) => ({ tagName }))) };
     if (cmd === 'npm run dist') return { status: over.distFails ? 1 : 0, stdout: '' };
+    if (cmd === 'npm run verify:all') return { status: over.verifyFails ? 1 : 0, stdout: '' };
     if (cmd.startsWith('gh release create')) return { status: 0, stdout: 'https://github.com/demo-owner/demo_repo/releases/tag/v0.2.0\n' };
     throw new Error(`unexpected command: ${cmd}`);
   };
@@ -83,6 +84,8 @@ describe('release', () => {
     const m = machine();
     expect(release([], m.deps)).toBe(0);
     expect(m.ran).toContainEqual(['npm', 'run', 'dist']);
+    // Every verify journey runs on the build dist made (12/10 優化第 2 點).
+    expect(m.ran.findIndex((c) => c.join(' ') === 'npm run verify:all')).toBeGreaterThan(m.ran.findIndex((c) => c.join(' ') === 'npm run dist'));
     expect(m.uploads()).toEqual([]);
     expect(m.lines.join('\n')).toContain('dry run');
     expect(m.lines.join('\n')).toContain('gh release create v0.2.0');
@@ -116,6 +119,7 @@ describe('release', () => {
     ['another gh account', { login: 'someone-else' }, 'gh'],
     ['a version not above the newest release', { tags: ['v0.2.0'] }, 'newest'],
     ['a failed build', { distFails: true }, 'npm run dist'],
+    ['a verify journey that fails (12/10 優化第 2 點)', { verifyFails: true }, 'verify:all'],
     ['an empty version (Neon review)', { version: '' }, 'x.y.z'],
     ['a prerelease version, which would go out as a full release (Neon review)', { version: '0.3.0-beta.1' }, 'x.y.z'],
     ['gh release list that is not JSON (Neon review)', { releaseList: 'not json' }, 'newest'],

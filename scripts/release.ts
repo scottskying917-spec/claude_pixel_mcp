@@ -7,9 +7,10 @@
  *
  * Checks: a plain `x.y.z` version (a prerelease would go out as a full release), a clean work tree whose HEAD is
  * origin/main, `gh` logged in as the publish owner (the caller picks the account with GH_CONFIG_DIR), a version above
- * the newest release (none is fine), `npm run dist` (which runs the privacy scan), then latest.yml, the installer, its
- * blockmap and app-update.yml. The tag goes on the HEAD those checks saw. With `--confirm` the first failed check stops
- * the run; a dry run goes on and reports every one. A failed command's stderr is shown. Nothing personal lives here.
+ * the newest release (none is fine), `npm run dist` (which runs the privacy scan), every verify journey on that build
+ * (`npm run verify:all`), then latest.yml, the installer, its blockmap and app-update.yml. The tag goes on the HEAD
+ * those checks saw. With `--confirm` the first failed check stops the run; a dry run goes on and reports every one. A
+ * failed command's stderr is shown. Nothing personal lives here.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -112,6 +113,9 @@ export function release(argv: readonly string[], { run, readText, exists, log }:
   if (halted()) return 1;
 
   check('npm run dist (privacy scan included) succeeds', run('npm', ['run', 'dist']).status === 0);
+  if (halted()) return 1;
+  // The build dist just made drives every verify journey: a journey gone stale fails here (12/10 優化第 2 點).
+  check('npm run verify:all: every verify journey passes', run('npm', ['run', 'verify:all']).status === 0);
   if (halted()) return 1;
   const latest = parseTopLevel(readText('release/latest.yml') ?? '');
   check(`release/latest.yml is version ${version}`, latest.version === version && latest.path === installer.slice('release/'.length), JSON.stringify(latest));

@@ -254,7 +254,8 @@ test("M15 each room keeps its own controller: a switch in beta leaves alpha on C
   await tab('alpha').click();
   await expect.poll(current).toBe('alpha');
   expect((await state()).controller).toBe('claude');
-  expect(controllerFile()).toMatchObject({ controller: 'claude', projects: { beta: { controller: AGY_OPUS } } });
+  // Kept by the folder, resolved and on Windows in lower case (優化第 4 點: a room is its folder, not its name).
+  expect(controllerFile()).toEqual({ controller: 'claude', projects: { [resolve(beta).toLowerCase()]: { controller: AGY_OPUS } } });
   await tab('beta').click();
   await expect.poll(async () => (await state()).controller).toBe(AGY_OPUS);
 
@@ -272,4 +273,33 @@ test("M15 each room keeps its own controller: a switch in beta leaves alpha on C
   expect(command).not.toContain(HANDOFF_PROMPT);
   expect(launched().at(-1)!.cwd).toBe(beta);
   expect((await state()).controller).toBe(AGY_OPUS);
+});
+
+test('M15 two folders of one name are two rooms: each tab adds the folder it is in, each keeps its own work, and both come back (優化第 4 點)', async () => {
+  const twin = join(dataDir, 'other', 'alpha');
+  mkdirSync(twin, { recursive: true });
+  await open();
+  expect(await tabTexts()).toEqual(['1alpha*', '＋']);
+
+  // 「＋」 on the other alpha is a new room, not the alpha already open.
+  pickNext(twin);
+  await page.locator('#room-tabs .add').click();
+  await expect.poll(current).toBe('alpha（other）');
+  expect((await state()).rooms.map((r) => r.name)).toEqual(['alpha（data）', 'alpha（other）']);
+  expect(await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getTitle())).toBe('Pixel Office: alpha（other）');
+  await expect.poll(() => launched().at(-1)?.cwd).toBe(twin);
+
+  // Work in each folder goes to its own room; the same folder spelled in upper case is the same room.
+  hook(preToolUse('Edit', { file_path: 'a.ts' }, 't-twin'), 's-twin', twin.toUpperCase());
+  hook(preToolUse('Edit', { file_path: 'b.ts' }, 't-first'), 's-first', alpha);
+  await expect.poll(async () => (await state()).rooms.map((r) => [r.name, r.sessions, r.busy])).toEqual([['alpha（data）', 1, 1], ['alpha（other）', 1, 1]]);
+  await shot('06-two-alphas');
+  await expectNoLeak();
+
+  // Both are pinned by their folders, and come back as two rooms on the next start.
+  expect(launcher().projects).toEqual([alpha, twin]);
+  await app!.close();
+  app = undefined;
+  await open([]);
+  expect((await state()).rooms.map((r) => r.name)).toEqual(['alpha（data）', 'alpha（other）']);
 });

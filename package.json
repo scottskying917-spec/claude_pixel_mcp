@@ -22,16 +22,17 @@
     "tutorial-shots": "npm run build && node scripts/tutorial-shots.ts",
     "pack": "npm run build && npm run icon && electron-builder --dir",
     "dist": "npm run build && npm run icon && npm run privacy-scan && electron-builder --win nsis --publish never",
-    "e2e:packaged": "npm run pack && playwright test --config playwright.packaged.config.ts"
+    "e2e:packaged": "npm run pack && playwright test --config playwright.packaged.config.ts",
+    "verify:all": "node .claude/skills/verify-pixel-office/scripts/all.ts"
   },
   "devDependencies": {
     "@electron/asar": "^4.3.4",
     "@playwright/test": "^1.65.2",
-    "electron": "^45.6.1",
+    "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
     "phaser": "^4.2.1",
     "typescript": "^7.0.2",
-    "vite": "^8.4.1",
+    "vite": "^8.4.2",
     "vitest": "^5.1.2"
   },
   "dependencies": {

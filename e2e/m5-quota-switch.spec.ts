@@ -2,7 +2,7 @@ import { _electron as electron, expect, test, type ElectronApplication, type Pag
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { findWindowsTerminal, switchTerminalCommand } from '../src/shared/launcher.ts';
 import { linkExists, terminalPrograms } from '../src/shared/system-exe.ts';
 import { OFFICE_ROWS, TILE_SIZE, parseOffice } from '../src/shared/office.ts';
@@ -40,7 +40,8 @@ const menu = async () => (await state()).modelMenu;
 const banner = () => page.locator('#find-me-banner');
 const terminal = () => JSON.parse(readFileSync(record, 'utf8')) as { plan: { file: string; args: string[]; cwd: string }; cwd: string };
 /** The project's own entry in controller.json: each room keeps its own controller (12/10 第 11 點). */
-const savedController = () => (JSON.parse(readFileSync(controllerFile(), 'utf8')) as { projects: Record<string, unknown> }).projects[basename(project)];
+/** The project's own choice, kept by its folder: resolved, and in lower case on Windows (優化第 4 點). */
+const savedController = () => (JSON.parse(readFileSync(controllerFile(), 'utf8')) as { projects: Record<string, unknown> }).projects[resolve(project).toLowerCase()];
 const controllerFile = () => join(dataDir, 'electron-user-data', 'controller.json');
 const realPlan = (controller: ControllerId) => ({ ...switchTerminalCommand({ system: terminalPrograms(), projectDir: project, wtPath: findWindowsTerminal(process.env, linkExists), controller }), cwd: project });
 const shot = (name: string) => page.screenshot({ path: join(SHOTS, `${name}.png`) });

@@ -135,6 +135,12 @@ describe('cabinetSpec', () => {
     });
   });
 
+  it("names the project as its room's tab does, so twin folders of one name are told apart; the isolated layout keeps its own (優化第 4 點)", () => {
+    expect(cabinetSpec({ homeDir: HOME, projectDir: PROJECT, projectLabel: 'demo-office（projects）' }).projectName).toBe('demo-office（projects）');
+    expect(cabinetSpec({ homeDir: HOME, projectDir: PROJECT, projectLabel: null }).projectName).toBe('demo-office');
+    expect(cabinetSpec({ dataDir: 'C:\\data', homeDir: HOME, projectLabel: 'demo-office（projects）' }).projectName).toBe('project');
+  });
+
   it('a project at a drive root is named by its path, as the rest of the app names it', () => {
     const root = `C:${sep}`;
     expect(cabinetSpec({ homeDir: HOME, projectDir: root }).projectName).toBe(root);

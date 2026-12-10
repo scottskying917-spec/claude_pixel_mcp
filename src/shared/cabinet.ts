@@ -72,14 +72,22 @@ export interface CabinetSpec {
  * The whitelist. Isolated mode keeps the same layout under `<dataDir>/cabinet/`, with the project at `project/`, and
  * never points outside it. Default mode reads `~/.claude` and the bound project, if any.
  */
-export function cabinetSpec({ dataDir, homeDir, projectDir }: Pick<DataPathsInput, 'dataDir' | 'homeDir' | 'projectDir'>): CabinetSpec {
+export function cabinetSpec({
+  dataDir,
+  homeDir,
+  projectDir,
+  projectLabel = null,
+}: Pick<DataPathsInput, 'dataDir' | 'homeDir' | 'projectDir'> & {
+  /** The current room's name as its tab shows it (優化第 4 點); the isolated layout's own folder keeps its name. */
+  projectLabel?: string | null;
+}): CabinetSpec {
   const globalRoot = dataDir ? join(dataDir, 'cabinet') : join(homeDir, '.claude');
   const project = dataDir ? join(globalRoot, 'project') : (projectDir ?? null);
   const spec: CabinetSpec = {
     files: [{ tab: 'claude_md', scope: 'global', root: globalRoot, path: join(globalRoot, 'CLAUDE.md') }],
     skillDirs: [{ scope: 'global', root: globalRoot, dir: join(globalRoot, 'skills') }],
     plugins: { root: globalRoot, dir: join(globalRoot, 'plugins'), index: join(globalRoot, 'plugins', 'installed_plugins.json') },
-    projectName: project ? basename(project) || project : null,
+    projectName: project ? ((dataDir ? null : projectLabel) ?? (basename(project) || project)) : null,
   };
   if (project) {
     spec.files.push(

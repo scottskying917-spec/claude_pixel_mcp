@@ -281,8 +281,8 @@ export interface FindMeCall {
   tier: FindMeTier;
   reason: FindMeReason;
   /**
-   * The folder name of the room it was raised in, whose creature walks over (12/10 第 11 點); null: whichever room is
-   * current, as for the calls no project owns (the workflow board's, a room with no project).
+   * The name of the room it was raised in as its tab shows it, whose creature walks over (12/10 第 11 點); null:
+   * whichever room is current, as for the calls no project owns (the workflow board's, a room with no project).
    */
   project: string | null;
   /** Plain text. */
@@ -389,7 +389,10 @@ export interface CreatureSnapshot {
 export interface RoomSnapshot {
   /** Stable while the office runs: the renderer asks main to switch or unpin by it. */
   id: number;
-  /** The folder's name; null for the room of an office opened with no project, until a project's work shows up. */
+  /**
+   * The folder's name, and while another room's folder has that name too, the folder it is in (優化第 4 點); null for
+   * the room of an office opened with no project, until a project's work shows up.
+   */
   name: string | null;
   current: boolean;
   /** Kept as a tab while idle: the project the office opened for, and those added with 「＋」 (`launcher.json`). */
@@ -563,7 +566,7 @@ export interface OfficeStateDump {
   deskLabels: Readonly<Record<ModelId, string>>;
   /** The tabs at the top (12/10 第 11 點), in their order; every other field is the current room's. */
   rooms: RoomSnapshot[];
-  /** The current room's folder name; null for the room of an office opened with no project. */
+  /** The current room's name as its tab shows it; null for the room of an office opened with no project. */
   currentRoom: string | null;
   /** How long a creature has nothing to do before it dozes or heads for the pantry; null: never (isolated by default). */
   idleThresholdMs: number | null;

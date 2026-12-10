@@ -11,7 +11,7 @@ import { expandHome, type DataPaths } from '../../shared/data-paths.ts';
 import { parseAgyUsage, parseStatusline } from '../../shared/formats.ts';
 import { normalizeAllQuotas, type QuotaInputs } from '../../shared/quota-normalizer.ts';
 import { folderName } from '../../shared/redact.ts';
-import { addRoom, applyRoomEvent, buildRoomsSnapshot, createRooms, officeSeq, switchRoom, takeCalls, tidyRooms, unpinRoom, type Room } from '../../shared/rooms.ts';
+import { addRoom, applyRoomEvent, buildRoomsSnapshot, createRooms, officeSeq, roomLabel, switchRoom, takeCalls, tidyRooms, unpinRoom, type ProjectOf, type Room } from '../../shared/rooms.ts';
 import { completeBackgroundJob, drainCalls, releaseStaleWait, setController as applyController, setQuotas, tickTimeouts, type OfficeMachine } from '../../shared/state-machine.ts';
 import type { ClaudeLaunch, ControllerId, OfficeSnapshot, RoomCall } from '../../shared/types.ts';
 import type { WorkflowQuotaInputs } from '../../shared/workflow.ts';
@@ -44,9 +44,9 @@ export interface OfficeStoreOptions {
   onError?(error: unknown): void;
   /**
    * Who took over the work in a room's project (`controller.json`), and how Claude Code last started from the menu
-   * there; Claude Code by default. Null: the room with no project.
+   * there; Claude Code by default. Its key and name are null for the room with no project.
    */
-  controllerOf?(name: string | null): { controller: ControllerId; claude: ClaudeLaunch | null };
+  controllerOf?(project: ProjectOf): { controller: ControllerId; claude: ClaudeLaunch | null };
   /** Default mode only; isolated mode never runs agy. */
   runAgy?: AgyRunner;
   tickMs?: number;
@@ -71,8 +71,8 @@ export interface OfficeStore {
   setController(controller: ControllerId, claude: ClaudeLaunch | null): void;
   /** The quota sources as last read, with the current room's own STATE.md lines: what the workflow board reads (M8). */
   quotaInputs(): WorkflowQuotaInputs;
-  /** The current room: its id, its project's name, and its folder when known (main only). */
-  currentRoom(): { id: number; name: string | null; dir: string | null; pinned: boolean };
+  /** The current room: its id, its project's name, key and shown name (`roomLabel`), and its folder when known (main only). */
+  currentRoom(): ProjectOf & { id: number; label: string | null; dir: string | null; pinned: boolean };
   /** The pinned rooms' folders, in tab order: what `launcher.json` keeps. */
   pinnedDirs(): string[];
   /** Makes room `id` current. Returns the calls that waited there for the player; null when there is no such room. */
@@ -123,10 +123,12 @@ const isFolder = (path: string) => {
   }
 };
 
+/** One key for every spelling of a folder: resolved, and on Windows without regard to case. A room's key (優化第 4 點). */
+const folderKey = (p: string) => (process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p));
+
 /** Whether `child` is `parent` or lies under it; Windows paths compare without regard to case. */
 function isWithin(parent: string, child: string): boolean {
-  const fold = (p: string) => (process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p));
-  const rel = relative(fold(parent), fold(child));
+  const rel = relative(folderKey(parent), folderKey(child));
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 }
 
@@ -150,10 +152,10 @@ export function startOfficeStore({
 }: OfficeStoreOptions): OfficeStore {
   const { sources } = paths;
   // Each room's STATE.md feeds its Grok's quota; isolated mode reads none outside the data dir (M4 D7).
-  const projects = createProjectQuotas({ homeDir, confineTo: paths.mode === 'isolated' ? paths.dataDir : null });
+  const projects = createProjectQuotas({ confineTo: paths.mode === 'isolated' ? paths.dataDir : null });
   /** The account quotas, as last read: the same for every room. */
   const inputs: Omit<QuotaInputs, 'stateQuota'> = { statusline: null, agyUsage: null, codexUsage: null };
-  const inputsOf = (name: string | null): QuotaInputs => ({ ...inputs, stateQuota: projects.linesOf(name) });
+  const inputsOf = (key: string | null): QuotaInputs => ({ ...inputs, stateQuota: projects.linesOf(key) });
   /** A folder as a room: its name, when it has one to show. */
   const named = (dir: string) => {
     const name = folderName(dir, homeDir);
@@ -163,6 +165,8 @@ export function startOfficeStore({
     start: projectDir === undefined ? null : (named(projectDir)[0] ?? null),
     pinned: pinned.flatMap(named),
     prepare,
+    keyOf: folderKey,
+    parentName: (path) => folderName(dirname(path), homeDir),
     // An isolated run never looks at a folder outside the data dir that only an event named (M4 D7).
     folderName(cwd) {
       const outside = paths.mode === 'isolated' && !(paths.dataDir && isWithin(paths.dataDir, cwd));
@@ -172,7 +176,7 @@ export function startOfficeStore({
   // The room the office opens on reads data-paths' STATE.md when there is one (the data dir's own in isolated mode);
   // every other pinned room, and that one without it, its folder's.
   for (const room of rooms.list) {
-    if (room === rooms.current && sources.state !== null) projects.keep(room.name, sources.state);
+    if (room === rooms.current && sources.state !== null) projects.keep(room.key, sources.state);
     else if (room.pinned) keepState(room);
   }
   const eventsPath = sources.events!;
@@ -183,13 +187,13 @@ export function startOfficeStore({
   const snapshot = () => buildRoomsSnapshot(rooms, Date.now());
 
   /**
-   * Machine `m` as the room of project `name` (a new room, or the room with no name taking one): its saved controller
-   * and quotas in place at once. What that raises (Opus running out) is not news; calls raised before stay.
+   * Machine `m` as the room of `project` (a new room, or the room with no name taking one): its saved controller and
+   * quotas in place at once. What that raises (Opus running out) is not news; calls raised before stay.
    */
-  function prepare(m: OfficeMachine, name: string | null): void {
+  function prepare(m: OfficeMachine, project: ProjectOf): void {
     const raised = drainCalls(m);
-    const saved = controllerOf(name);
-    applyController(m, saved.controller, inputsOf(name), Date.now(), saved.claude);
+    const saved = controllerOf(project);
+    applyController(m, saved.controller, inputsOf(project.key), Date.now(), saved.claude);
     drainCalls(m);
     m.calls.push(...raised);
   }
@@ -197,7 +201,7 @@ export function startOfficeStore({
 
   /** A pinned room's STATE.md is read for as long as the office runs. */
   function keepState(room: Room): void {
-    if (room.dir !== null) projects.keep(room.name, join(room.dir, '.ai', 'STATE.md'));
+    if (room.dir !== null) projects.keep(room.key, join(room.dir, '.ai', 'STATE.md'));
   }
 
   // ---- Pushes: on change, at most every minPushMs ----
@@ -231,13 +235,13 @@ export function startOfficeStore({
   // ---- Sources ----
   const setAllQuotas = () => {
     const nowMs = Date.now();
-    for (const { name, machine } of rooms.list) setQuotas(machine, normalizeAllQuotas(inputsOf(name), nowMs, machine.controller), nowMs);
+    for (const { key, machine } of rooms.list) setQuotas(machine, normalizeAllQuotas(inputsOf(key), nowMs, machine.controller), nowMs);
   };
   /** Sets the quotas only where they differ: staleness and Grok's reset move with the clock, not only with the files. */
   const updateQuotas = () => {
     const nowMs = Date.now();
-    for (const { name, machine } of rooms.list) {
-      const quotas = normalizeAllQuotas(inputsOf(name), nowMs, machine.controller);
+    for (const { key, machine } of rooms.list) {
+      const quotas = normalizeAllQuotas(inputsOf(key), nowMs, machine.controller);
       if (JSON.stringify(quotas) !== JSON.stringify(machine.quotas)) setQuotas(machine, quotas, nowMs);
     }
   };
@@ -270,12 +274,12 @@ export function startOfficeStore({
         const event = { ...read, project: read.project ? folderName(read.project, homeDir) : null };
         const nameless = rooms.current.name === null;
         const room = applyRoomEvent(rooms, event);
-        // The room with no project took this one's name: so do the files it reads, and its controller is the project's.
-        if (nameless && room.name !== null && room === rooms.current) {
-          projects.rename(null, room.name);
-          prepare(room.machine, room.name);
+        // The room with no project took this one: so do the files it reads, and its controller is the project's.
+        if (nameless && room.key !== null && room === rooms.current) {
+          projects.rename(null, room.key);
+          prepare(room.machine, room);
         }
-        if (event.cwd !== null) projects.touch(event.cwd, event.project, Date.parse(event.ts));
+        if (event.cwd !== null) projects.touch(event.cwd, folderKey(event.cwd), Date.parse(event.ts));
       }
     } catch (error) {
       onError(error); // a locked or vanished file: the next change reads again from the same offset
@@ -381,12 +385,15 @@ export function startOfficeStore({
     initialLoad: () => first,
     snapshot,
     setController(next, nextClaude) {
-      const { name, machine } = rooms.current;
-      applyController(machine, next, inputsOf(name), Date.now(), nextClaude);
+      const { key, machine } = rooms.current;
+      applyController(machine, next, inputsOf(key), Date.now(), nextClaude);
       changed();
     },
-    quotaInputs: () => ({ ...inputs, roomQuota: projects.linesOf(rooms.current.name) }),
-    currentRoom: () => ({ id: rooms.current.id, name: rooms.current.name, dir: rooms.current.dir, pinned: rooms.current.pinned }),
+    quotaInputs: () => ({ ...inputs, roomQuota: projects.linesOf(rooms.current.key) }),
+    currentRoom: () => {
+      const { id, name, key, dir, pinned } = rooms.current;
+      return { id, name, key, label: roomLabel(rooms, rooms.current), dir, pinned };
+    },
     pinnedDirs: () => rooms.list.flatMap((r) => (r.pinned && r.dir !== null ? [r.dir] : [])),
     switchRoom(id) {
       const calls = switchRoom(rooms, id);

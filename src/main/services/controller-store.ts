@@ -1,19 +1,21 @@
 /**
  * `controller.json` in userData: who took over the work last, so a restart keeps Opus's quota source, and since 12/9 the
  * model and effort Claude Code last started with from the menu, kept while another is the controller; since 第 4 點
- * Codex's effort the same way. Since 12/10 (第 11 點) each project's room keeps its own under `projects`, by folder
- * name; the top-level choice, all a file from before holds, stays every other room's.
+ * Codex's effort the same way. Since 12/10 (第 11 點) each project's room keeps its own under `projects`, by its
+ * folder's key (the room's, 優化第 4 點; by folder name before, which still counts for a folder with none of its own);
+ * the top-level choice, all a file from before 第 11 點 holds, stays every other room's.
  */
 import { readFileSync } from 'node:fs';
 import { writeTextAtomic } from '../../shared/launcher.ts';
 import { parseClaudeLaunch, parseCodexLaunch, parseControllerId, type CurrentModel } from '../../shared/model-switch.ts';
+import type { ProjectOf } from '../../shared/rooms.ts';
 
 /** What a start finds: the saved choices, and whether there was a file at all (none: a first start, L4). */
 export interface SavedControllers {
   found: boolean;
   /** The top-level choice: every room's that has none of its own, and the room's with no project. */
   fallback: CurrentModel;
-  /** Each project's own, by folder name. */
+  /** Each project's own, by folder key (or by folder name, from a file before 優化第 4 點). */
   projects: Readonly<Record<string, CurrentModel>>;
 }
 
@@ -43,15 +45,18 @@ export function loadControllers(file: string): SavedControllers {
   }
 }
 
-/** Project `name`'s own choice; null when it has none and takes the top-level one. */
-export const ownController = (saved: SavedControllers, name: string): CurrentModel | null => (Object.hasOwn(saved.projects, name) ? saved.projects[name] : null);
+/** `project`'s own choice, by its folder, else by its folder's name; null when it has none and takes the top-level one. */
+export function ownController(saved: SavedControllers, { key, name }: ProjectOf): CurrentModel | null {
+  for (const id of [key, name]) if (id !== null && Object.hasOwn(saved.projects, id)) return saved.projects[id];
+  return null;
+}
 
-/** The room of project `name`'s choice: its own, else the top-level one. Null: the room with no project. */
-export const controllerFor = (saved: SavedControllers, name: string | null): CurrentModel => (name === null ? null : ownController(saved, name)) ?? saved.fallback;
+/** The room of `project`'s choice: its own, else the top-level one (the room with no project's too). */
+export const controllerFor = (saved: SavedControllers, project: ProjectOf): CurrentModel => ownController(saved, project) ?? saved.fallback;
 
-/** `saved` with `model` as the room of project `name`'s choice; the room with no project's is the top-level one. */
-export const withController = (saved: SavedControllers, name: string | null, model: CurrentModel): SavedControllers =>
-  name === null ? { ...saved, found: true, fallback: model } : { ...saved, found: true, projects: { ...saved.projects, [name]: model } };
+/** `saved` with `model` as the room of `project`'s choice, by its folder; the room with no project's is the top-level one. */
+export const withController = (saved: SavedControllers, { key }: ProjectOf, model: CurrentModel): SavedControllers =>
+  key === null ? { ...saved, found: true, fallback: model } : { ...saved, found: true, projects: { ...saved.projects, [key]: model } };
 
 const entry = ({ controller, claude, codex }: CurrentModel) => ({ controller, ...(claude === null ? {} : { claude }), ...(codex === null ? {} : { codex }) });
 

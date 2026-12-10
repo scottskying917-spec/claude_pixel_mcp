@@ -18,6 +18,8 @@ const NEON_CALL = { command: 'agy -p "review the plan" --model gemini-4-neon-low
 
 let dir: string;
 let dataDir: string;
+/** The project a switchable office is bound to; null when it is opened with no project. */
+let project: string | null = null;
 let app: ElectronApplication;
 let page: Page;
 
@@ -38,8 +40,10 @@ const hookEnv = (origin: Origin) => ({
   PIXEL_OFFICE_AGY_ROLE: origin === 'controller' ? 'controller' : '',
 });
 
+/** The hook, as it runs for `payload`; bound to a project, the payload works in it, so its events land in that room. */
 function hook(payload: object, origin: Origin = 'own') {
-  const r = spawnSync(process.execPath, [HOOK], { input: JSON.stringify(payload), env: hookEnv(origin), encoding: 'utf8', timeout: 15_000 });
+  const input = JSON.stringify(project === null ? payload : { ...payload, cwd: project });
+  const r = spawnSync(process.execPath, [HOOK], { input, env: hookEnv(origin), encoding: 'utf8', timeout: 15_000 });
   expect(r).toMatchObject({ status: 0, stdout: '', stderr: '' });
 }
 
@@ -60,10 +64,11 @@ async function open(controller: ControllerId, { switchable = false } = {}): Prom
   mkdirSync(join(dataDir, 'electron-user-data'), { recursive: true });
   writeFileSync(join(dataDir, 'electron-user-data', 'controller.json'), JSON.stringify({ controller }));
   const args = ['.'];
+  project = null;
   const env: Record<string, string> = { ...(process.env as Record<string, string>), PIXEL_OFFICE_DATA_DIR: dataDir };
   if (switchable) {
-    // Named as the fixture payloads' cwd, so their events land in this room (12/10 第 11 點).
-    const project = join(dir, 'demo-office');
+    // A room is its folder (優化第 4 點): hook() sends the payloads from this one.
+    project = join(dir, 'demo-office');
     mkdirSync(project);
     const fake = join(dir, 'fake-terminal.cjs');
     writeFileSync(fake, `require('fs').appendFileSync(${JSON.stringify(join(dir, 'terminal.jsonl'))}, process.argv[2] + '\\n');\n`);

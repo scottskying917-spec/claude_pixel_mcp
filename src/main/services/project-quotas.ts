@@ -9,7 +9,6 @@ import { stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { isWithin } from '../../shared/cabinet.ts';
 import { parseStateQuota, type QuotaLine } from '../../shared/formats.ts';
-import { folderName } from '../../shared/redact.ts';
 import { readTextOrNull } from '../watchers/file-watcher.ts';
 
 /** STATE.md files read at once, the pinned rooms' included. */
@@ -18,26 +17,26 @@ export const MAX_WATCHED_PROJECTS = 16;
 export const PROJECT_IDLE_MS = 60 * 60_000;
 
 export interface ProjectQuotasOptions {
-  homeDir: string;
   /** Isolated mode: the data dir every cwd and every file read must really lie in, so a junction cannot lead out. */
   confineTo: string | null;
 }
 
+/** Rooms go by their key (a project folder, 優化第 4 點); null is the room with no project. */
 export interface ProjectQuotas {
-  /** An event from `cwd` at `atMs`, its own time: starts reading the project's STATE.md, or keeps it read. */
-  touch(cwd: string, name: string | null, atMs: number): void;
-  /** Reads `file` as room `name`'s for as long as the office runs: a pinned room's. */
-  keep(name: string | null, file: string): void;
-  /** The room with no name took the name `to`: its files are `to`'s from now on. */
+  /** An event from `cwd`, the folder of room `key`, at `atMs`, its own time: starts reading its STATE.md, or keeps it read. */
+  touch(cwd: string, key: string, atMs: number): void;
+  /** Reads `file` as room `key`'s for as long as the office runs: a pinned room's. */
+  keep(key: string | null, file: string): void;
+  /** The room with no project took the project `to`: its files are `to`'s from now on. */
   rename(from: string | null, to: string): void;
   /** Lets go of projects idle for an hour and re-reads the files that changed. Resolves whether any 額度 lines changed. */
   refresh(nowMs: number): Promise<boolean>;
-  /** Room `name`'s 額度 lines, from every file read as its; null when none could be read. */
-  linesOf(name: string | null): QuotaLine[] | null;
+  /** Room `key`'s 額度 lines, from every file read as its; null when none could be read. */
+  linesOf(key: string | null): QuotaLine[] | null;
 }
 
 interface Watched {
-  name: string | null;
+  key: string | null;
   file: string;
   /** Null for a kept file, which is never let go. */
   lastActiveMs: number | null;
@@ -56,7 +55,7 @@ const realOrNull = (path: string) => {
   }
 };
 
-export function createProjectQuotas({ homeDir, confineTo }: ProjectQuotasOptions): ProjectQuotas {
+export function createProjectQuotas({ confineTo }: ProjectQuotasOptions): ProjectQuotas {
   const watched = new Map<string, Watched>();
   const root = confineTo === null ? null : realOrNull(confineTo);
   /** Whether a real path may be read: anywhere in default mode, inside the data dir in isolated mode. */
@@ -86,7 +85,7 @@ export function createProjectQuotas({ homeDir, confineTo }: ProjectQuotasOptions
   }
 
   return {
-    touch(cwd, name, atMs) {
+    touch(cwd, key, atMs) {
       const file = join(cwd, '.ai', 'STATE.md');
       const known = watched.get(fold(file));
       if (known) {
@@ -103,17 +102,17 @@ export function createProjectQuotas({ homeDir, confineTo }: ProjectQuotasOptions
         if (atMs <= idlest[1].lastActiveMs!) return;
         watched.delete(idlest[0]);
       }
-      watched.set(fold(file), { name: name ?? folderName(cwd, homeDir), file, lastActiveMs: atMs, signature: null, lines: null });
+      watched.set(fold(file), { key, file, lastActiveMs: atMs, signature: null, lines: null });
     },
 
-    keep(name, file) {
+    keep(key, file) {
       const known = watched.get(fold(file));
-      if (known) Object.assign(known, { name, lastActiveMs: null });
-      else watched.set(fold(file), { name, file, lastActiveMs: null, signature: null, lines: null });
+      if (known) Object.assign(known, { key, lastActiveMs: null });
+      else watched.set(fold(file), { key, file, lastActiveMs: null, signature: null, lines: null });
     },
 
     rename(from, to) {
-      for (const w of watched.values()) if (w.name === from) w.name = to;
+      for (const w of watched.values()) if (w.key === from) w.key = to;
     },
 
     async refresh(nowMs) {
@@ -134,8 +133,8 @@ export function createProjectQuotas({ homeDir, confineTo }: ProjectQuotasOptions
       return changed;
     },
 
-    linesOf(name) {
-      const read = [...watched.values()].filter((w) => w.name === name && w.lines !== null);
+    linesOf(key) {
+      const read = [...watched.values()].filter((w) => w.key === key && w.lines !== null);
       return read.length === 0 ? null : read.flatMap((w) => w.lines!);
     },
   };

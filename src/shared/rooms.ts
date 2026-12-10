@@ -3,9 +3,10 @@
  * lands on the same desks. Pure data: the office store does the reading, the timers and the pushes.
  *
  * A session stays in the room its first event went to, whatever folder it works in later (a `cd`, a worktree
- * subagent). A session not seen before goes to the room of the project it names; one that names none, to the current
- * room. An office opened with no project starts in a room with no name, which takes the name of the first project whose
- * work shows up there. A room stays while it is pinned or current, or has work, a session or a call waiting for the
+ * subagent). A session not seen before goes to the room of the folder it works in; one that names no project, to the
+ * current room. A room is its project folder (優化第 4 點): two folders of one name are two rooms, and their tabs add
+ * the folder each is in. An office opened with no project starts in a room with no name, which takes the first project
+ * whose work shows up there. A room stays while it is pinned or current, or has work, a session or a call waiting for the
  * player; a quiet one closes ROOM_GRACE_MS after its last event, so one Stop never makes a tab blink away.
  */
 import type { PixelEvent } from './formats.ts';
@@ -23,9 +24,13 @@ export interface Room {
   readonly id: number;
   /** The project's folder name; null for the room of an office opened with no project. */
   name: string | null;
+  /** The project folder as `keyOf` folds it, which tells rooms apart; null with `name`. */
+  key: string | null;
+  /** The name of the folder the project folder is in: shown beside `name` while another room has that name too. */
+  parent: string | null;
   machine: OfficeMachine;
   pinned: boolean;
-  /** Its folder: the one pinned, else the newest event's cwd that is a folder of its name. Never leaves main. */
+  /** Its folder when the office may use it: the one pinned, else an event's cwd that is this folder. Never leaves main. */
   dir: string | null;
   /** Calls raised while it was not current, oldest first: the creatures walk over once the player comes. */
   pending: RoomCall[];
@@ -39,11 +44,18 @@ export interface Room {
 }
 
 export interface RoomsOptions {
-  /** Sets machine `m` up as the room of project `name`: its controller and quotas in place, nothing they raise kept. */
-  prepare(m: OfficeMachine, name: string | null): void;
+  /** Sets machine `m` up as the room of `project`: its controller and quotas in place, nothing they raise kept. */
+  prepare(m: OfficeMachine, project: ProjectOf): void;
   /** The name folder `cwd` shows as; null when it is no folder, or one the office may not use. */
   folderName(cwd: string): string | null;
+  /** A folder's key: the same for every spelling of one folder (the case on Windows, a trailing separator). */
+  keyOf(path: string): string;
+  /** The name shown for the folder `path` is in; null when nothing visible is left. */
+  parentName(path: string): string | null;
 }
+
+/** What tells a room's project apart: its key and its name, both null for the room with no project. */
+export type ProjectOf = Pick<Room, 'key' | 'name'>;
 
 export interface Rooms extends RoomsOptions {
   /** In tab order: the pinned ones as saved, then each other as it showed up. */
@@ -58,13 +70,26 @@ export interface Rooms extends RoomsOptions {
   changes: number;
 }
 
-function newRoom(rooms: Pick<Rooms, 'prepare' | 'nextId'>, name: string | null, dir: string | null, pinned: boolean): Room {
-  const machine = createOfficeMachine();
-  rooms.prepare(machine, name);
-  return { id: rooms.nextId++, name, machine, pinned, dir, pending: [], seen: new Set(), lastEventMs: 0 };
+/** A project folder, `path`, and its name; `dir` is `path` when the office may use the folder. */
+interface Project {
+  name: string;
+  path: string;
+  dir: string | null;
 }
 
-const byName = (rooms: Pick<Rooms, 'list'>, name: string | null) => rooms.list.find((r) => r.name === name);
+type RoomMaker = Pick<Rooms, 'prepare' | 'nextId' | 'keyOf' | 'parentName'>;
+
+/** The project's fields of a room: its name, key and parent folder's name, all null for no project. */
+const projectFields = (rooms: RoomMaker, project: Project | null) =>
+  project === null ? { name: null, key: null, parent: null } : { name: project.name, key: rooms.keyOf(project.path), parent: rooms.parentName(project.path) };
+
+function newRoom(rooms: RoomMaker, project: Project | null, pinned: boolean): Room {
+  const room: Room = { id: rooms.nextId++, ...projectFields(rooms, project), machine: createOfficeMachine(), pinned, dir: project?.dir ?? null, pending: [], seen: new Set(), lastEventMs: 0 };
+  rooms.prepare(room.machine, room);
+  return room;
+}
+
+const byKey = (rooms: Pick<Rooms, 'list'>, key: string) => rooms.list.find((r) => r.key === key);
 
 /** Past MAX_PINNED_ROOMS, the oldest pinned room other than the current one and `keep` is unpinned (it stays while it has work). */
 function limitPins(rooms: Pick<Rooms, 'list' | 'current'>, keep: Room): void {
@@ -79,39 +104,45 @@ function limitPins(rooms: Pick<Rooms, 'list' | 'current'>, keep: Room): void {
  */
 export function createRooms({ start, pinned, ...options }: RoomsOptions & { start: { name: string; dir: string } | null; pinned: readonly { name: string; dir: string }[] }): Rooms {
   const ids = { ...options, nextId: 1 };
-  const all: { name: string; dir: string }[] = [];
-  for (const p of [...pinned, ...(start ? [start] : [])]) if (!all.some((q) => q.name === p.name)) all.push(p);
-  const left = new Set(all.filter((p) => p.name !== start?.name).slice(0, Math.max(0, all.length - MAX_PINNED_ROOMS)));
-  // A pinned folder of the same name as the start's (a known limit) gives way to the folder the office was opened on.
-  const list = all.filter((p) => !left.has(p)).map((p) => newRoom(ids, p.name, p.name === start?.name ? start.dir : p.dir, true));
-  const current = list.find((r) => r.name === start?.name) ?? list[0] ?? newRoom(ids, null, null, false);
+  const startKey = start && options.keyOf(start.dir);
+  const all: Project[] = [];
+  for (const p of [...pinned, ...(start ? [start] : [])]) {
+    // The folder the office was opened on keeps the start's spelling, wherever it was pinned.
+    const { name, dir } = options.keyOf(p.dir) === startKey ? start! : p;
+    if (!all.some((q) => options.keyOf(q.path) === options.keyOf(dir))) all.push({ name, path: dir, dir });
+  }
+  const left = new Set(all.filter((p) => options.keyOf(p.path) !== startKey).slice(0, Math.max(0, all.length - MAX_PINNED_ROOMS)));
+  const list = all.filter((p) => !left.has(p)).map((p) => newRoom(ids, p, true));
+  const current = list.find((r) => r.key === startKey) ?? list[0] ?? newRoom(ids, null, false);
   if (list.length === 0) list.push(current);
   return { ...options, list, current, sessions: new Map(), nextId: ids.nextId, closedSeq: 0, changes: 0 };
 }
 
 /**
- * The room event `e` goes to: its session's, else its project's, the current one for none, or a new one (the room
- * with no name takes the name).
+ * The room event `e` goes to: its session's, else its folder's, the current one for no project, or a new one (the room
+ * with no project takes it).
  */
 function roomOf(rooms: Rooms, e: PixelEvent): Room {
   const session = e.session_id === null ? undefined : rooms.sessions.get(e.session_id);
   if (session) return session;
-  if (e.project === null) return rooms.current;
-  const known = byName(rooms, e.project);
+  // Both hooks name the project after the cwd, so a project comes with its cwd.
+  if (e.project === null || e.cwd === null) return rooms.current;
+  const known = byKey(rooms, rooms.keyOf(e.cwd));
   if (known) return known;
   rooms.changes++;
-  if (rooms.current.name === null) {
-    rooms.current.name = e.project;
+  const project = { name: e.project, path: e.cwd, dir: null };
+  if (rooms.current.key === null) {
+    Object.assign(rooms.current, projectFields(rooms, project));
     return rooms.current;
   }
-  const room = newRoom(rooms, e.project, null, false);
+  const room = newRoom(rooms, project, false);
   rooms.list.push(room);
   return room;
 }
 
 /**
  * Applies `e` in its room, which keeps its session from then on while the session lasts. A room nobody pinned learns
- * its folder from the event's cwd, when that is a folder of the room's name. Returns that room.
+ * its folder from the event's cwd, when that is its project folder and one the office may use. Returns that room.
  */
 export function applyRoomEvent(rooms: Rooms, e: PixelEvent): Room {
   const room = roomOf(rooms, e);
@@ -121,7 +152,7 @@ export function applyRoomEvent(rooms: Rooms, e: PixelEvent): Room {
     if (room.machine.sessions.has(e.session_id)) rooms.sessions.set(e.session_id, room);
     else rooms.sessions.delete(e.session_id);
   }
-  if (!room.pinned && room.name !== null && e.cwd !== null && e.cwd !== room.dir && rooms.folderName(e.cwd) === room.name) room.dir = e.cwd;
+  if (!room.pinned && room.key !== null && e.cwd !== null && e.cwd !== room.dir && rooms.keyOf(e.cwd) === room.key && rooms.folderName(e.cwd) !== null) room.dir = e.cwd;
   return room;
 }
 
@@ -133,7 +164,7 @@ export function applyRoomEvent(rooms: Rooms, e: PixelEvent): Room {
 export function takeCalls(rooms: Rooms, live: boolean): RoomCall[] {
   const out: RoomCall[] = [];
   for (const room of rooms.list) {
-    const calls = drainCalls(room.machine).map((c) => ({ ...c, project: room.name, room: room.id }));
+    const calls = drainCalls(room.machine).map((c) => ({ ...c, project: roomLabel(rooms, room), room: room.id }));
     if (!live || calls.length === 0) continue;
     if (room === rooms.current) {
       out.push(...calls);
@@ -207,14 +238,14 @@ export function switchRoom(rooms: Rooms, id: number): RoomCall[] | null {
 }
 
 /**
- * The room of the project in `dir`, pinned there: the one of that name when there is one (a room that only showed up
- * by its work is pinned now, in `dir`), else a new one at the end. Past MAX_PINNED_ROOMS the oldest pinned room that
- * is neither current nor this one is unpinned (it stays while it has work).
+ * The room of the project in `dir`, pinned there: the folder's room when there is one (a room that only showed up by
+ * its work is pinned now, in `dir`), else a new one at the end. Past MAX_PINNED_ROOMS the oldest pinned room that is
+ * neither current nor this one is unpinned (it stays while it has work).
  */
 export function addRoom(rooms: Rooms, name: string, dir: string): { room: Room; created: boolean } {
-  const known = byName(rooms, name);
+  const known = byKey(rooms, rooms.keyOf(dir));
   if (known?.pinned) return { room: known, created: false };
-  const room = known ?? newRoom(rooms, name, dir, true);
+  const room = known ?? newRoom(rooms, { name, path: dir, dir }, true);
   if (known) Object.assign(known, { pinned: true, dir });
   else rooms.list.push(room);
   limitPins(rooms, room);
@@ -235,6 +266,20 @@ export function unpinRoom(rooms: Rooms, id: number): boolean {
   return true;
 }
 
+/**
+ * The name a room shows (tab, title, calls): its folder's, and while another room has that name too, the folder it is
+ * in; when that tells them apart no better (two twins in folders of one name, or a twin with no folder above it),
+ * every twin shows its place among them instead, so no two labels are ever the same. Null for the room with no project.
+ */
+export function roomLabel(rooms: Pick<Rooms, 'list'>, room: Room): string | null {
+  if (room.name === null) return null;
+  const twins = rooms.list.filter((r) => r.name === room.name);
+  if (twins.length === 1) return room.name;
+  const parents = twins.map((r) => r.parent);
+  const byParent = !parents.includes(null) && new Set(parents).size === twins.length;
+  return `${room.name}（${byParent ? room.parent : twins.indexOf(room) + 1}）`;
+}
+
 /** Grows with every change in any room, and never goes down. */
 export const officeSeq = (rooms: Rooms): number => rooms.list.reduce((sum, r) => sum + r.machine.seq, rooms.closedSeq + rooms.changes);
 
@@ -242,7 +287,7 @@ function roomSnapshot(rooms: Rooms, room: Room): RoomSnapshot {
   const creatures = [...room.machine.creatures.values()];
   return {
     id: room.id,
-    name: room.name,
+    name: roomLabel(rooms, room),
     current: room === rooms.current,
     pinned: room.pinned,
     sessions: room.machine.sessions.size,

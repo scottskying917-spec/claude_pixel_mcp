@@ -42,9 +42,9 @@ function junction(target: string, link: string): string | null {
   }
 }
 
-/** Quotas confined to the data dir, with `kept` read as a pinned room's for as long as the office runs. */
+/** Quotas confined to the data dir, with `kept` read as a pinned room's for as long as the office runs. Rooms go by any key. */
 function isolated(kept?: { name: string | null; file: string }): ProjectQuotas {
-  const quotas = createProjectQuotas({ homeDir: join(dir, 'home'), confineTo: data });
+  const quotas = createProjectQuotas({ confineTo: data });
   if (kept) quotas.keep(kept.name, kept.file);
   return quotas;
 }
@@ -201,11 +201,13 @@ describe('watching the STATE.md of each project an event comes from', () => {
     expect(out).not.toContain(dir.replaceAll('\\', '\\\\'));
   });
 
-  it('names a project after its folder when the event names none', async () => {
+  it('keeps two folders of one name apart: each is its own room\'s (優化第 4 點)', async () => {
     const quotas = isolated();
-    quotas.touch(project('delta', stateMd(grokOut())), null, T0);
+    quotas.touch(project('app', stateMd(grokOut('grok-a')), join(data, 'a')), 'key-a', T0);
+    quotas.touch(project('app', stateMd(grokOut('grok-b')), join(data, 'b')), 'key-b', T0);
     await quotas.refresh(T0);
-    expect(models(quotas.linesOf('delta'))).toEqual(['grok']);
+    expect(models(quotas.linesOf('key-a'))).toEqual(['grok-a']);
+    expect(models(quotas.linesOf('key-b'))).toEqual(['grok-b']);
   });
 });
 
@@ -247,7 +249,7 @@ describe('isolated mode keeps every read inside the data dir', () => {
   });
 
   it('reads a cwd outside any data dir in default mode', async () => {
-    const quotas = createProjectQuotas({ homeDir: join(dir, 'home'), confineTo: null });
+    const quotas = createProjectQuotas({ confineTo: null });
     quotas.touch(project('real', stateMd(grokOut()), dir), 'real', T0);
     await quotas.refresh(T0);
     expect(models(quotas.linesOf('real'))).toEqual(['grok']);

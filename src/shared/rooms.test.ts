@@ -8,13 +8,18 @@ const SEC = 1_000;
 const dirOf = (name: string) => `${DEMO_HOME}\\projects\\${name}`;
 const at = (name: string) => ({ name, dir: dirOf(name) });
 
-/** Every folder under DEMO_HOME is one, named as its last part. */
-const folderName = (cwd: string) => (cwd.startsWith(DEMO_HOME) ? cwd.split('\\').at(-1)! : null);
+/** Every folder under DEMO_HOME is one, named as its last part; a folder's key ignores case, as on Windows. */
+const OPTIONS = {
+  prepare: () => undefined,
+  folderName: (cwd: string) => (cwd.startsWith(DEMO_HOME) ? cwd.split('\\').at(-1)! : null),
+  keyOf: (path: string) => path.toLowerCase(),
+  parentName: (path: string) => path.split('\\').at(-2) ?? null,
+};
 
 /** Rooms whose machines are plain office machines; `opened` lists the names each was prepared for. */
 function office(start: string | null, pinned: string[] = []) {
   const opened: (string | null)[] = [];
-  const rooms = createRooms({ start: start === null ? null : at(start), pinned: pinned.map(at), prepare: (_m, name) => opened.push(name), folderName });
+  const rooms = createRooms({ ...OPTIONS, start: start === null ? null : at(start), pinned: pinned.map(at), prepare: (_m, { name }) => opened.push(name) });
   return { rooms, opened };
 }
 /** `payload` from session `session` working in project `folder` (no folder: none named), at `offsetMs`. */
@@ -37,8 +42,25 @@ describe('createRooms', () => {
   it('keeps one room for a start already pinned, in the folder the office was opened on', () => {
     const { rooms } = office('alpha', ['alpha', 'beta']);
     expect(tabs(rooms)).toEqual(['alpha*📌', 'beta📌']);
-    const other = createRooms({ start: { name: 'alpha', dir: 'C:\\elsewhere\\alpha' }, pinned: [at('alpha')], prepare: () => undefined, folderName });
-    expect(other.current.dir).toBe('C:\\elsewhere\\alpha');
+    // The same folder spelled another way is the same room (優化第 4 點), in the start's spelling.
+    const same = createRooms({ ...OPTIONS, start: { name: 'ALPHA', dir: dirOf('ALPHA') }, pinned: [at('alpha'), at('beta')] });
+    expect(tabs(same)).toEqual(['ALPHA*📌', 'beta📌']);
+    expect(same.current.dir).toBe(dirOf('ALPHA'));
+  });
+
+  it('opens a room per folder, so two folders of one name are two rooms whose tabs tell the folder each is in (優化第 4 點)', () => {
+    const rooms = createRooms({ ...OPTIONS, start: { name: 'alpha', dir: 'C:\\elsewhere\\alpha' }, pinned: [at('alpha')] });
+    expect(tabs(rooms)).toEqual(['alpha（projects）📌', 'alpha（elsewhere）*📌']);
+    expect(rooms.current.dir).toBe('C:\\elsewhere\\alpha');
+    // Twins whose folders are in folders of one name too are told apart by their place.
+    const twins = createRooms({ ...OPTIONS, start: null, pinned: [{ name: 'alpha', dir: 'C:\\a\\x\\alpha' }, { name: 'alpha', dir: 'D:\\b\\x\\alpha' }] });
+    expect(tabs(twins)).toEqual(['alpha（1）*📌', 'alpha（2）📌']);
+    // Once two of them share it, every twin shows its place: never a mix that could give two tabs one label.
+    const three = (third: string) =>
+      createRooms({ ...OPTIONS, start: null, pinned: [{ name: 'alpha', dir: 'C:\\x\\alpha' }, { name: 'alpha', dir: 'C:\\y\\alpha' }, { name: 'alpha', dir: third }] });
+    expect(tabs(three('D:\\x\\alpha'))).toEqual(['alpha（1）*📌', 'alpha（2）📌', 'alpha（3）📌']);
+    expect(tabs(three('C:\\1\\alpha'))).toEqual(['alpha（x）*📌', 'alpha（y）📌', 'alpha（1）📌']);
+    expect(tabs(three('D:\\alpha'))).toEqual(['alpha（x）*📌', 'alpha（y）📌', 'alpha（D:）📌']);
   });
 
   it('with no start, opens on the first pinned room, else on a room with no name', () => {
@@ -65,6 +87,23 @@ describe('applyRoomEvent', () => {
     expect(rooms.current.machine.sessions.size).toBe(1);
   });
 
+  it('sends work in another folder of the same name to a room of its own, which learns that folder (優化第 4 點)', () => {
+    const { rooms } = office('alpha');
+    const twin = feed(rooms, 0, 'other\\alpha', edit('t1'));
+    expect(twin).not.toBe(rooms.current);
+    expect(twin.dir).toBe(dirOf('other\\alpha'));
+    expect(tabs(rooms)).toEqual(['alpha（projects）*📌', 'alpha（other）']);
+    // The same folder in another case is the same room; the first folder's work stays in the first room.
+    expect(feed(rooms, SEC, 'OTHER\\ALPHA', edit('t2'), 's-2')).toBe(twin);
+    expect(feed(rooms, 2 * SEC, 'alpha', edit('t3'), 's-3')).toBe(rooms.current);
+    expect(rooms.list).toHaveLength(2);
+    // Once the twin closes, the name is plain again.
+    feed(rooms, 3 * SEC, 'other\\alpha', sessionEnd(), 's-other\\alpha');
+    feed(rooms, 3 * SEC, 'OTHER\\ALPHA', sessionEnd(), 's-2');
+    tidyRooms(rooms, T0 + 3 * SEC + ROOM_GRACE_MS);
+    expect(tabs(rooms)).toEqual(['alpha*📌']);
+  });
+
   it('gives the room with no name to the first project whose work shows up, and opens rooms for the next', () => {
     const { rooms, opened } = office(null);
     feed(rooms, 0, 'alpha', edit('t1'));
@@ -76,8 +115,8 @@ describe('applyRoomEvent', () => {
   it("learns an unpinned room's folder from its newest event, and never moves a pinned one's", () => {
     const { rooms } = office('alpha');
     expect(feed(rooms, 0, 'beta', edit('t1')).dir).toBe(dirOf('beta'));
-    const other = { ...edit('t2'), cwd: `${DEMO_HOME}\\elsewhere\\alpha` };
-    expect(applyRoomEvent(rooms, hookPayloadToPixelEvent({ ...other, session_id: 's-x' }, new Date(T0), DEMO_HOME)!).dir).toBe(dirOf('alpha'));
+    // The pinned folder spelled another way is still its room (優化第 4 點), which keeps the folder it was pinned in.
+    expect(feed(rooms, SEC, 'ALPHA', edit('t2'), 's-x')).toMatchObject({ name: 'alpha', dir: dirOf('alpha') });
   });
 
   it('keeps a session in the room its first event went to, whatever folder it works in later, subagents too', () => {
@@ -122,6 +161,12 @@ describe('takeCalls', () => {
     expect(rooms.list[1].pending.map((c) => c.project)).toEqual(['beta']);
     // The current room's tab never shows 「!」: the player is there.
     expect(buildRoomsSnapshot(rooms, T0).rooms.map((r) => [r.name, r.findMe, r.attention])).toEqual([['alpha', 0, false], ['beta', 1, true]]);
+  });
+
+  it('names a call from one of two folders of one name as its tab does (優化第 4 點)', () => {
+    const { rooms } = office('alpha');
+    feed(rooms, 0, 'other\\alpha', stop());
+    expect(takeCalls(rooms, true).map((c) => c.project)).toEqual(['alpha（other）']);
   });
 
   it('drops every call of the startup replay', () => {
@@ -218,14 +263,17 @@ describe('tidyRooms', () => {
 });
 
 describe('addRoom and unpinRoom (「＋」 and 「✕」)', () => {
-  it("adds a project's room pinned at the end; a name already there is that room, pinned in the folder picked", () => {
+  it("adds a project's room pinned at the end; a folder already there is that room, pinned in the folder picked", () => {
     const { rooms } = office('alpha');
     feed(rooms, 0, 'beta', edit('t1'));
     expect(addRoom(rooms, 'gamma', dirOf('gamma')).created).toBe(true);
     expect(tabs(rooms)).toEqual(['alpha*📌', 'beta', 'gamma📌']);
-    expect(addRoom(rooms, 'beta', 'C:\\picked\\beta')).toMatchObject({ created: false, room: { name: 'beta', pinned: true, dir: 'C:\\picked\\beta' } });
-    expect(addRoom(rooms, 'alpha', 'C:\\picked\\alpha')).toMatchObject({ created: false, room: { dir: dirOf('alpha') } });
+    expect(addRoom(rooms, 'BETA', dirOf('BETA'))).toMatchObject({ created: false, room: { name: 'beta', pinned: true, dir: dirOf('BETA') } });
+    expect(addRoom(rooms, 'ALPHA', dirOf('ALPHA'))).toMatchObject({ created: false, room: { dir: dirOf('alpha') } });
     expect(tabs(rooms)).toEqual(['alpha*📌', 'beta📌', 'gamma📌']);
+    // Another folder of a name already there is a room of its own (優化第 4 點).
+    expect(addRoom(rooms, 'alpha', 'C:\\picked\\alpha')).toMatchObject({ created: true, room: { name: 'alpha', dir: 'C:\\picked\\alpha' } });
+    expect(tabs(rooms)).toEqual(['alpha（projects）*📌', 'beta📌', 'gamma📌', 'alpha（picked）📌']);
   });
 
   it(`keeps at most ${MAX_PINNED_ROOMS} pinned, unpinning the oldest that is not current`, () => {

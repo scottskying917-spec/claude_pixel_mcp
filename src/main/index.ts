@@ -13,13 +13,14 @@ import { checkDataDir, formatDoctor, runDoctor, type FsReader } from '../shared/
 import { ACCOUNTS, controllerOfAccount, defaultAgyModel, isAccountAction, isAccountId, pickDefaultController, refusedProgramText, type AccountStatus } from '../shared/accounts.ts';
 import { accountLaunchPlan, launchTarget, loadLauncher, saveLauncher, switchLaunchPlan, writeTextAtomic, type SpawnPlan } from '../shared/launcher.ts';
 import { loadOfficeSettings, saveOfficeSettings } from '../shared/office-settings.ts';
-import { MAX_PINNED_ROOMS } from '../shared/rooms.ts';
+import { MAX_PINNED_ROOMS, type ProjectOf } from '../shared/rooms.ts';
 import { startMode } from '../shared/start-mode.ts';
 import type { SetupResult } from '../shared/setup.ts';
 import { STATUSLINE_SCRIPT } from '../shared/statusline.ts';
 import { linkExists } from '../shared/system-exe.ts';
 import type { ClaudeLaunch, CodexLaunch, ControllerId, FindMeEvent, OfficeSnapshot, OfficeStateDump, RoomSwitch, SwitchLaunchChoice, UpdateState } from '../shared/types.ts';
 import { parseManifest } from '../shared/manifest.ts';
+import { assumesFocus, takesInput } from '../shared/window-focus.ts';
 import { createAccountsService, type AccountsService } from './services/accounts-service.ts';
 import { createAgyConversationsService } from './services/agy-conversations-service.ts';
 import { createClaudeConversationsService } from './services/claude-conversations-service.ts';
@@ -130,6 +131,8 @@ let updates: UpdateService | undefined;
 let workflow: WorkflowService | undefined;
 /** The project the cabinet lists: the current room's, as the model switch's `knownProject`. */
 let cabinetProject: () => string | undefined = () => projectArg;
+/** That room's name as its tab shows it: twin folders of one name are told apart (優化第 4 點). */
+let cabinetLabel: () => string | null = () => null;
 
 /** Toasts name the creature as the inspect card does, from the sprite manifest; the model id when it cannot be read. */
 const CREATURE_NAMES: ReadonlyMap<string, string> = (() => {
@@ -240,7 +243,7 @@ function startStore(projectDir: string | undefined, { notify }: { notify: boolea
     homeDir: HOME,
     projectDir: start,
     pinned: loadLauncher(launcherFile).projects.filter(isFolder),
-    controllerOf: (name) => controllerFor(controllers, name),
+    controllerOf: (project) => controllerFor(controllers, project),
     onSnapshot: (snapshot) => {
       broadcast('office:snapshot', snapshot);
       showRoomTitle(snapshot);
@@ -254,6 +257,7 @@ function startStore(projectDir: string | undefined, { notify }: { notify: boolea
   void agyModels.load(); // warm, so the first menu opens without waiting on agy
   const currentProject = () => roomFolder(office.currentRoom());
   cabinetProject = currentProject;
+  cabinetLabel = () => office.currentRoom().label;
   modelSwitch = createModelSwitch({
     agyModels,
     // Read on every menu, never cached: a conversation from a minute ago must show.
@@ -261,15 +265,16 @@ function startStore(projectDir: string | undefined, { notify }: { notify: boolea
     claudeConversations: createClaudeConversationsService({ projectsDir: paths.claudeProjectsDir, homeDir: HOME }),
     isDirectory: isFolder,
     knownProject: currentProject,
+    projectLabel: () => office.currentRoom().label,
     // Isolated runs never open a dialog: it would block a test.
     pickProject: dataDir ? undefined : () => pickProject(office),
     openTerminal: (controller: ControllerId, dir: string, launch: SwitchLaunchChoice, claude: ClaudeLaunch | null, codex: CodexLaunch | null) =>
       spawnTerminal(switchLaunchPlan({ projectDir: dir, controller, launch, claude, codex, env: process.env, execPath: process.execPath, exists: linkExists })),
-    saved: () => controllerFor(controllers, office.currentRoom().name),
+    saved: () => controllerFor(controllers, office.currentRoom()),
     codexAccount: () => accounts().known('codex'),
     checkCodex: () => accounts().checkOne('codex'),
     persist: (next) => {
-      const updated = withController(controllers, office.currentRoom().name, next);
+      const updated = withController(controllers, office.currentRoom(), next);
       saveControllers(controllerFile, updated);
       controllers = updated;
     },
@@ -457,7 +462,7 @@ ipcMain.handle('find-me:list', () => {
 ipcMain.handle('find-me:sound', () => customSound?.read() ?? null);
 
 // The file cabinet (M3 D8) is read-only: the renderer lists, then reads by an id from the list. It never names a path.
-const currentCabinet = () => cabinetSpec({ dataDir, homeDir: HOME, projectDir: cabinetProject() });
+const currentCabinet = () => cabinetSpec({ dataDir, homeDir: HOME, projectDir: cabinetProject(), projectLabel: cabinetLabel() });
 ipcMain.handle('cabinet:list', () => listCabinet(currentCabinet(), HOME));
 ipcMain.handle('cabinet:read', (_event, id: unknown) => readCabinetItem(currentCabinet(), HOME, id));
 
@@ -496,7 +501,7 @@ ipcMain.handle('room:add', async (): Promise<RoomSwitch | null> => {
     const added = dir !== undefined && isFolder(dir) ? office.addRoom(dir) : null;
     if (dir === undefined || added === null) return null;
     rememberRooms(office);
-    if (added.created) await openRoomTerminal(dir, office.currentRoom().name);
+    if (added.created) await openRoomTerminal(dir, office.currentRoom());
     return { snapshot: office.snapshot(), calls: added.calls };
   } finally {
     addingRoom = false;
@@ -508,8 +513,8 @@ ipcMain.handle('room:add', async (): Promise<RoomSwitch | null> => {
  * project with its own saved controller gets that one, once it passes the checks a switch makes; any other gets plain
  * Claude Code, as a double-click opens it. Nothing is saved. A failure only warns.
  */
-async function openRoomTerminal(dir: string, name: string | null): Promise<void> {
-  const own = name === null ? null : ownController(controllers, name);
+async function openRoomTerminal(dir: string, project: ProjectOf): Promise<void> {
+  const own = ownController(controllers, project);
   const { controller, claude, codex } = own !== null && (await requireSwitch().mayStart(own.controller)) ? own : { controller: 'claude' as const, claude: null, codex: null };
   try {
     await spawnTerminal(switchLaunchPlan({ projectDir: dir, controller, launch: { kind: 'interactive' }, claude: controller === 'claude' ? claude : null, codex: controller === 'codex' ? codex : null, env: process.env, execPath: process.execPath, exists: linkExists }));
@@ -524,8 +529,45 @@ ipcMain.handle('update:start', () => updates?.begin());
 
 // The preload asks once at startup; later changes are pushed as 'window-focus'.
 ipcMain.on('window-focus-get', (event) => {
-  event.returnValue = BrowserWindow.fromWebContents(event.sender)?.isFocused() ?? false;
+  const window = BrowserWindow.fromWebContents(event.sender);
+  event.returnValue = window !== null && officeTakesInput(window);
 });
+
+const assumeFocus = assumesFocus(dataDir !== undefined, process.env);
+/** The app's window last focused, or asked to focus: what `takesInput` counts while another program has the OS focus. */
+let lastFocused: BrowserWindow | null = null;
+const officeTakesInput = (window: BrowserWindow): boolean =>
+  takesInput({ own: window.isFocused(), appFocused: BrowserWindow.getFocusedWindow() !== null, last: lastFocused === window }, assumeFocus);
+const sendFocus = (window: BrowserWindow): void => {
+  if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('window-focus', officeTakesInput(window));
+};
+if (assumeFocus) {
+  // Every window hears again once the app's focus has moved: a window's own blur comes before the next one's focus.
+  const settle = () => setImmediate(() => BrowserWindow.getAllWindows().forEach(sendFocus));
+  app.on('browser-window-focus', (_event, window) => {
+    lastFocused = window;
+    settle();
+  });
+  app.on('browser-window-blur', settle);
+  // A new window counts as focused, and a test that focuses one from main moves the focus even when the OS keeps it
+  // elsewhere. A closed one hands it on, as the OS would: to its parent, else the first window left (the office).
+  app.on('browser-window-created', (_event, window) => {
+    lastFocused = window;
+    settle();
+    const parent = window.getParentWindow();
+    const focus = window.focus.bind(window);
+    window.focus = () => {
+      lastFocused = window;
+      focus();
+      settle();
+    };
+    window.once('closed', () => {
+      if (lastFocused !== window) return;
+      lastFocused = parent !== null && !parent.isDestroyed() ? parent : (BrowserWindow.getAllWindows().find((w) => w !== window && !w.isDestroyed()) ?? null);
+      settle();
+    });
+  });
+}
 
 function createWindow(show: boolean, title: string): BrowserWindow {
   const window = new BrowserWindow({
@@ -551,12 +593,10 @@ function createWindow(show: boolean, title: string): BrowserWindow {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.on('page-title-updated', (event) => event.preventDefault()); // the title names the room's project, not the page
-  const sendFocus = () => {
-    if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('window-focus', window.isFocused());
-  };
-  window.on('focus', sendFocus);
-  window.on('blur', sendFocus);
-  window.webContents.on('did-finish-load', sendFocus);
+  const send = () => sendFocus(window);
+  window.on('focus', send);
+  window.on('blur', send);
+  window.webContents.on('did-finish-load', send);
   void window.loadFile(join(APP_ROOT, 'dist', 'index.html'));
   return window;
 }
@@ -565,7 +605,7 @@ function createWindow(show: boolean, title: string): BrowserWindow {
 async function dumpState(): Promise<void> {
   const started = startStore(projectArg, { notify: false });
   const loading = started.initialLoad();
-  const window = createWindow(false, titleOf(started.currentRoom().name));
+  const window = createWindow(false, titleOf(started.currentRoom().label));
   // A missing or broken dist/ fails now, not after the full timeout.
   window.webContents.once('did-fail-load', (_event, _code, description) => die(`the office page failed to load: ${description}`, 1));
   await loading;
@@ -600,7 +640,7 @@ function openOffice(projectDir: string | undefined): void {
   app.on('window-all-closed', () => app.quit());
   void app.whenReady().then(() => {
     const office = startStore(projectDir, { notify: true });
-    mainWindow = createWindow(true, titleOf(office.currentRoom().name));
+    mainWindow = createWindow(true, titleOf(office.currentRoom().label));
     mainWindow.on('closed', () => (mainWindow = null));
     void startUpdates();
   });

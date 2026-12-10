@@ -230,7 +230,7 @@ describe('rooms (12/10 第 11 點)', () => {
   it('runs each room on its own saved controller, and switches only the current one', async () => {
     const alpha = projectDir('alpha', '');
     const beta = projectDir('beta', '');
-    const first = await start(isolated(), { projectDir: alpha, pinned: [beta], controllerOf: (name) => ({ controller: name === 'beta' ? 'codex' : 'claude', claude: null }) }).initialLoad();
+    const first = await start(isolated(), { projectDir: alpha, pinned: [beta], controllerOf: ({ name }) => ({ controller: name === 'beta' ? 'codex' : 'claude', claude: null }) }).initialLoad();
     expect(rooms(first)).toEqual([
       { name: 'beta', current: false, pinned: true, sessions: 0 },
       { name: 'alpha', current: true, pinned: true, sessions: 0 },
@@ -281,7 +281,7 @@ describe('rooms (12/10 第 11 點)', () => {
 
   it("the room with no project takes the first project's controller with its name, and keeps the calls its work raised", async () => {
     const beta = projectDir('beta', '');
-    await start(isolated(), { controllerOf: (name) => ({ controller: name === 'beta' ? 'agy:gemini-4-neon-high' : 'claude', claude: null }) }).initialLoad();
+    await start(isolated(), { controllerOf: ({ name }) => ({ controller: name === 'beta' ? 'agy:gemini-4-neon-high' : 'claude', claude: null }) }).initialLoad();
     expect(latest().controller).toBe('claude');
     appendFileSync(join(data, 'events.jsonl'), work('s-beta', beta) + stop('s-beta', beta));
     await expect.poll(() => rooms(latest())).toEqual([{ name: 'beta', current: true, pinned: false, sessions: 1 }]);

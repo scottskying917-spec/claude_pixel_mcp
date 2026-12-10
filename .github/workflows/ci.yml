@@ -1,0 +1,38 @@
+# Every push to main and every pull request (12/10 優化第 1 點): the build with both type checks, the unit tests, and
+# the privacy scan, on Windows like the app. The end-to-end tests stay local: they drive real windows.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      # The privacy scan reads every commit's identity and message, so the whole history.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+      # Nothing here runs Electron itself.
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: npm run build
+      - run: npm test
+      # The personal denylist stays on the owner's machine; every other check runs here.
+      - run: node scripts/privacy-scan.ts

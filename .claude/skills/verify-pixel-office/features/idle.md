@@ -40,6 +40,6 @@ Preconditions:
 
 - `--idle-seed` without `--idle-ms` is a usage error: without a threshold the office never idles, so the seed would do nothing. A threshold must be a whole number of ms, at least 1.
 - A creature that sits after a visit idles again 1.5 s later, so the journey polls for the moment it sits rather than waiting for the end state.
-- The `zzz` is read off the screen at three pixels of the big z and its plate (`zzzOver` in `drive.ts`, after `ZZZ` in `visuals.ts`).
+- The `zzz` is read off the screen at three pixels of the big z and its plate (`zzzOver` in `scripts/journeys/office-life.ts`, after `ZZZ` in `visuals.ts`).
 - The 20 s threshold of normal mode, the idle clock restarting after a visit, and an exhausted quota bringing a creature back are covered by the unit tests in `src/shared/idle.test.ts` and by `e2e/m4-idle.spec.ts`, not by this journey.
-- Arrow keys need the office to have the OS focus. A walk that makes no progress fails with the window focus, and on a busy desktop that is environmental: rerun before concluding.
+- Verify runs count the office as focused while no window of the app has the OS focus (優化第 3 點), so another program in front never eats a key. A walk that makes no progress fails with the window focus: `app: false` means another window of the app holds it, `app: true` that the office ignored the key. Either is a finding, not the desktop.

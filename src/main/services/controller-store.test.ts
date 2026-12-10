@@ -21,7 +21,10 @@ const loadController = (path: string) => {
   const saved = loadControllers(path);
   return { ...saved.fallback, found: saved.found };
 };
-const saveController = (path: string, model: CurrentModel) => saveControllers(path, withController(NONE, null, model));
+/** The room with no project, and project `name`'s room in its own folder (優化第 4 點: a room goes by its folder). */
+const NO_PROJECT = { key: null, name: null };
+const room = (name: string, key = `c:\\work\\${name}`) => ({ key, name });
+const saveController = (path: string, model: CurrentModel) => saveControllers(path, withController(NONE, NO_PROJECT, model));
 
 it('a missing file means Claude Code with no launch saved, and says no file was there (L4: a first start)', () => {
   expect(loadController(file)).toEqual({ ...CLAUDE, found: false });
@@ -84,28 +87,41 @@ it('a failed write throws, keeps the old file and removes its temp file', () => 
 it('keeps each project\'s room its own choice under projects, the top-level one every other room\'s (12/10 第 11 點)', () => {
   const codex = { controller: 'codex', claude: null, codex: { effort: 'high' } } as const;
   const agy = { controller: 'agy:gemini-4-neon-high', claude: { model: 'sonnet', effort: 'low' }, codex: null } as const;
-  let saved = withController(NONE, 'beta', codex);
-  saved = withController(saved, null, agy);
+  let saved = withController(NONE, room('beta'), codex);
+  saved = withController(saved, NO_PROJECT, agy);
   saveControllers(file, saved);
-  expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ controller: agy.controller, claude: agy.claude, projects: { beta: { controller: 'codex', codex: { effort: 'high' } } } });
+  expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ controller: agy.controller, claude: agy.claude, projects: { 'c:\\work\\beta': { controller: 'codex', codex: { effort: 'high' } } } });
   const loaded = loadControllers(file);
-  expect(loaded).toEqual({ found: true, fallback: agy, projects: { beta: codex } });
-  expect(controllerFor(loaded, 'beta')).toEqual(codex);
-  expect(controllerFor(loaded, 'alpha')).toEqual(agy);
-  expect(controllerFor(loaded, null)).toEqual(agy);
+  expect(loaded).toEqual({ found: true, fallback: agy, projects: { 'c:\\work\\beta': codex } });
+  expect(controllerFor(loaded, room('beta'))).toEqual(codex);
+  expect(controllerFor(loaded, room('alpha'))).toEqual(agy);
+  expect(controllerFor(loaded, NO_PROJECT)).toEqual(agy);
+  // 優化第 4 點: another folder named beta is another room, with none of its own.
+  expect(controllerFor(loaded, room('beta', 'd:\\other\\beta'))).toEqual(agy);
   // A project named like an Object property is still only a name.
-  expect(controllerFor(loaded, 'constructor')).toEqual(agy);
-  expect(controllerFor(withController(loaded, '__proto__', CLAUDE), '__proto__')).toEqual(CLAUDE);
+  expect(controllerFor(loaded, room('constructor', 'constructor'))).toEqual(agy);
+  expect(controllerFor(withController(loaded, room('__proto__', '__proto__'), CLAUDE), room('__proto__', '__proto__'))).toEqual(CLAUDE);
   // Only beta has one of its own: what a room's 「＋」 may start (審查第 3 點).
-  expect(ownController(loaded, 'beta')).toEqual(codex);
-  expect(ownController(loaded, 'alpha')).toBeNull();
-  expect(ownController(loaded, 'constructor')).toBeNull();
+  expect(ownController(loaded, room('beta'))).toEqual(codex);
+  expect(ownController(loaded, room('alpha'))).toBeNull();
+  expect(ownController(loaded, room('constructor', 'constructor'))).toBeNull();
+});
+
+it('reads a choice saved by folder name before 優化第 4 點 for a folder of that name with none of its own', () => {
+  const codex = { controller: 'codex', claude: null, codex: null } as const;
+  const saved = { found: true, fallback: CLAUDE, projects: { beta: codex } };
+  expect(controllerFor(saved, room('beta'))).toEqual(codex);
+  expect(ownController(saved, room('beta', 'd:\\other\\beta'))).toEqual(codex);
+  // A choice of its own, by its folder, wins; the old one by name stays for the other folders of that name.
+  const own = withController(saved, room('beta'), CLAUDE);
+  expect(controllerFor(own, room('beta'))).toEqual(CLAUDE);
+  expect(controllerFor(own, room('beta', 'd:\\other\\beta'))).toEqual(codex);
 });
 
 it('reads a 0.4.0 file as every room\'s choice, and an odd projects entry as Claude Code', () => {
   mkdirSync(join(dir, 'user-data'));
   writeFileSync(file, '{"controller": "codex", "codex": {"effort": "low"}}');
-  expect(controllerFor(loadControllers(file), 'any')).toEqual({ controller: 'codex', claude: null, codex: { effort: 'low' } });
+  expect(controllerFor(loadControllers(file), room('any'))).toEqual({ controller: 'codex', claude: null, codex: { effort: 'low' } });
   writeFileSync(file, '{"controller": "codex", "projects": {"beta": {"controller": "agy:gpt;calc"}, "gamma": 7}}');
   expect(loadControllers(file).projects).toEqual({ beta: CLAUDE, gamma: CLAUDE });
   writeFileSync(file, '{"controller": "codex", "projects": ["beta"]}');
