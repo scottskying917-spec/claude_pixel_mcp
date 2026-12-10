@@ -34,5 +34,10 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       - run: npm run build
       - run: npm test
-      # The personal denylist stays on the owner's machine; every other check runs here.
-      - run: node scripts/privacy-scan.ts
+      # The personal denylist stays on the owner's machine; every other check runs here. The scan also checks the
+      # identity the next commit would use: the runner has none and never commits, so it gets a noreply one here,
+      # and every commit's author and committer are still checked.
+      - run: |
+          git config user.name ci
+          git config user.email ci@users.noreply.github.com
+          node scripts/privacy-scan.ts
