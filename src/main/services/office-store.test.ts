@@ -157,7 +157,8 @@ describe('rooms (12/10 第 11 點)', () => {
     expect(store!.currentRoom()).toMatchObject({ name: 'alpha', dir: alpha, pinned: true });
     expect(store!.switchRoom(idOf('beta'))).toEqual([]);
     expect(creature(latest(), 'opus')).toMatchObject({ state: 'working', project: 'beta' });
-    expect(creature(latest(), 'grok').quota.status).toBe('exhausted');
+    // Beta's STATE.md is read on the tick after its first event: alpha's may have been read on an earlier one.
+    await expect.poll(() => creature(latest(), 'grok').quota.status).toBe('exhausted');
     expect(store!.currentRoom()).toMatchObject({ name: 'beta', dir: beta, pinned: false });
     const text = JSON.stringify(pushed.at(-1));
     expect(text).not.toContain('FREE-TEXT-MARKER');
@@ -210,8 +211,8 @@ describe('rooms (12/10 第 11 點)', () => {
     expect(latest().rooms.find((r) => r.name === 'alpha')).toMatchObject({ findMe: 0, attention: false });
     const waiting = store!.switchRoom(idOf('beta'));
     expect(waiting!.map((c) => [c.reason, c.instanceId, c.project])).toEqual([['opus_stop', 'model:opus', 'beta']]);
-    // Koru still waits on the player's reply, so the tab keeps its 「!」, with no call left.
-    expect(latest().rooms.find((r) => r.name === 'beta')).toMatchObject({ current: true, findMe: 0, attention: true });
+    // Koru still waits on the player's reply, but the player is there now: the tab's 「!」 is gone.
+    expect(latest().rooms.find((r) => r.name === 'beta')).toMatchObject({ current: true, findMe: 0, attention: false });
     expect(store!.switchRoom(999)).toBeNull();
   });
 

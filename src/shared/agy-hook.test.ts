@@ -55,6 +55,7 @@ describe('agyPayloadToPixelEvent', () => {
         rate_limited: null,
         is_verify: null,
         antigravity: { model: AGY_MODEL, from_claude: false, controller: false, outcome: null },
+        codex: null,
       });
     }
   });

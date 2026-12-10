@@ -117,17 +117,21 @@ test('M7 a click on the box or the banner starts the update, but not while a win
   await open();
   await expect.poll(async () => (await update()).phase).toBe('available');
 
-  await test.step('with the AI 找我 log open the click waits for it', async () => {
-    // The click walks the player over to the file icon first, then opens the log.
-    await clickTile(office.file);
-    await expect.poll(async () => (await state()).logView !== null, { timeout: 10_000 }).toBe(true);
-    await clickTile(BOX);
-    // The banner sits over every window, yet waits for it like the box and the project name (Neon review).
-    await banner().click();
-    await page.waitForTimeout(300);
-    expect((await update()).phase).toBe('available');
-    await page.keyboard.press('Escape');
-    await expect.poll(async () => (await state()).logView !== null).toBe(false);
+  await test.step('with the AI 找我 log open a click on the box or the banner only closes the log (12/10 第 8 點)', async () => {
+    const logOpen = async () => (await state()).logView !== null;
+    for (const click of [() => clickTile(BOX), () => banner().click()]) {
+      // The click walks the player over to the file icon first, then opens the log.
+      await clickTile(office.file);
+      await expect.poll(logOpen, { timeout: 10_000 }).toBe(true);
+      await expect.poll(async () => (await state()).player.moving).toBe(false);
+      const at = (await state()).player.tile;
+      // The banner sits over every window, yet waits for it like the box and the project name (Neon review).
+      await click();
+      await expect.poll(logOpen).toBe(false);
+      await page.waitForTimeout(300);
+      expect((await update()).phase).toBe('available');
+      expect((await state()).player).toMatchObject({ tile: at, moving: false, route: null });
+    }
   });
 
   await test.step('with nothing open it walks to the box, then downloads and installs', async () => {

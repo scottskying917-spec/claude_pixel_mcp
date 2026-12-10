@@ -135,7 +135,7 @@ describe('switchTerminalCommand', () => {
     '-NoLogo',
     '-NoExit',
     '-Command',
-    `$env:PIXEL_OFFICE_AGY_ROLE='controller'${separator} try { agy --model ${id} -i '讀 .ai/STATE.md（如果有 .ai/HANDOFF-agy.md 也讀），接續未完成的工作。' } finally { Remove-Item Env:PIXEL_OFFICE_AGY_ROLE -ErrorAction SilentlyContinue }`,
+    `$env:PIXEL_OFFICE_AGY_ROLE='controller'${separator} try { agy --model ${id} -i '${HANDOFF_PROMPT}' } finally { Remove-Item Env:PIXEL_OFFICE_AGY_ROLE -ErrorAction SilentlyContinue }`,
   ];
 
   it('for an agy model opens a new wt window titled after the model, running agy with the fixed hand-off prompt', () => {
@@ -212,7 +212,7 @@ describe('switchTerminalCommand with a launch choice (12/8)', () => {
   it('keeps the hand-off prompt for a new agy conversation, which is also the default', () => {
     const fresh = switchTerminalCommand({ system: SYSTEM, projectDir, wtPath: WT, controller: 'agy:claude-opus-5-5-high' });
     expect(command('agy:claude-opus-5-5-high', { kind: 'new' })).toBe(fresh.args.at(-1));
-    expect(fresh.args.at(-1)).toContain(" -i '讀 .ai/STATE.md");
+    expect(fresh.args.at(-1)).toContain(` -i '${HANDOFF_PROMPT}'`);
   });
 
   it('resumes a Claude Code conversation by id, starts one or opens its picker, with the stand-in command too (v2)', () => {

@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { SetupData, SetupItem, SetupItemId, SetupResult, SetupStatus } from '../shared/setup.ts';
+import { dismiss } from './click-outside.ts';
 import type { KeyInput } from './model-switch-menu.ts';
 import { SETUP_TEXT, SetupWindow, itemText, setupKeyAction, setupLines, type SetupApi, type SetupState } from './setup-window.ts';
 
 const key = (k: string, extra: Partial<KeyInput> = {}): KeyInput => ({ key: k, code: '', repeat: false, ctrlKey: false, altKey: false, metaKey: false, ...extra });
-const FILES = { claudeSettings: '~/.claude/settings.json', agyHooks: '~/.gemini/config/hooks.json' };
+const FILES = { claudeSettings: '~/.claude/settings.json', agyHooks: '~/.gemini/config/hooks.json', codexHooks: '~/.codex/hooks.json' };
 
 const INSTALLABLE = new Set<SetupStatus>(['missing', 'partial', 'stale', 'none', 'other', 'other-has-quota', 'disabled']);
 const REMOVABLE = new Set<SetupStatus>(['partial', 'installed', 'stale', 'ours', 'wrapped', 'disabled']);
@@ -125,7 +126,7 @@ describe('SetupWindow', () => {
     t.sent[0].reply.resolve({ data: data('installed', 'none', 'installed'), changed: ['hooks', 'agy'], backups: ['~/.claude/settings.json.pixel-office-backup-20261210-093005'], errors: [] });
     await flush();
     expect(t.dump()).toMatchObject({ step: 'items', row: 'statusline', changed: ['hooks', 'agy'], backups: ['~/.claude/settings.json.pixel-office-backup-20261210-093005'] });
-    expect(t.text().slice(-4)).toEqual(['已寫入：Claude Code hook、agy hook', '備份：~/.claude/settings.json.pixel-office-backup-20261210-093005', '重新開 Claude Code／agy 之後生效', SETUP_TEXT.hint]);
+    expect(t.text().slice(-4)).toEqual(['已寫入：Claude Code hook、agy hook', '備份：~/.claude/settings.json.pixel-office-backup-20261210-093005', '重新開 Claude Code／agy／Codex 之後生效', SETUP_TEXT.hint]);
     // After the write, what still needs doing is checked again.
     expect(t.dump()!.items.map((i) => [i.status, i.checked])).toEqual([['installed', false], ['none', true], ['installed', false]]);
   });
@@ -287,5 +288,57 @@ describe('itemText', () => {
     // An unsupported item says its own reason: which characters, and for which file.
     expect(t('agy', 'unsupported')).toBe('安裝資料夾的路徑有 " 或 %，agy 的指令列寫不進去：請把辦公室裝到別的資料夾');
     expect(t('agy', 'disabled')).toBe('你停用了它（"enabled": false），不用改（勾選的話只把路徑改成現在的位置，仍然停用）');
+  });
+});
+
+describe('the Codex item (12/10 第 6 點)', () => {
+  const withCodex = (codex: SetupItem) => ({ ...NEW_PC, items: [...NEW_PC.items, codex] });
+
+  it('says what it would do and where, and an unsupported one its own reason with no install-folder advice', () => {
+    const t = (status: SetupStatus, over: Partial<SetupItem> = {}) => itemText({ ...item('codex', status), ...over }, FILES);
+    expect(t('missing')).toBe('未設定 → 加入 9 個事件到 ~/.codex/hooks.json');
+    expect(t('not-installed')).toBe('沒有安裝 Codex（沒有 ~/.codex）');
+    // A CODEX_HOME outside the home: named by the variable (F5).
+    expect(itemText(item('codex', 'not-installed'), { ...FILES, codexHooks: '$CODEX_HOME\\hooks.json' })).toBe('沒有安裝 Codex（沒有 $CODEX_HOME）');
+    expect(t('installed')).toBe('已設定');
+    expect(t('unreadable')).toBe('讀不懂 ~/.codex/hooks.json（不是合法的 JSON），不會改它');
+    const reason = '辦公室資料夾的路徑只能有英文字母、數字、. _ - 和中文這類文字；有空格或其他符號時，Codex 的 hook 指令不能加引號，所以裝不了';
+    expect(t('unsupported', { reason })).toBe(reason);
+  });
+
+  it('the confirm step names Codex hooks.json; once installed the window says to trust the hook with /hooks', async () => {
+    const t = await opened(withCodex(item('codex', 'missing')));
+    expect(t.text()).toContain('  [x] Codex hook：未設定 → 加入 9 個事件到 ~/.codex/hooks.json');
+    expect(t.text()).not.toContain(SETUP_TEXT.codexTrust);
+    t.press('Enter');
+    expect(t.dump()).toMatchObject({ step: 'confirm', files: ['~/.claude/settings.json（Claude Code hook、Claude Code 狀態列）', '~/.gemini/config/hooks.json（agy hook）', '~/.codex/hooks.json（Codex hook）'] });
+    t.press('Enter');
+    t.sent[0].reply.resolve({ data: { ...DONE, items: [...DONE.items, item('codex', 'installed')] }, changed: ['hooks', 'statusline', 'agy', 'codex'], backups: [], errors: [] });
+    await flush();
+    expect(t.text()).toContain('已寫入：Claude Code hook、Claude Code 狀態列、agy hook、Codex hook');
+    expect(t.text()).toContain(SETUP_TEXT.codexTrust);
+    expect(SETUP_TEXT.codexTrust).toBe('到 Codex 裡輸入 /hooks，把 Pixel Office 的 hook 設成信任（Codex 規定新的 hook 要先信任才會執行）');
+  });
+});
+
+describe('a click outside the window (12/10 第 8 點)', () => {
+  it('closes it from the confirm step, as Escape twice would, and tells main the prompt was answered', async () => {
+    const t = await opened();
+    t.press('Enter');
+    expect(t.dump()).toMatchObject({ step: 'confirm' });
+    expect(dismiss(t.win)).toBe(true);
+    expect(t.win.isOpen).toBe(false);
+    expect(t.dismissed()).toBe(1);
+  });
+
+  it('leaves it open while it writes, and closes it once the write is done', async () => {
+    const t = await opened();
+    times(t, 'Enter', 2);
+    expect(t.dump()).toMatchObject({ step: 'busy' });
+    expect(dismiss(t.win)).toBe(false);
+    expect(t.dump()).toMatchObject({ step: 'busy' });
+    t.sent[0].reply.resolve({ data: data('installed', 'installed', 'installed'), changed: ['hooks', 'statusline', 'agy'], backups: [], errors: [] });
+    await flush();
+    expect(dismiss(t.win)).toBe(true);
   });
 });

@@ -120,7 +120,8 @@ describe('takeCalls', () => {
     expect(calls.map((c) => [c.reason, c.project, c.room])).toEqual([['opus_stop', 'alpha', idOf(rooms, 'alpha')], ['opus_stop', 'beta', idOf(rooms, 'beta')]]);
     expect(rooms.current.pending).toEqual([]);
     expect(rooms.list[1].pending.map((c) => c.project)).toEqual(['beta']);
-    expect(buildRoomsSnapshot(rooms, T0).rooms.map((r) => [r.name, r.findMe, r.attention])).toEqual([['alpha', 0, true], ['beta', 1, true]]);
+    // The current room's tab never shows 「!」: the player is there.
+    expect(buildRoomsSnapshot(rooms, T0).rooms.map((r) => [r.name, r.findMe, r.attention])).toEqual([['alpha', 0, false], ['beta', 1, true]]);
   });
 
   it('drops every call of the startup replay', () => {
@@ -158,6 +159,36 @@ describe('switchRoom', () => {
     feed(rooms, SEC, 'beta', edit('t1'));
     expect(tidyRooms(rooms, T0 + SEC)).toBe(true);
     expect(switchRoom(rooms, idOf(rooms, 'beta'))).toEqual([]);
+  });
+
+  it("clears the tab's 「!」 once the player goes there, for good, until someone there waits on the player again", () => {
+    const { rooms } = office('alpha');
+    const marks = () => buildRoomsSnapshot(rooms, T0).rooms.map((r) => [r.name, r.attention]);
+    feed(rooms, 0, 'beta', stop());
+    takeCalls(rooms, true);
+    expect(marks()).toEqual([['alpha', false], ['beta', true]]);
+    switchRoom(rooms, idOf(rooms, 'beta'));
+    expect(marks()).toEqual([['alpha', false], ['beta', false]]);
+    // Koru still waits on the player's reply, but the player has seen it: leaving marks nothing.
+    switchRoom(rooms, idOf(rooms, 'alpha'));
+    tidyRooms(rooms, T0 + SEC);
+    expect(marks()).toEqual([['alpha', false], ['beta', false]]);
+    // The player answers in the terminal; Koru works and stops again: a new wait marks the tab again.
+    feed(rooms, 2 * SEC, 'beta', edit('t1'));
+    tidyRooms(rooms, T0 + 2 * SEC);
+    feed(rooms, 3 * SEC, 'beta', stop());
+    takeCalls(rooms, true);
+    expect(marks()).toEqual([['alpha', false], ['beta', true]]);
+  });
+
+  it('marks a room the startup replay left someone waiting in, until the player has been there', () => {
+    const { rooms } = office('alpha');
+    feed(rooms, 0, 'beta', stop());
+    takeCalls(rooms, false);
+    expect(buildRoomsSnapshot(rooms, T0).rooms.map((r) => [r.name, r.findMe, r.attention])).toEqual([['alpha', 0, false], ['beta', 0, true]]);
+    switchRoom(rooms, idOf(rooms, 'beta'));
+    switchRoom(rooms, idOf(rooms, 'alpha'));
+    expect(buildRoomsSnapshot(rooms, T0).rooms.map((r) => [r.name, r.attention])).toEqual([['alpha', false], ['beta', false]]);
   });
 });
 

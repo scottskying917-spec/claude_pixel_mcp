@@ -18,8 +18,8 @@ declare global {
       getSnapshot(): Promise<OfficeSnapshot>;
       /** Returns the unsubscribe function. */
       onSnapshot(listener: (snapshot: OfficeSnapshot) => void): () => void;
-      /** The model switch menu's rows and the bound folder's name; `refresh` runs `agy models` again, past main's cache (12/9 D7). */
-      listModelOptions(options?: { refresh?: boolean; waitCodex?: boolean }): Promise<ModelSwitchMenuData>;
+      /** The model switch menu's rows and the bound folder's name; `refresh` detects again: `agy models` past main's cache (12/9 D7) and Codex's login (12/10 第 9 點). */
+      listModelOptions(options?: { refresh?: boolean }): Promise<ModelSwitchMenuData>;
       /** The second step for `controller` (12/8): Claude Code's three ways in, or agy's conversations by id. */
       listConversations(controller: ControllerId): Promise<ConversationMenuData>;
       /**
@@ -79,6 +79,10 @@ declare global {
       removeSetup(): Promise<SetupResult>;
       /** The window closed: it opens by itself again only once the state changes. */
       dismissSetup(): Promise<void>;
+      /** Whether the tutorial has been seen (12/10 第 7 點); `--dump-state` says it has. */
+      getTutorialSeen(): Promise<boolean>;
+      /** The tutorial opened by itself on a first start: main remembers it. */
+      markTutorialSeen(): Promise<void>;
       /** Main asks for the workflow board after a toast click for a workflow that ran out (M8 D6). Returns the unsubscribe function. */
       onOpenWorkflowBoard(listener: () => void): () => void;
     };

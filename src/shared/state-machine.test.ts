@@ -28,6 +28,8 @@ import {
   runCommand,
   type AgyOptions,
 } from '../../fixtures/agy-hook-payloads.ts';
+import { codexBash, codexPatch, codexPermission, codexPostToolUse, codexPreToolUse, codexPrompt, codexSessionEnd, codexStop, codexSubagentStart, codexSubagentStop } from '../../fixtures/codex-hook-payloads.ts';
+import { hookEvent } from '../hook/record-hook.ts';
 import { agyPayloadToPixelEvent, type AgyOrigin } from './agy-hook.ts';
 import { parsePixelEvent, type PixelEvent } from './formats.ts';
 import { hookPayloadToPixelEvent } from './model-detector.ts';
@@ -435,6 +437,7 @@ describe('emit activity', () => {
     rate_limited: null,
     is_verify: null,
     antigravity: null,
+    codex: null,
     ...fields,
   });
 
@@ -1655,5 +1658,62 @@ describe('looks: each creature looks like the model it runs (12/9 第 3 點)', (
     expect(o.creature(3 * SEC, 'neon')!.look).toBe('neon');
     own(4 * SEC, agyPreInvocation(0, 1, carbon), { fromClaude: true, controller: false });
     expect(o.creature(4 * SEC, 'neon')).toMatchObject({ state: 'working', look: 'carbon' });
+  });
+});
+
+describe("Codex's own hook (12/10 第 6 點)", () => {
+  /** An office whose controller is Codex, fed Codex payloads as `--hook --codex` records them. */
+  function codexOffice() {
+    const o = office();
+    setController(o.m, 'codex', { statusline: null, agyUsage: null, stateQuota: null, codexUsage: null }, T0);
+    const codex = (offsetMs: number, payload: Record<string, unknown>) =>
+      applyPixelEvent(o.m, hookEvent(payload, { env: {}, homeDir: DEMO_HOME, now: new Date(T0 + offsetMs), codex: true })!);
+    return { ...o, codex };
+  }
+
+  it('the prompt and each tool put Koru (the controller seat, in the Codex look) to work, apply_patch as 修改檔案', () => {
+    const o = codexOffice();
+    expect(o.snapshot(0).codexHooked).toBe(false);
+    o.codex(0, codexPrompt());
+    expect(o.creature(SEC, 'opus')).toMatchObject({ state: 'working', look: 'codex', task: '思考中' });
+    expect(o.snapshot(SEC).codexHooked).toBe(true);
+    o.codex(2 * SEC, codexPreToolUse('apply_patch', codexPatch(), 'call-p'));
+    expect(o.creature(2 * SEC, 'opus')).toMatchObject({ state: 'working', task: '修改檔案', toolName: 'apply_patch' });
+    o.codex(3 * SEC, codexPreToolUse('Bash', codexBash(), 'call-t'));
+    expect(o.creature(3 * SEC, 'opus')).toMatchObject({ state: 'verifying', task: '執行指令' });
+    o.codex(4 * SEC, codexPostToolUse('Bash', codexBash(), 'call-t'));
+    expect(o.creature(4 * SEC, 'opus')!.state).toBe('working');
+  });
+
+  it('a Stop ends the turn: Koru waits for a reply and comes to the player with 「這輪做完了」 (opus_stop)', () => {
+    const o = codexOffice();
+    o.codex(0, codexPrompt());
+    o.codex(SEC, codexStop());
+    expect(o.creature(2 * SEC, 'opus')).toMatchObject({ state: 'waiting_user', bubble: '!', task: '等你回覆' });
+    expect(drainCalls(o.m).map((c) => [c.reason, c.instanceId, c.look, c.tier, c.summary, c.project])).toEqual([['opus_stop', 'model:opus', 'codex', 1, '這輪做完了', 'demo-office']]);
+    // Its next prompt ends the wait.
+    o.codex(3 * SEC, codexPrompt());
+    expect(o.creature(3 * SEC, 'opus')!.state).toBe('working');
+  });
+
+  it('a PermissionRequest waits for approval and calls, like Claude Code\'s', () => {
+    const o = codexOffice();
+    o.codex(0, codexPermission('Bash', codexBash('rm -rf build')));
+    expect(o.creature(SEC, 'opus')).toMatchObject({ state: 'waiting_user', task: '等你核准' });
+    expect(drainCalls(o.m).map((c) => [c.reason, c.instanceId, c.tier])).toEqual([['waiting_user', 'model:opus', 1]]);
+  });
+
+  it('a subagent comes in by the door at SubagentStart and leaves at SubagentStop; SessionEnd ends the session', () => {
+    const o = codexOffice();
+    o.codex(0, codexPrompt());
+    o.codex(SEC, codexSubagentStart('codex-agent-1', 'worker'));
+    expect(o.creature(SEC, 'subagent:codex-agent-1')).toMatchObject({ state: 'working', task: '子代理開始工作', subagent: { agentType: 'worker' } });
+    o.codex(2 * SEC, codexSubagentStop('codex-agent-1', 'worker'));
+    expect(o.creature(2 * SEC, 'subagent:codex-agent-1')).toBeUndefined();
+    expect(drainCalls(o.m).map((c) => c.reason)).toEqual(['subagent_done']);
+    expect(sessionsOf(o, 3 * SEC)).toEqual(['codex-session-0001']);
+    o.codex(4 * SEC, codexSessionEnd());
+    expect(sessionsOf(o, 5 * SEC)).toEqual([]);
+    expect(o.creature(5 * SEC, 'opus')!.state).toBe('idle');
   });
 });

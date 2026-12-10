@@ -36,15 +36,15 @@ async function newestFiles(root: string): Promise<string[]> {
   return files;
 }
 
-async function tail(file: string): Promise<{ text: string; mtimeMs: number } | null> {
+async function tail(file: string): Promise<string | null> {
   try {
     const handle = await open(file, 'r');
     try {
-      const { size, mtimeMs } = await handle.stat();
+      const { size } = await handle.stat();
       const length = Math.min(size, TAIL_BYTES);
       const buffer = Buffer.alloc(length);
       await handle.read(buffer, 0, length, size - length);
-      return { text: buffer.toString('utf8'), mtimeMs };
+      return buffer.toString('utf8');
     } finally {
       await handle.close();
     }
@@ -53,14 +53,41 @@ async function tail(file: string): Promise<{ text: string; mtimeMs: number } | n
   }
 }
 
+/** A file's reading, kept while its size and mtime stay the same. */
+interface Remembered {
+  size: number;
+  mtimeMs: number;
+  usage: CodexUsage | null;
+}
+
+/**
+ * What each file looked at last time read (12/10 第 6 點 C2): a file that has not changed is not read again. In memory
+ * only, and only the files the last call looked at.
+ */
+let remembered = new Map<string, Remembered>();
+
 /** The newest reading among the newest files, by when each file last changed. */
 export async function readCodexUsage(sessionsDir: string): Promise<CodexUsage | null> {
   const files = await newestFiles(sessionsDir);
-  const dated = await Promise.all(files.map(async (file) => ({ file, mtimeMs: (await stat(file).catch(() => null))?.mtimeMs ?? 0 })));
-  for (const { file } of dated.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, MAX_FILES)) {
-    const read = await tail(file);
-    const usage = read && latestCodexUsage(read.text, read.mtimeMs);
-    if (usage) return usage;
+  const dated = await Promise.all(files.map(async (file) => ({ file, stats: await stat(file).catch(() => null) })));
+  const newest = dated.sort((a, b) => (b.stats?.mtimeMs ?? 0) - (a.stats?.mtimeMs ?? 0)).slice(0, MAX_FILES);
+  const kept = new Map<string, Remembered>();
+  let found: CodexUsage | null = null;
+  for (const { file, stats } of newest) {
+    if (stats === null) continue;
+    const before = remembered.get(file);
+    let usage: CodexUsage | null;
+    if (before && before.size === stats.size && before.mtimeMs === stats.mtimeMs) usage = before.usage;
+    else {
+      const text = await tail(file);
+      usage = text === null ? null : latestCodexUsage(text, stats.mtimeMs);
+    }
+    kept.set(file, { size: stats.size, mtimeMs: stats.mtimeMs, usage });
+    if (usage) {
+      found = usage;
+      break;
+    }
   }
-  return null;
+  remembered = kept;
+  return found;
 }

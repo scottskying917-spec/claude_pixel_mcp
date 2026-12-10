@@ -67,13 +67,15 @@
 - `codex exec` 寫的 `rate_limits` 可能是 `null`，所以辦公室會往前看最近 8 個檔案，每個只讀最後 512 KB。
 - 讀不到、格式不對，或最新一筆超過 24 小時，就顯示「未知」（灰色）。隔離模式讀 `<data dir>/codex-sessions/`，不碰真的 `~/.codex`。
 - 這個格式不是官方文件，Codex 改版可能會變：變了就是灰色，不會猜。
+- 窗口的長度看 `window_minutes`（12/10 第 6 點）：1440 分鐘以內算 5 小時窗，20160 分鐘（14 天）以內算每週，更長算每月；沒有 `window_minutes` 時照舊，`primary` 是 5 小時、`secondary` 是每週。免費方案只有一個每月的窗口（放在 `primary`），所以主控桌的額度條顯示它，分工板寫「Codex 每月 N%」，額度恢復的通知寫「Codex 每月額度恢復了」；有每週也有每月時，分工板看比較長的那個。
+- 每 15 秒讀一次（以前是 60 秒）；檔案的路徑、大小和修改時間都沒變時，用上次讀到的結果，不重讀（只記在記憶體）。
 
 ### 登入狀態（模型帳號視窗，12/9 第 4 點）
 - 只在模型帳號視窗開著時檢查（每 5 秒一次，一次一個指令，每個最多 15 秒），加上還沒從選單選過主控之前，每次啟動檢查一次（照 Claude Code → agy → Codex 找第一個已登入的）。都不花 token。
 - Claude Code：`claude auth status --json`，只讀 `loggedIn`，其他欄位（email、組織、id）一律不讀、不存、不顯示。
 - agy：沒有登入狀態指令，用 `agy usage --json`：回 `"status": "SUCCESS"` 算已登入。
 - Codex：`codex login status`，結束碼 0 是已登入，1 是未登入。
-- Grok：`grok usage`，有回答算已登入；失敗訊息提到登入（login、unauthorized…）算未登入，其他算「讀不到」。
+- Grok：`grok models`（不花 token），開頭寫「You are logged in」算已登入；訊息說沒登入或要你登入（not logged in、grok login、unauthorized…）算未登入，其他算「讀不到」。12/10 起不用 `grok usage`：有些方案登入了也只回「can't show your plan's usage here yet」。
 - 每個指令都在家目錄執行（不是專案資料夾），一次一個，stdin 馬上關掉；逾時或輸出太多時連它開的子程序一起結束。只有 stdout 當 JSON 讀，stderr 只用來判斷「要求登入」。npm 裝的 CLI（`.cmd`）透過 System32 的 cmd 執行，路徑裡有 `%`、`!`、`"`、`^`、`&`、`|`、`<`、`>` 的不執行（算讀不到）。
 - 指令在 PATH 上找不到就是「沒有安裝」（只看完整路徑的 PATH 資料夾，不選 `.ps1`）。隔離模式只看 `PIXEL_OFFICE_PATH`，只透過 `PIXEL_OFFICE_STATUS_CMD` 這個測試腳本問登入，絕不執行真的 CLI。
 
@@ -89,7 +91,15 @@
 | Neon／Hydrogen | `PreToolUse` 看到 Bash 指令含 `agy -p` 就標成「工作中」，從 `--model` 判斷是哪一隻（Carbon 坐 Neon 的桌子）；`--model` 有模型 id 的形狀（`gemini-…`／`claude-…`，48 字以內，遮罩後不變）時記在事件的 `delegate_model`，角色的樣子照它（Carbon 是 Cinda）；指令的其他部分都不記 | ✅ 指令格式固定（gemini-neon skill） |
 | Grok | 同上，指令含 `grok -p` | ✅ |
 | Sonnet 子代理 | `SubagentStart`／`SubagentStop` | ✅ 事件存在；payload 欄位還沒實測 |
+| Codex（主控） | Codex 自己的 hooks（12/10 第 6 點，見下面）| ✅ 事件和欄位照官方文件；Windows 用哪個 shell 執行 hook 文件沒寫 |
 | 背景執行的完成時間 | 背景 Bash 的 `PostToolUse` 在**啟動當下**就觸發，不代表完成。另外監看輸出檔或程序，或者試試 `TaskCreated`／`TaskCompleted` 事件 | ⚠️ `TaskCompleted` 是否涵蓋背景 Bash，實作前要實測 |
+
+### Codex 的 hook（12/10 第 6 點）
+- 官方文件：Codex 的 `hooks.json` 在 `~/.codex/`（設了 `CODEX_HOME` 就在那裡），格式和 Claude Code 的 `hooks` 一樣：事件 → `[{ matcher?, hooks: [{ type: "command", command, timeout?, async? }] }]`。預設 timeout 600 秒，SessionEnd 最多 3 秒（預設 1 秒）。新的 hook 要在 Codex 的 `/hooks` 信任才會執行（看指令的雜湊，改了要重新信任）。
+- 辦公室掛 9 個事件：SessionStart、UserPromptSubmit、PreToolUse、PostToolUse、PermissionRequest（`"matcher": ".*"`）、Stop、SubagentStart、SubagentStop 都 `"async": true`、`"timeout": 5`；SessionEnd 同步、`"timeout": 3`。
+- 指令：辦公室資料夾裡的 `pixel-office-codex-hook.cmd`，只有一行 `@"<exe>" --hook --codex`（CRLF）。`command` 直接寫它的路徑、不加引號，因為文件沒寫 Windows 用 cmd 還是 PowerShell：不加引號的路徑兩種都能跑，所以路徑只允許磁碟代號、`\`、英文字母、數字、`.`、`_`、`-` 和非英文的文字（白名單）。cmd 用 OEM 字碼頁讀 `.cmd` 檔，所以轉接檔裡的 exe 路徑只能是 ASCII。辦公室只認得執行 `pixel-office-codex-hook.cmd`、或用辦公室的 exe 跑 `--hook --codex` 的 hook；拿掉時，`hooks.json` 裡沒有辦公室的 hook 了才刪轉接檔。
+- 欄位：`session_id`、`cwd`、`hook_event_name`、`model`、`tool_name`（`Bash`、`apply_patch`、`mcp__<server>__<tool>`）、`tool_use_id`；SubagentStart／Stop 有 `agent_id`、`agent_type`；工具事件沒有 `agent_id`，所以子代理的工具步驟分不出來，算在主控桌。辦公室只記這些固定欄位，事件帶 `codex: { model }`；不記 `prompt`、`last_assistant_message`、`tool_input`、`tool_response`、`transcript_path`。
+- 環境變數 `CLAUDECODE=1`（Claude Code 的 Bash 工具裡跑的 Codex）時不記錄。
 
 建議做法：hook 只負責把事件附加寫進一個 JSONL 檔（例如 `~/.claude/pixel-office/events.jsonl`），像素介面去讀這個檔。這樣 hook 很簡單，介面也不必和 Claude Code 綁在一起。
 

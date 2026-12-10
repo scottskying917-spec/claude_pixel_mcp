@@ -65,9 +65,9 @@ describe('the board’s data', () => {
     expect(data.active).toBeNull();
     expect(data.controllerLabel).toBe('Claude Code');
     expect(data.roles.map((r) => r.role)).toEqual(['analysis', 'review', 'risky_review', 'google', 'x', 'bulk_read']);
-    expect(data.roles[0].options[0]).toMatchObject({ id: 'agy:gemini-4-neon-high', label: 'Neon High（推薦）', available: true, quota: { group: 'gemini', weeklyPct: 60, pausedUntilMs: null } });
+    expect(data.roles[0].options[0]).toMatchObject({ id: 'agy:gemini-4-neon-high', label: 'Neon High（推薦）', available: true, quota: { group: 'gemini', longPct: 60, span: 'week', pausedUntilMs: null } });
     expect(data.templates.map((t) => t.label)).toEqual(['標準分工（推薦）', '只用 Claude', '省額度']);
-    expect(data.expiries).toEqual([{ choice: 'none', atMs: null }, { choice: 'gemini', atMs: RESET }, { choice: 'agy-claude', atMs: null }]);
+    expect(data.expiries).toEqual([{ choice: 'none', atMs: null }, { choice: 'gemini', atMs: RESET }, { choice: 'agy-claude', atMs: null }, { choice: 'codex', atMs: null }]);
     expect(data.rulesPath.endsWith('pixel-office-workflow.md')).toBe(true);
     expect(data.warning).toBeNull();
     expect(readdirSync(dir)).toEqual([]);
@@ -224,7 +224,7 @@ describe('notices', () => {
   it('a Gemini week that ran low is remembered on disk, and announced once after its reset when it rose', async () => {
     quota = { ...quota, agyUsage: { data: usage(0.0625), fetchedAtMs: NOW } };
     service().check(NOW);
-    expect(saved().lowQuotas).toEqual({ gemini: { remainingPct: 6.25, resetsAtMs: RESET } });
+    expect(saved().lowQuotas).toEqual({ gemini: { remainingPct: 6.25, resetsAtMs: RESET, span: 'week' } });
     // A restart after the reset still announces it.
     quota = { ...quota, agyUsage: { data: usage(1, RESET + 168 * HOUR), fetchedAtMs: RESET + 60_000 } };
     const s = service();

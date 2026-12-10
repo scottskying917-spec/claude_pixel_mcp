@@ -3,6 +3,7 @@ import type { FindMeEntry, Look } from '../shared/types.ts';
 import { FindMeLogView, LOG_ABOUT, LOG_ROWS, logKeyAction, logLines, opensLog, type LogApi, type LogState } from './find-me-log-view.ts';
 import { formatClock } from './visuals.ts';
 import type { KeyInput } from './model-switch-menu.ts';
+import { dismiss } from './click-outside.ts';
 
 const key = (k: string, extra: Partial<KeyInput> = {}): KeyInput => ({ key: k, code: '', repeat: false, ctrlKey: false, altKey: false, metaKey: false, ...extra });
 
@@ -251,5 +252,16 @@ describe('logLines', () => {
     expect(logLines({ kind: 'loading', request: 1, pending: [] }, nameOf)).toContainEqual({ role: 'info', text: '讀取紀錄…' });
     expect(logLines({ kind: 'failed', error: '<b>no</b>' }, nameOf)).toContainEqual({ role: 'error', text: '<b>no</b>' });
     expect(logLines({ kind: 'closed' }, nameOf)).toEqual([]);
+  });
+});
+
+describe('a click outside the log (12/10 第 8 點)', () => {
+  it('closes it, loaded or not', async () => {
+    const t = await opened(entries(3));
+    expect(dismiss(t.log)).toBe(true);
+    expect(t.log.isOpen).toBe(false);
+    const loading = setup();
+    loading.log.open();
+    expect(dismiss(loading.log)).toBe(true);
   });
 });

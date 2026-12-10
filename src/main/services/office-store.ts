@@ -21,8 +21,11 @@ import { readTextOrNull, watchFile, withRetry, type WatchOptions } from '../watc
 import { readCodexUsage } from './codex-usage-reader.ts';
 import { createProjectQuotas } from './project-quotas.ts';
 
-/** How often Codex's session logs are read for its quota (第 4 點 L7): files only, never Codex itself. */
-export const CODEX_POLL_MS = 60_000;
+/**
+ * How often Codex's session logs are read for its quota (第 4 點 L7): files only, never Codex itself. A file that has
+ * not changed is not read again, so a short poll costs a few stats (12/10 第 6 點 C2).
+ */
+export const CODEX_POLL_MS = 15_000;
 
 export interface OfficeStoreOptions {
   paths: DataPaths;

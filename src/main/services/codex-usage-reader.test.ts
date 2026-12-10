@@ -35,3 +35,15 @@ it('reads the newest file first, and looks further back past a codex exec sessio
   rollout('2026/12/10', 'd', [line(40)], 4000);
   expect((await readCodexUsage(dir))!.primary!.usedPercent).toBe(40);
 });
+
+it('does not read a file again while its size and mtime stay the same, and does once either changes', async () => {
+  rollout('2026/12/10', 'a', [line(10)], 1000);
+  expect((await readCodexUsage(dir))!.primary!.usedPercent).toBe(10);
+  // Same length, same mtime: the reading remembered stands, so the file was not read.
+  rollout('2026/12/10', 'a', [line(70)], 1000);
+  expect((await readCodexUsage(dir))!.primary!.usedPercent).toBe(10);
+  rollout('2026/12/10', 'a', [line(70)], 1001);
+  expect((await readCodexUsage(dir))!.primary!.usedPercent).toBe(70);
+  rollout('2026/12/10', 'a', [line(75), line(80)], 1001);
+  expect((await readCodexUsage(dir))!.primary!.usedPercent).toBe(80);
+});

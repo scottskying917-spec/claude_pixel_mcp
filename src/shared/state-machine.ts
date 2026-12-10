@@ -136,6 +136,8 @@ export interface OfficeMachine {
   nestedAgy: Set<string>;
   /** Active sessions by id, first seen first: what the room's tab counts (M4 D7). */
   sessions: Map<string, SessionRuntime>;
+  /** An event from Codex's own hook has reached this room (12/10 第 6 點): its card no longer asks for the hook. */
+  codexHooked: boolean;
 }
 
 export interface SessionRuntime {
@@ -169,6 +171,7 @@ export function createOfficeMachine(): OfficeMachine {
     stoppedSessions: new Set(),
     nestedAgy: new Set(),
     sessions: new Map(),
+    codexHooked: false,
   };
 }
 
@@ -457,6 +460,12 @@ function onStop(m: OfficeMachine, e: PixelEvent, atMs: number): void {
   }
 }
 
+/** A prompt starts the caller's turn (Codex sends it; the office never asks Claude Code for it): it works from here. */
+function onPrompt(m: OfficeMachine, e: PixelEvent, atMs: number): void {
+  const caller = callerOf(m, e);
+  if (!heldByOtherSession(caller, e)) busy(caller, restingState(caller), e, atMs, TIMEOUT_MS.work[caller.id]);
+}
+
 /** A continued subagent starts again under the same agent id, so it is no longer stopped. */
 function onSubagentStart(m: OfficeMachine, e: PixelEvent, atMs: number): void {
   if (!e.subagent) return;
@@ -496,6 +505,7 @@ function onNotify(m: OfficeMachine, e: PixelEvent, atMs: number): void {
 }
 
 const HANDLERS: Readonly<Record<string, (m: OfficeMachine, e: PixelEvent, atMs: number) => void>> = {
+  UserPromptSubmit: onPrompt,
   PreToolUse: onPreToolUse,
   PostToolUse: onPostToolUse,
   PermissionRequest: waitForUser,
@@ -590,6 +600,8 @@ function trackSession(m: OfficeMachine, e: PixelEvent, atMs: number, endsAtStop 
 /** Applies one events.jsonl line at its own time. Unknown event names change nothing but `seq`. */
 export function applyPixelEvent(m: OfficeMachine, e: PixelEvent): void {
   const atMs = Date.parse(e.ts);
+  // Codex's events are shaped like Claude Code's: its main agent works at the controller's seat, Opus's.
+  if (e.codex !== null) m.codexHooked = true;
   const seat = e.antigravity && agySeat(m, e, e.antigravity, atMs);
   if (e.antigravity && seat) onAgyEvent(m, e, e.antigravity, seat, atMs);
   else if (Object.hasOwn(HANDLERS, e.event) && !isLateForStoppedSubagent(m, e)) HANDLERS[e.event](m, e, atMs);
@@ -698,6 +710,7 @@ export function buildOfficeSnapshot(m: OfficeMachine, nowMs: number): Omit<Offic
     seq: m.seq,
     generatedAtMs: nowMs,
     controller: m.controller,
+    codexHooked: m.codexHooked,
     creatures: [...m.creatures.values()].map((c) => snapshotOf(m, c, nowMs)),
   };
 }

@@ -12,6 +12,7 @@ import { redactHome } from '../shared/redact.ts';
 import { checkDataDir, formatDoctor, runDoctor, type FsReader } from '../shared/doctor.ts';
 import { ACCOUNTS, controllerOfAccount, defaultAgyModel, isAccountAction, isAccountId, pickDefaultController, refusedProgramText, type AccountStatus } from '../shared/accounts.ts';
 import { accountLaunchPlan, launchTarget, loadLauncher, saveLauncher, switchLaunchPlan, writeTextAtomic, type SpawnPlan } from '../shared/launcher.ts';
+import { loadOfficeSettings, saveOfficeSettings } from '../shared/office-settings.ts';
 import { MAX_PINNED_ROOMS } from '../shared/rooms.ts';
 import { startMode } from '../shared/start-mode.ts';
 import type { SetupResult } from '../shared/setup.ts';
@@ -45,7 +46,8 @@ const FINISH_TIMEOUT_MS = 3_000;
 const UNSETUP_TIMEOUT_MS = 10_000;
 const MODE = startMode(process.argv, app.isPackaged);
 
-// An installed app's Claude Code hook (M6 D4): record the event and leave before any window, lock or setting.
+// An installed app's Claude Code, agy and Codex (`--hook --codex`) hook (M6 D4): record the event and leave before any
+// window, lock or setting.
 if (MODE === 'hook') {
   recordHookFromStdin();
   process.exit(0);
@@ -113,7 +115,9 @@ const projectArg = project ? resolve(project) : undefined;
 app.setPath('userData', defaultUserDataDir(process.platform, process.env, HOME));
 const USER_DATA = app.getPath('userData');
 /** `--launch` learns its project only from the folder dialog, so callers resolve paths for the project they have. */
-const dataPaths = (projectDir: string | undefined) => resolveDataPaths({ dataDir, homeDir: HOME, userDataDir: USER_DATA, projectDir });
+/** Codex's own folder when the user moved it (its hooks.json lives there); an isolated run never reads it. */
+const codexHome = process.env.CODEX_HOME ? resolve(process.env.CODEX_HOME) : undefined;
+const dataPaths = (projectDir: string | undefined) => resolveDataPaths({ dataDir, homeDir: HOME, userDataDir: USER_DATA, projectDir, codexHome });
 
 let mainWindow: BrowserWindow | null = null;
 let store: OfficeStore | undefined;
@@ -383,8 +387,8 @@ ipcMain.handle('office:get-snapshot', async () => {
 // The menu (U3) asks for its rows, then for a controller's conversations (12/8), then for one controller id and a
 // launch choice. Every other argument is ignored: the renderer never names a folder, a command or a prompt.
 ipcMain.handle('model-switch:list', (_event, options: unknown) => {
-  const asked = options as { refresh?: unknown; waitCodex?: unknown } | null | undefined;
-  return requireSwitch().list({ refresh: asked?.refresh === true, waitCodex: asked?.waitCodex === true });
+  const asked = options as { refresh?: unknown } | null | undefined;
+  return requireSwitch().list({ refresh: asked?.refresh === true });
 });
 ipcMain.handle('model-switch:conversations', (_event, controller: unknown) => requireSwitch().conversations(controller));
 ipcMain.handle('model-switch:select', (_event, controller: unknown, choice: unknown, claude: unknown, codex: unknown) => requireSwitch().select(controller, choice, claude, codex));
@@ -429,6 +433,19 @@ ipcMain.handle('setup:dismiss', () => {
     setup().dismiss();
   } catch (error) {
     warn(`could not remember the setup window: ${(error as Error).message}`);
+  }
+});
+
+// The tutorial (12/10 第 7 點) opens by itself on the first start only: the renderer asks whether it has been seen, and
+// says when it opened it. `--dump-state` reads it as seen, so it never opens one, and writes nothing.
+const settingsFile = () => dataPaths(undefined).settingsFile;
+ipcMain.handle('tutorial:seen', (): boolean => MODE === 'dump-state' || loadOfficeSettings(settingsFile()).tutorialSeen);
+ipcMain.handle('tutorial:mark-seen', () => {
+  if (MODE === 'dump-state') return;
+  try {
+    saveOfficeSettings(settingsFile(), { ...loadOfficeSettings(settingsFile()), tutorialSeen: true });
+  } catch (error) {
+    warn(`could not remember the tutorial: ${(error as Error).message}`);
   }
 });
 

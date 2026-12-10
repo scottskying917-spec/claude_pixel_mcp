@@ -263,20 +263,18 @@ describe('dumpState modelMenu', () => {
     const menu: ModelMenuDump = {
       open: true,
       step: 'conversation',
+      homeItem: null,
+      detect: 'done',
       selectedIndex: 1,
       models: [{ key: 'claude:opus', efforts: ['low', 'medium'] }, { key: 'agy:claude-opus-5-5', efforts: ['high'] }],
       selectedModel: 'agy:claude-opus-5-5',
       selectedEffort: 'high',
       selectedController: 'agy:claude-opus-5-5-high',
       selectedClaude: null,
-      rescanned: false,
       rows: ['new'],
       selectedRow: 'new',
       busy: false,
       error: null,
-      setupSelected: false,
-      accountsSelected: false,
-      helpSelected: false,
     };
     world.modelMenu = structuredClone(menu);
     const dump = dumpState(world);

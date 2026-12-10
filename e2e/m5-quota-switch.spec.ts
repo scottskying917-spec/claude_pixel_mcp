@@ -98,8 +98,10 @@ test('M5 Opus runs out under Claude Code: the banner offers agy Opus, a click op
     await waitClosed();
   });
 
-  await test.step('M also starts on agy Opus while it is out; Enter picks it, a second Enter opens a new agy conversation and saves the controller', async () => {
+  await test.step('M, then 切換模型, also starts on agy Opus while it is out; Enter picks it, a second Enter opens a new agy conversation and saves the controller', async () => {
     await page.keyboard.press('m');
+    await expect.poll(async () => (await menu())?.step).toBe('home');
+    await page.keyboard.press('Enter');
     await waitOpen(AGY_OPUS);
     await page.keyboard.press('Enter');
     // The conversation step (12/8): nothing is remembered for this project yet, so the cursor is on a new conversation.
@@ -117,17 +119,18 @@ test('M5 a toast click for Opus running out opens the menu on agy Opus; with a w
   await open();
   await runOut();
 
-  await test.step('with the log window open, neither a toast click nor a banner click opens the menu', async () => {
+  await test.step('with the log window open, a toast click changes nothing, and a banner click only closes the log (12/10 第 8 點)', async () => {
     // The click walks the player over to the file icon first, then opens the log.
     await clickTile(office.file);
     await expect.poll(async () => (await state()).logView, { timeout: 10_000 }).not.toBeNull();
     await toastClicked();
-    await banner().click();
     await page.waitForTimeout(300);
     expect(await menu()).toBeNull();
     expect((await state()).logView).not.toBeNull();
-    await page.keyboard.press('Escape');
+    await banner().click();
     await expect.poll(async () => (await state()).logView).toBeNull();
+    await page.waitForTimeout(300);
+    expect(await menu()).toBeNull();
   });
 
   await test.step('with nothing open, it opens the menu on agy Opus', async () => {
@@ -156,7 +159,9 @@ test('M5 an ordinary banner still ignores the mouse, and the menu starts on Clau
   await expect.poll(async () => (await state()).banner, { timeout: 10_000 }).toEqual({ model: 'opus', summary: '這輪做完了', offersSwitch: false, offersWorkflow: false, offersRoom: null });
   expect(await banner().evaluate((el) => [getComputedStyle(el).pointerEvents, el.children.length])).toEqual(['none', 0]);
   await page.keyboard.press('m');
+  await expect.poll(async () => (await menu())?.step).toBe('home');
+  await page.keyboard.press('Enter');
   await waitOpen('claude');
-  await page.keyboard.press('Escape');
+  await page.keyboard.press('m');
   await waitClosed();
 });

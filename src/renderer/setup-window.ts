@@ -4,7 +4,7 @@
  * write asks twice: Enter on the items shows the files it will change, and only a second Enter writes them. Main does
  * the reading and writing; the window only asks over IPC, naming items, never a file.
  */
-import { HOOK_EVENTS } from '../shared/hook-snippet.ts';
+import { CODEX_HOOK_EVENTS, HOOK_EVENTS } from '../shared/hook-snippet.ts';
 import type { SetupData, SetupFileId, SetupItem, SetupItemId, SetupResult } from '../shared/setup.ts';
 import type { StatuslineShell } from '../shared/statusline.ts';
 import type { SetupWindowDump } from '../shared/types.ts';
@@ -18,12 +18,12 @@ export type SetupOp = 'install' | 'remove';
 export type SetupRow = SetupItemId | SetupOp | 'later';
 const ACTIONS: readonly SetupRow[] = ['install', 'remove', 'later'];
 
-const ITEM_NAMES: Readonly<Record<SetupItemId, string>> = { hooks: 'Claude Code hook', statusline: 'Claude Code 狀態列', agy: 'agy hook' };
-const ITEM_FILE: Readonly<Record<SetupItemId, SetupFileId>> = { hooks: 'claudeSettings', statusline: 'claudeSettings', agy: 'agyHooks' };
+const ITEM_NAMES: Readonly<Record<SetupItemId, string>> = { hooks: 'Claude Code hook', statusline: 'Claude Code 狀態列', agy: 'agy hook', codex: 'Codex hook' };
+const ITEM_FILE: Readonly<Record<SetupItemId, SetupFileId>> = { hooks: 'claudeSettings', statusline: 'claudeSettings', agy: 'agyHooks', codex: 'codexHooks' };
 
 export const SETUP_TEXT = {
   title: '一鍵設定',
-  about: '讓辦公室看得到 Claude Code 和 agy 在做什麼。寫入前會先備份，只加辦公室自己的設定。',
+  about: '讓辦公室看得到 Claude Code、agy 和 Codex 在做什麼。寫入前會先備份，只加辦公室自己的設定。',
   loading: '讀取設定…',
   unavailable: '從原始碼執行時不提供一鍵設定，請用 npm run hook-snippet',
   actions: { install: '寫入勾選的項目', remove: '全部拿掉', later: '以後再說' } as Readonly<Record<SetupOp | 'later', string>>,
@@ -36,7 +36,9 @@ export const SETUP_TEXT = {
   removed: (names: string) => `已拿掉：${names}`,
   unchanged: '沒有改任何設定',
   backup: (path: string) => `備份：${path}`,
-  restart: '重新開 Claude Code／agy 之後生效',
+  restart: '重新開 Claude Code／agy／Codex 之後生效',
+  /** Codex skips a new hook until the user trusts it (https://learn.chatgpt.com/docs/hooks.md); the office never does it for them. */
+  codexTrust: '到 Codex 裡輸入 /hooks，把 Pixel Office 的 hook 設成信任（Codex 規定新的 hook 要先信任才會執行）',
   busy: '寫入中…',
   hint: '↑↓ 選擇 · 空白鍵 勾選 · Enter 執行 · Esc 關閉',
   confirmHint: { install: 'Enter 確定寫入 · Esc 返回', remove: 'Enter 確定拿掉 · Esc 返回' } as Readonly<Record<SetupOp, string>>,
@@ -48,13 +50,13 @@ export function itemText(item: SetupItem, files: Record<SetupFileId, string>): s
   const file = files[ITEM_FILE[item.id]];
   switch (item.status) {
     case 'not-installed':
-      return item.id === 'agy' ? '沒有安裝 agy' : '還沒用過 Claude Code（沒有 ~/.claude）';
+      return item.id === 'agy' ? '沒有安裝 agy' : item.id === 'codex' ? `沒有安裝 Codex（沒有 ${file.replace(/[\\/]hooks\.json$/, '')}）` : '還沒用過 Claude Code（沒有 ~/.claude）';
     case 'unreadable':
       return `讀不懂 ${file}（${item.reason}），不會改它`;
     case 'unsupported':
-      return `${item.reason}：請把辦公室裝到別的資料夾`;
+      return item.id === 'codex' ? (item.reason ?? '') : `${item.reason}：請把辦公室裝到別的資料夾`;
     case 'missing':
-      return item.id === 'agy' ? `未設定 → 加入 pixel-office 區塊到 ${file}` : `未設定 → 加入 ${HOOK_EVENTS.length} 個事件到 ${file}`;
+      return item.id === 'agy' ? `未設定 → 加入 pixel-office 區塊到 ${file}` : `未設定 → 加入 ${(item.id === 'codex' ? CODEX_HOOK_EVENTS : HOOK_EVENTS).length} 個事件到 ${file}`;
     case 'partial':
       return `缺 ${item.missingEvents.length} 個事件 → 補上`;
     case 'installed':
@@ -327,6 +329,7 @@ export function setupLines(state: SetupState): SetupLine[] {
     ...ACTIONS.map((a) => ({ role: a === row ? 'selected' : 'row', text: `${a === row ? '▶' : ' '} ${SETUP_TEXT.actions[a as SetupOp | 'later']}` })),
     ...(state.error === null ? [] : [{ role: 'error', text: state.error }]),
     ...(state.last === null ? [] : resultLines(state.last)),
+    ...(state.data.items.some((i) => i.id === 'codex' && i.status === 'installed') ? [{ role: 'notice', text: SETUP_TEXT.codexTrust }] : []),
     { role: 'hint', text: SETUP_TEXT.hint },
   ];
 }

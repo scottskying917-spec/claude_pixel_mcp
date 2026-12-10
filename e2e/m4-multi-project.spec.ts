@@ -206,7 +206,8 @@ test('M4-U5 two projects, two rooms: one tab each, every room its own Koru, suba
     hook(permissionRequest('Bash', { command: 'npm publish' }), 's-beta', beta);
     await expect(page.locator('#find-me-banner')).toBeVisible();
     await tabsClearOf('#find-me-banner');
-    await expect(tab('beta').locator('.mark')).toHaveText('!');
+    // The player is in beta already: its tab shows no 「!」 (Koru's head does).
+    await expect(tab('beta').locator('.mark')).toHaveCount(0);
   });
 
   // In isolated mode the cabinet's project is always the data dir's own `cabinet/project` folder (M3 D8).
@@ -220,9 +221,10 @@ test('M4-U5 two projects, two rooms: one tab each, every room its own Koru, suba
     await expect(page.locator('#file-cabinet')).toBeHidden();
     await page.keyboard.press('m');
     await expect(page.locator('#model-switch-menu')).toBeVisible();
+    await page.keyboard.press('Enter');
     await expect(page.locator('#model-switch-menu')).toContainText('專案 beta');
     await tabsClearOf('#model-switch-menu');
-    await page.keyboard.press('Escape');
+    await page.keyboard.press('m');
     await expect(page.locator('#model-switch-menu')).toBeHidden();
     await toRoom('alpha');
     expect(await page.evaluate(async () => [(await window.pixelApi.listCabinet()).projectName, (await window.pixelApi.listModelOptions()).projectName])).toEqual(['project', 'alpha']);

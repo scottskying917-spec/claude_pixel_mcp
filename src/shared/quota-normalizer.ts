@@ -2,7 +2,7 @@
  * Turns the quota sources into one shape per creature (plan 4.5).
  * Claude and Codex report percent used, agy reports the fraction left, Grok only says "exhausted until".
  */
-import type { CodexUsage } from './codex-usage.ts';
+import { codexWindows, type CodexUsage } from './codex-usage.ts';
 import { findAgyGroup, type AgyUsage, type QuotaLine, type StatuslineState } from './formats.ts';
 import { agyModelOf } from './model-switch.ts';
 import type { ControllerId, ModelId, NormalizedQuota, QuotaStatus, QuotaWindow } from './types.ts';
@@ -85,15 +85,15 @@ export const normalizeAgyClaudeQuota = (usage: QuotaInputs['agyUsage'], nowMs: n
   normalizeAgyGroup(usage, ['Claude Opus'], nowMs);
 
 /**
- * Codex's 5-hour and weekly windows (L7): `100 - used_percent`. A window whose reset has passed since the reading is
- * full again. Null, or a reading older than a day, is unknown.
+ * Codex's windows (L7), each by its own span (12/10 第 6 點): `100 - used_percent`. A window whose reset has passed since
+ * the reading is full again. Null, or a reading older than a day, is unknown.
  */
 export function normalizeCodexQuota(usage: CodexUsage | null, nowMs: number): NormalizedQuota {
   if (!usage || nowMs - usage.atMs > CODEX_STALE_MS) return UNKNOWN_QUOTA;
   const readings: WindowReading[] = [];
-  for (const [window, w] of [['5h', usage.primary], ['7d', usage.secondary]] as const) {
-    if (w === null || w.resetsAtMs === null) continue;
-    readings.push({ window, remainingPct: w.resetsAtMs <= nowMs ? 100 : clampPct(100 - w.usedPercent), resetsAtEpochMs: w.resetsAtMs });
+  for (const { span, window: w } of codexWindows(usage)) {
+    if (w.resetsAtMs === null) continue;
+    readings.push({ window: span, remainingPct: w.resetsAtMs <= nowMs ? 100 : clampPct(100 - w.usedPercent), resetsAtEpochMs: w.resetsAtMs });
   }
   return tightest(readings);
 }

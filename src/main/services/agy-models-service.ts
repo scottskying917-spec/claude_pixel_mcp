@@ -1,7 +1,8 @@
 /**
  * The agy models the switch menu and the workflow board offer (D8; since 12/9 every one agy lists).
- * Isolated mode reads only the data dir's `agy-models.txt` and never runs agy. Default mode runs `agy models`, which spends no tokens, at most once per
- * five minutes unless asked to rescan, and keeps its last good answer on disk for when agy fails.
+ * Isolated mode reads only the data dir's `agy-models.txt`, as agy's answer, and never runs agy: on the first load and on
+ * each rescan, so a test can change the second answer (12/10 第 9 點). Default mode runs `agy models`, which spends no
+ * tokens, at most once per five minutes unless asked to rescan, and keeps its last good answer on disk for when agy fails.
  */
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -23,8 +24,12 @@ export interface AgyModelsList {
 }
 
 export interface AgyModelsService {
-  /** `refresh` runs agy again past the five-minute cache (a click on the terminal, D7); a run under way is shared. */
-  load(options?: { refresh?: boolean }): Promise<AgyModelsList>;
+  /**
+   * `refresh` runs agy again past the five-minute cache (the menu's 「切換模型」, 12/10 第 9 點); a run under way is
+   * shared. `cached` answers at once and never runs agy: the last answer, or before any the disk cache (審查 F1: the
+   * list shown while the detection runs must not wait for it).
+   */
+  load(options?: { refresh?: boolean; cached?: boolean }): Promise<AgyModelsList>;
   /** The model ids of the last `load()`: the only agy models a switch may launch. */
   allowedIds(): ReadonlySet<string>;
 }
@@ -91,8 +96,19 @@ export function createAgyModelsService({ mode, cachePath, run = runAgyModels, tt
   }
 
   return {
-    load({ refresh = false } = {}) {
-      if (mode === 'isolated') return Promise.resolve((last = fromFile('fixture', null)));
+    load({ refresh = false, cached = false } = {}) {
+      if (mode !== 'isolated' && cached) {
+        // Before any answer the disk cache stands in, still unasked: the next plain load runs agy.
+        if (lastAtMs === -Infinity && last.source === 'unavailable') last = fromFile('cache', null);
+        return Promise.resolve(last);
+      }
+      if (mode === 'isolated') {
+        if (refresh || lastAtMs === -Infinity) {
+          last = fromFile('fixture', null);
+          lastAtMs = now();
+        }
+        return Promise.resolve(last);
+      }
       if (!refresh && now() - lastAtMs < (last.source === 'live' ? ttlMs : retryMs)) return Promise.resolve(last);
       return (running ??= rescan().finally(() => (running = undefined)));
     },

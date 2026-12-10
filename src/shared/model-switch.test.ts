@@ -41,7 +41,12 @@ describe('HANDOFF_PROMPT', () => {
     for (const ch of `'"\`;%&|<>^$`) expect(HANDOFF_PROMPT, ch).not.toContain(ch);
     // PowerShell also takes the typographic quotes as quotes.
     for (const ch of '‘’‚‛“”„') expect(HANDOFF_PROMPT, ch).not.toContain(ch);
-    expect(HANDOFF_PROMPT).toBe('讀 .ai/STATE.md（如果有 .ai/HANDOFF-agy.md 也讀），接續未完成的工作。');
+    expect(HANDOFF_PROMPT).toBe('用 UTF-8 讀 .ai/STATE.md（PowerShell 用 Get-Content -Encoding utf8），有 .ai/HANDOFF-agy.md 也讀，接續未完成的工作。');
+  });
+
+  it('asks for UTF-8, and says how in Windows PowerShell 5.1, which reads a file as ANSI by default (12/10 第 6 點)', () => {
+    expect(HANDOFF_PROMPT).toContain('用 UTF-8 讀 .ai/STATE.md');
+    expect(HANDOFF_PROMPT).toContain('Get-Content -Encoding utf8');
   });
 });
 
@@ -322,12 +327,12 @@ describe('the Codex row (12/9 第 4 點)', () => {
     expect(row.efforts).toEqual((['low', 'medium', 'high', 'xhigh'] as const).map((effort) => ({ effort, controller: 'codex', claude: null, codex: { effort } })));
     expect(row.efforts[row.start].effort).toBe('medium');
     const again = codexRows({ controller: 'codex', claude: null, codex: { effort: 'xhigh' } }).find((r) => r.key === 'codex')!;
-    expect(again).toMatchObject({ current: true, label: 'ChatGPT · Codex（預設模型）', blocked: null });
+    expect(again).toMatchObject({ current: true, label: 'ChatGPT · Codex', note: '（預設模型）', blocked: null });
     expect(again.efforts[again.start].effort).toBe('xhigh');
   });
 
   it('says it is logged out, and blocks Enter with how to log in, only when the last check said so', () => {
-    expect(codexRows(undefined, 'logged_out').find((r) => r.key === 'codex')).toMatchObject({ label: 'ChatGPT · Codex（預設模型）（未登入）', blocked: CODEX_LOGIN_FIRST });
+    expect(codexRows(undefined, 'logged_out').find((r) => r.key === 'codex')).toMatchObject({ label: 'ChatGPT · Codex', note: '（預設模型）（未登入）', blocked: CODEX_LOGIN_FIRST });
     expect(codexRows(undefined, 'unknown').find((r) => r.key === 'codex')!.blocked).toBeNull();
     expect(codexRows().filter((r) => r.blocked !== null)).toEqual([]);
   });

@@ -181,5 +181,6 @@ export function hookPayloadToPixelEvent(raw: unknown, now: Date, homeDir: string
     rate_limited: event === 'PostToolUse' && delegate ? hasRateLimit429(response) : null,
     is_verify: isVerify,
     antigravity: null,
+    codex: null,
   };
 }

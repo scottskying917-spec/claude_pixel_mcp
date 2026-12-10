@@ -3,6 +3,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { MANUAL_CHAPTER_IDS } from '../src/shared/manual.ts';
+import { TUTORIAL_PAGE_IDS } from '../src/shared/tutorial.ts';
 import { parseManifest } from '../src/shared/manifest.ts';
 import { OFFICE_ROWS, TILE_SIZE, parseOffice } from '../src/shared/office.ts';
 import { LOOKS, type OfficeStateDump, type Tile } from '../src/shared/types.ts';
@@ -20,6 +21,7 @@ const WALK_TIMEOUT = 15_000;
 const READ_HINT = '↑↓ 捲動 · PgUp PgDn 翻頁 · Esc 或 Backspace 回清單';
 /** What each window says it is for, right under its title. */
 const ABOUT = {
+  home: '選一項，Enter 進入',
   menu: '選一個模型，開新的終端機接手目前的工作',
   log: '角色來找你的紀錄：誰、哪個專案、發生什麼事，最新的在最上面',
   cabinet: '看 Claude Code 的設定檔、技能，和辦公室的使用說明（只能看，不能改）',
@@ -78,29 +80,42 @@ async function heading(id: string) {
   return { title, about, role, inside };
 }
 
-test('M11 the menu’s 「使用說明」 row opens the cabinet on the manual; a chapter reads, Esc goes back', async () => {
+test('M11 the menu’s 「使用說明」 item opens the tutorial, whose last page opens the cabinet on the manual; a chapter reads, Esc goes back', async () => {
   await open();
 
-  await test.step('M opens the menu: what it is for under the title; 「使用說明」 is below the models, scrolled out of view', async () => {
+  await test.step('M opens the home step: what it is for under the title; the model step says its own', async () => {
     await page.keyboard.press('m');
+    await expect.poll(async () => (await state()).modelMenu?.step).toBe('home');
+    expect(await heading('model-switch-menu')).toMatchObject({ title: '選單', about: ABOUT.home, role: 'about', inside: true });
+    await page.keyboard.press('Enter');
     await expect.poll(async () => (await state()).modelMenu?.selectedController).toBe('claude');
     expect(await heading('model-switch-menu')).toMatchObject({ title: '切換主控', about: ABOUT.menu, role: 'about', inside: true });
-    const lines = await page.locator('#model-switch-menu > div').allTextContents();
-    // Fifteen rows, eleven shown: 「新增模型」, 「一鍵設定」 and 「使用說明」 are three of the four below.
-    expect(lines.at(-2)).toBe('▼ 下面還有 4 個');
+    await page.keyboard.press('Escape');
+    await expect.poll(async () => (await state()).modelMenu?.step).toBe('home');
   });
 
-  await test.step('↑ from the first model wraps to 「使用說明」, and the hint says Enter opens it', async () => {
+  await test.step('↑ from 「切換模型」 wraps to 「使用說明」, the last item', async () => {
     await page.keyboard.press('ArrowUp');
-    await expect.poll(async () => (await state()).modelMenu).toMatchObject({ open: true, step: 'model', selectedController: null, helpSelected: true });
-    expect((await page.locator('#model-switch-menu > div').allTextContents()).slice(-2)).toEqual(['▶ 使用說明', '↑↓ 選擇 · Enter 打開使用說明 · Esc 關閉']);
+    await expect.poll(async () => (await state()).modelMenu).toMatchObject({ open: true, step: 'home', homeItem: 'help', selectedController: null });
+    expect((await page.locator('#model-switch-menu > div').allTextContents()).slice(-2)).toEqual(['▶ 使用說明', '↑↓ 選擇 · Enter 進入 · Esc 關閉']);
     await shot('01-menu-help-row');
   });
 
-  await test.step('Enter closes the menu and opens the cabinet on the manual tab, starting no terminal', async () => {
+  await test.step('Enter closes the menu and opens the tutorial (12/10 第 7 點) on its first page', async () => {
     await page.keyboard.press('Enter');
+    await expect.poll(async () => (await state()).tutorial).toEqual({ page: 1, pages: TUTORIAL_PAGE_IDS.length, id: 'welcome', image: 'tutorial/01-welcome.png' });
+    expect((await state()).modelMenu).toMatchObject({ open: false, homeItem: null });
+    await expect(page.locator('#model-switch-menu')).toBeHidden();
+    await expect(page.locator('#tutorial')).toBeVisible();
+  });
+
+  await test.step('Enter on the tutorial’s last page closes it and opens the cabinet on the manual tab, starting no terminal', async () => {
+    for (let i = 1; i < TUTORIAL_PAGE_IDS.length; i++) await page.keyboard.press('ArrowRight');
+    await expect.poll(async () => (await state()).tutorial?.page).toBe(TUTORIAL_PAGE_IDS.length);
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => (await state()).tutorial).toBeNull();
     await expect.poll(cabinet).toEqual({ tab: 'manual', selectedIndex: 0, selectedId: 'walking', viewingId: null, itemCount: MANUAL_CHAPTER_IDS.length, error: null, scrollTop: 0 });
-    expect((await state()).modelMenu).toMatchObject({ open: false, helpSelected: false });
+    expect((await state()).modelMenu).toMatchObject({ open: false, homeItem: null });
     await expect(page.locator('#model-switch-menu')).toBeHidden();
     expect(await heading('file-cabinet')).toMatchObject({ title: '檔案櫃', about: ABOUT.cabinet, role: 'about', inside: true });
     expect((await cabinetLines())[2]).toBe('CLAUDE.md  技能  外掛技能  【使用說明】');
@@ -110,7 +125,7 @@ test('M11 the menu’s 「使用說明」 row opens the cabinet on the manual; a
       '  角色和顏色 · 每隻角色代表誰、顏色和螢幕亮光',
       '  AI 找我 · 角色什麼時候會走過來找你',
       '  分工板 · 決定多模型分工裡每個席位由誰做',
-      '  第一次設定 · 一鍵設定：接上 Claude Code 和 agy',
+      '  第一次設定 · 一鍵設定：接上 Claude Code、agy 和 Codex',
       '  登入模型 · 控制台和「新增模型」：登入 Claude、Gemini、ChatGPT、Grok',
       '  常見問題 · 角色不動、變灰、按鍵沒反應…',
     ]);

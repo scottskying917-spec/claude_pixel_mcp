@@ -79,8 +79,17 @@ function readCodex(run: StatusRun): LoginState {
   return run.code === 1 || asksLogin(run) ? 'logged_out' : 'unknown';
 }
 
-/** Grok: `grok usage` answers only when logged in. */
-const readGrok = (run: StatusRun): LoginState => (run.code === 0 ? 'logged_in' : asksLogin(run) ? 'logged_out' : 'unknown');
+/**
+ * Grok: `grok models` says 「You are logged in with grok.com.」 above its list when logged in (12/10 第 4 點: `grok usage`
+ * fails on some plans even when logged in, 「can't show your plan's usage here yet」). Words that say it is not, or ask
+ * for a login, read logged out; anything else unknown.
+ */
+function readGrok(run: StatusRun): LoginState {
+  const text = `${run.stdout}\n${run.stderr}`;
+  if (/not logged in|logged out/i.test(text)) return 'logged_out';
+  if (run.code === 0 && /you are logged in/i.test(text)) return 'logged_in';
+  return asksLogin(run) || /grok login/i.test(text) ? 'logged_out' : 'unknown';
+}
 
 export const CODEX_INSTALL = 'npm install -g @openai/codex';
 
@@ -116,7 +125,7 @@ export const ACCOUNTS: Readonly<Record<AccountId, AccountSpec>> = {
   grok: {
     name: 'Grok',
     command: 'grok',
-    status: ['usage'],
+    status: ['models'],
     actions: { login: 'grok login', logout: 'grok logout' },
     installHint: '照 Grok Build CLI 的官方說明安裝，裝好再回來登入',
     usedFor: '分工板的 X 研究',

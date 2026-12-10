@@ -4,11 +4,13 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { CODEX_MODEL, codexStop } from '../fixtures/codex-hook-payloads.ts';
 import { postToolUse } from '../fixtures/hook-payloads.ts';
-import { HOOK_EVENTS, packagedAgyHookSnippet, packagedHookSnippet } from '../src/shared/hook-snippet.ts';
+import { HOOK_EVENTS, codexShimText, packagedAgyHookSnippet, packagedHookSnippet } from '../src/shared/hook-snippet.ts';
 import { findWindowsTerminal, switchTerminalCommand } from '../src/shared/launcher.ts';
 import { linkExists, terminalPrograms } from '../src/shared/system-exe.ts';
 import { findGitBash, statuslineCommand } from '../src/shared/statusline.ts';
+import { TUTORIAL_PAGE_IDS, tutorialImage } from '../src/shared/tutorial.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const UNPACKED = join(ROOT, 'release', 'win-unpacked');
@@ -68,6 +70,8 @@ test('M6 the package holds only what runs: no sprite source, no tests, no src, a
   expect(files).toContain('/dist/index.html');
   expect(files).toContain('/dist/sfx/find-me.wav');
   expect(files).toContain('/dist/sprites/manifest.json');
+  // The tutorial's pictures (12/10 第 7 點), one per page.
+  for (const id of TUTORIAL_PAGE_IDS) expect(files).toContain(`/dist/${tutorialImage(id)}`);
   expect(files).toContain('/node_modules/electron-updater/out/main.js');
   const ours = files.filter((f) => !f.startsWith('/node_modules/'));
   for (const banned of ['/dist/art-src/', '/src/', '/.ai/', '/fixtures/']) expect(ours.filter((f) => f.startsWith(banned)), banned).toEqual([]);
@@ -205,6 +209,29 @@ test('M6 --doctor in the packaged app reads every fixture source and writes its 
   expect(existsSync(snippetFile())).toBe(false);
 });
 
+// ---- Codex's hook (12/10 第 6 點): the shim the setup writes, run bare as Codex would run it ----
+
+test("the Codex shim runs the installed exe with --hook --codex from cmd and from PowerShell, unquoted, and records Codex's Stop", () => {
+  const shim = join(dataDir, 'pixel-office-codex-hook.cmd');
+  writeFileSync(shim, codexShimText(EXE));
+  const before = eventLines().length;
+  // Codex's documentation names no Windows shell: the bare path must run in both, with no quotes around it.
+  const runs = [
+    spawnSync('cmd.exe', ['/d', '/c', shim], { input: JSON.stringify(codexStop()), env: { ...env, CLAUDECODE: '' }, encoding: 'utf8', timeout: 30_000 }),
+    spawnSync('powershell.exe', ['-NoProfile', '-Command', shim], { input: JSON.stringify(codexStop()), env: { ...env, CLAUDECODE: '' }, encoding: 'utf8', timeout: 30_000 }),
+  ];
+  for (const r of runs) expect([r.status, r.stdout.trim(), r.stderr.trim()]).toEqual([0, '', '']);
+  const lines = eventLines().slice(before).map((l) => JSON.parse(l) as { event: string; codex: unknown });
+  expect(lines.map((l) => [l.event, l.codex])).toEqual([
+    ['Stop', { model: CODEX_MODEL }],
+    ['Stop', { model: CODEX_MODEL }],
+  ]);
+  // Started by Claude Code's Bash tool: nothing more is recorded.
+  const fromClaude = spawnSync('cmd.exe', ['/d', '/c', shim], { input: JSON.stringify(codexStop()), env: { ...env, CLAUDECODE: '1' }, encoding: 'utf8', timeout: 30_000 });
+  expect(fromClaude.status).toBe(0);
+  expect(eventLines()).toHaveLength(before + 2);
+});
+
 // ---- One-click setup (12/9 第 1 點): the installed exe's own status line and --unsetup ----
 
 const STATUSLINE_JS = join(UNPACKED, 'resources', 'app.asar', 'dist-electron', 'hook', 'pixel-statusline.js');
@@ -240,10 +267,10 @@ test.describe('one-click setup in the packaged app', () => {
     app = await electron.launch({ executablePath: EXE, args: ['--project', project], env });
     page = await app.firstWindow();
     await page.waitForFunction(() => window.__pixelOffice !== undefined && window.__pixelOffice.state().snapshotSeq > 0);
-    await expect.poll(async () => (await state()).setup?.items.map((i) => i.status)).toEqual(['missing', 'other', 'not-installed']);
+    await expect.poll(async () => (await state()).setup?.items.map((i) => i.status)).toEqual(['missing', 'other', 'not-installed', 'not-installed']);
     await page.keyboard.press('Enter');
     await page.keyboard.press('Enter');
-    await expect.poll(async () => (await state()).setup?.items.map((i) => i.status)).toEqual(['installed', 'wrapped', 'not-installed']);
+    await expect.poll(async () => (await state()).setup?.items.map((i) => i.status)).toEqual(['installed', 'wrapped', 'not-installed', 'not-installed']);
     await page.screenshot({ path: join(SHOTS, 'packaged-setup-written.png') });
     const settings = JSON.parse(readFileSync(join(home, '.claude', 'settings.json'), 'utf8'));
     expect(settings.hooks.Stop).toEqual([{ hooks: [{ type: 'command', command: EXE, args: ['--hook'], async: true, timeout: 5 }] }]);

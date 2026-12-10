@@ -9,7 +9,10 @@ import { CLAUDE_MODELS, CODEX_EFFORTS, EFFORTS, type AgyModelEntry, type ClaudeL
  * What a new agy session is told to do. Fixed text, never user input. It holds none of `'"\`;%&|<>^$`,
  * so wt, cmd and PowerShell all pass it through as is (D6).
  */
-export const HANDOFF_PROMPT = '讀 .ai/STATE.md（如果有 .ai/HANDOFF-agy.md 也讀），接續未完成的工作。';
+export const HANDOFF_PROMPT = '用 UTF-8 讀 .ai/STATE.md（PowerShell 用 Get-Content -Encoding utf8），有 .ai/HANDOFF-agy.md 也讀，接續未完成的工作。';
+
+/** The prompt before 12/10 第 6 點: conversations started with it still show as a hand-off. */
+export const OLD_HANDOFF_PROMPT = '讀 .ai/STATE.md（如果有 .ai/HANDOFF-agy.md 也讀），接續未完成的工作。';
 
 /** A `claude-*` or `gemini-*` id of lowercase letters, digits and dashes, at most 64 characters: safe on any command line. */
 const AGY_MODEL_ID = /^(?:claude|gemini)-[a-z0-9-]{1,57}$/;
@@ -95,7 +98,7 @@ function claudeRow(model: ClaudeModel, current: CurrentModel): ModelSwitchRow {
   const isCurrent = saved?.model === model;
   const efforts = EFFORTS.map((effort): ModelRowEffort => ({ effort, controller: 'claude', claude: { model, effort }, codex: null }));
   const effort = isCurrent ? saved.effort : CLAUDE_START;
-  return { key: `claude:${model}`, label: `Claude Code · ${CLAUDE_LABEL[model]}`, efforts, start: startAt(efforts, (e) => e.effort === effort), current: isCurrent, blocked: null };
+  return { key: `claude:${model}`, label: `Claude Code · ${CLAUDE_LABEL[model]}`, note: '', efforts, start: startAt(efforts, (e) => e.effort === effort), current: isCurrent, blocked: null };
 }
 
 /**
@@ -108,7 +111,8 @@ function codexRow(current: CurrentModel, account: CodexAccount): ModelSwitchRow 
   const loggedOut = account.login === 'logged_out';
   return {
     key: 'codex',
-    label: `ChatGPT · Codex（預設模型）${loggedOut ? '（未登入）' : ''}`,
+    label: 'ChatGPT · Codex',
+    note: `（預設模型）${loggedOut ? '（未登入）' : ''}`,
     efforts,
     start: startAt(efforts, (e) => e.effort === effort),
     current: current.controller === 'codex',
@@ -127,7 +131,7 @@ export function buildModelRows(agyModels: readonly AgyModelEntry[], current: Cur
   const plain: ModelSwitchRow[] = [];
   const row = (key: string, name: string, efforts: ModelRowEffort[]): ModelSwitchRow => {
     const now = efforts.findIndex((e) => e.controller === current.controller);
-    return { key: `agy:${key}`, label: `agy · ${name}`, efforts, start: now >= 0 ? now : startAt(efforts, (e) => e.effort === AGY_START), current: now >= 0, blocked: null };
+    return { key: `agy:${key}`, label: `agy · ${name}`, note: '', efforts, start: now >= 0 ? now : startAt(efforts, (e) => e.effort === AGY_START), current: now >= 0, blocked: null };
   };
   for (const { id, name } of agyModels) {
     const controller: ControllerId = `${AGY_PREFIX}${id}`;

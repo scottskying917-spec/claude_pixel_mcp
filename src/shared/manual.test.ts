@@ -39,6 +39,11 @@ describe('manualChapters', () => {
     const byId = new Map(manualChapters(realName).map((c) => [c.id, c.body]));
     expect(byId.get('walking')).toMatch(/方向鍵[\s\S]*滑鼠左鍵/);
     expect(byId.get('objects')).toMatch(/按 M/);
+    // The menu's two steps and the click outside a window (12/10 第 8、9 點).
+    for (const part of ['「切換模型」', '偵測模型中…', '已更新', 'Esc 回到選單']) expect(byId.get('objects')).toContain(part);
+    // The menu's 「使用說明」 opens the picture tutorial, whose last page comes back here (12/10 第 7 點).
+    for (const part of ['新手教學', '最後一頁按 Enter 打開這份完整的說明', '第一次啟動時，新手教學會自動開一次']) expect(byId.get('objects')).toContain(part);
+    expect(byId.get('walking')).toContain('點視窗外面的任何地方，就會關掉視窗');
     const setup = byId.get('setup')!;
     for (const part of ['%APPDATA%\\claude-pixel-office\\hook-snippet.json', '~/.claude/settings.json', 'agy-hook-snippet.json', '~/.gemini/config/hooks.json', '"pixel-office"', 'npm run -s hook-snippet -- --agy']) {
       expect(setup).toContain(part);

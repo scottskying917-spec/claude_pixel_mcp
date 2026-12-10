@@ -41,11 +41,10 @@ export interface ModelSwitchDeps {
 
 export interface ModelSwitch {
   /**
-   * `refresh` asks agy for its models again, past the cache (D7). The Codex row comes from the last check, never waits
-   * for one: when that said logged out, a check starts behind the menu (`codexChecking`), and `waitCodex` answers once
-   * it is done, starting none (第 2 輪第 3 點).
+   * The last answers, at once: agy's cached models and Codex's login as last checked. `refresh` detects again (12/10
+   * 第 9 點): agy is asked for its models past the cache (D7), and an installed Codex for its login, side by side.
    */
-  list(options?: { refresh?: boolean; waitCodex?: boolean }): Promise<ModelSwitchMenuData>;
+  list(options?: { refresh?: boolean }): Promise<ModelSwitchMenuData>;
   /** The second step for the controller `raw` names; rejects anything but a listed controller id. */
   conversations(raw: unknown): Promise<ConversationMenuData>;
   /**
@@ -87,13 +86,10 @@ export function createModelSwitch(deps: ModelSwitchDeps): ModelSwitch {
     return staleLogout(known) ? checkCodex() : known;
   }
 
-  /** Codex's account for the menu, never waiting on a new check (第 2 輪第 3 點): whether one started behind it. */
-  async function menuCodexAccount(waitCodex: boolean): Promise<{ account: CodexAccount; checking: boolean }> {
-    if (waitCodex) return { account: await (codexCheck ?? deps.codexAccount()), checking: false };
+  /** Codex's account for a menu that detects again: a new check when it is installed; a failed check keeps the last. */
+  async function freshCodexAccount(): Promise<CodexAccount> {
     const known = deps.codexAccount();
-    if (!staleLogout(known)) return { account: known, checking: false };
-    checkCodex().catch(() => undefined);
-    return { account: known, checking: true };
+    return known.installed ? checkCodex().catch(() => known) : known;
   }
 
   /**
@@ -149,15 +145,14 @@ export function createModelSwitch(deps: ModelSwitchDeps): ModelSwitch {
   }
 
   return {
-    async list({ refresh = false, waitCodex = false } = {}) {
-      const { account, checking } = await menuCodexAccount(waitCodex);
-      const { all, source, warning } = await deps.agyModels.load({ refresh });
+    async list({ refresh = false } = {}) {
+      // The quick answer (refresh false) is what main has: it never waits for agy (審查 F1); the detection runs both again.
+      const [account, { all, source, warning }] = await Promise.all([refresh ? freshCodexAccount() : deps.codexAccount(), deps.agyModels.load(refresh ? { refresh } : { cached: true })]);
       const project = deps.knownProject();
       // A drive root (C:\) has an empty basename, so it is shown whole.
       const office = deps.store.snapshot();
       return {
         rows: buildModelRows(all, { controller: office.controller, ...deps.saved() }, account),
-        codexChecking: checking,
         projectName: project === undefined ? null : basename(project) || project,
         modelsSource: source,
         warning,

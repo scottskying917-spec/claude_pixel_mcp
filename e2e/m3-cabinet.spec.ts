@@ -226,17 +226,21 @@ test('M3-U4 while the cabinet is open, arrows never walk, the menu and the log n
     await expect(page.locator('#inspect-popup')).toBeHidden();
   });
 
-  await test.step('arrows, M and a click on the file icon all stay in the cabinet', async () => {
+  await test.step('arrows and M stay in the cabinet; a click on the file icon only closes it (12/10 第 8 點)', async () => {
     for (const key of ['ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowLeft', 'ArrowLeft', 'm']) await press(key);
-    await clickTile(office.file);
     await page.waitForTimeout(SETTLE_MS);
-    const now = await state();
+    let now = await state();
     expect(now.player).toMatchObject({ tile: BESIDE, moving: false });
     expect(now.modelMenu).toBeNull();
     expect(now.logView).toBeNull();
     expect(now.cabinet).toEqual(listDump({ itemCount: 3 }));
-    await press('Escape');
-    expect(await cabinet()).toBeNull();
+    await clickTile(office.file);
+    await expect.poll(cabinet).toBeNull();
+    await page.waitForTimeout(SETTLE_MS);
+    now = await state();
+    expect(now.player).toMatchObject({ tile: BESIDE, moving: false, route: null });
+    expect(now.modelMenu).toBeNull();
+    expect(now.logView).toBeNull();
   });
 
   await test.step('once closed, the arrows walk again', async () => {

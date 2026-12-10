@@ -66,7 +66,7 @@ describe('isolated mode never runs a real CLI', () => {
     const r = recorder(() => ({ code: 0, stdout: '', stderr: '', timedOut: false }));
     const service = createAccountsService({ env: { PIXEL_OFFICE_STATUS_CMD: 'D:\\fake.mjs', PATH: 'C:\\bin' }, exists: installed('C:\\bin\\grok.exe'), cwd: HOME, execPath: 'electron.exe', run: r.run });
     await service.checkOne('grok');
-    expect(r.calls).toEqual([{ file: 'C:\\bin\\grok.exe', args: ['usage'], cwd: HOME, env: undefined, verbatim: undefined }]);
+    expect(r.calls).toEqual([{ file: 'C:\\bin\\grok.exe', args: ['models'], cwd: HOME, env: undefined, verbatim: undefined }]);
   });
 });
 
@@ -78,7 +78,7 @@ describe('the user\'s own CLIs (default mode)', () => {
     await service.checkOne('grok');
     expect(r.calls).toEqual([
       { file: CMD, args: ['/d', '/s', '/c', '""C:\\npm\\codex.cmd" login status"'], cwd: HOME, env: undefined, verbatim: true },
-      { file: 'C:\\bin\\grok.exe', args: ['usage'], cwd: HOME, env: undefined, verbatim: undefined },
+      { file: 'C:\\bin\\grok.exe', args: ['models'], cwd: HOME, env: undefined, verbatim: undefined },
     ]);
   });
 

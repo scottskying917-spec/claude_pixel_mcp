@@ -3,6 +3,7 @@ import type { AgyUsage, StatuslineState } from './formats.ts';
 import {
   BUILT_IN_TEMPLATES,
   EMPTY_WORKFLOW,
+  EXPIRY_NAMES,
   MAX_CUSTOM_TEMPLATES,
   ROLE_OPTIONS,
   STANDARD_ASSIGNMENT,
@@ -27,7 +28,7 @@ import {
   quotaText,
   renderWorkflowRules,
   shortName,
-  weeklyReading,
+  longReading,
   resetTimeOf,
   runnerNote,
   stampAt,
@@ -116,7 +117,7 @@ describe('workflow.json', () => {
 
   it('reads back what it wrote', () => {
     const custom = newCustomTemplate([], CLAUDE_ONLY, new Date(NOW))!;
-    const file: WorkflowFile = { v: 1, active: active(CLAUDE_ONLY, { kind: 'until-reset', group: 'gemini', atMs: NOW + HOUR }), custom: [custom], expiryNoticeSent: true, lowQuotas: { gemini: { remainingPct: 7, resetsAtMs: NOW + HOUR } } };
+    const file: WorkflowFile = { v: 1, active: active(CLAUDE_ONLY, { kind: 'until-reset', group: 'gemini', atMs: NOW + HOUR }), custom: [custom], expiryNoticeSent: true, lowQuotas: { gemini: { remainingPct: 7, resetsAtMs: NOW + HOUR, span: 'week' as const } } };
     expect(parseWorkflowFile(formatWorkflowFile(file))).toEqual({ file, warning: null });
     expect(formatWorkflowFile(file).endsWith('}\n')).toBe(true);
   });
@@ -210,20 +211,20 @@ describe('quota beside each option (D7)', () => {
 
   it('shows the weekly share left of fresh readings only', () => {
     const groups = groupQuotas(inputs(), NOW);
-    expect(quotaText({ group: 'gemini', weeklyPct: groups.gemini.weeklyPct })).toBe('Gemini 每週 7%');
-    expect(quotaText({ group: 'claude-code', weeklyPct: groups['claude-code'].weeklyPct })).toBe('Claude Code 每週 85%');
-    expect(quotaText({ group: 'grok', weeklyPct: null })).toBe('Grok 未量測');
+    expect(quotaText({ group: 'gemini', longPct: groups.gemini.longPct, span: groups.gemini.span })).toBe('Gemini 每週 7%');
+    expect(quotaText({ group: 'claude-code', longPct: groups['claude-code'].longPct, span: 'week' })).toBe('Claude Code 每週 85%');
+    expect(quotaText({ group: 'grok', longPct: null, span: 'week' })).toBe('Grok 未量測');
     // agy's Claude group has only a 1970 reset: never used, no data.
-    expect(groups['agy-claude'].weeklyPct).toBeNull();
+    expect(groups['agy-claude'].longPct).toBeNull();
     const stale = groupQuotas(inputs({ statusline: statusline(15, NOW - HOUR), agyUsage: { data: usage({ weekly: 0.07, weeklyReset: '2026-12-12T22:23:00Z' }), fetchedAtMs: NOW - HOUR } }), NOW);
-    expect([stale['claude-code'].weeklyPct, stale.gemini.weeklyPct]).toEqual([null, null]);
-    expect(quotaText({ group: 'claude-code', weeklyPct: null })).toBe('Claude Code 每週 --');
+    expect([stale['claude-code'].longPct, stale.gemini.longPct]).toEqual([null, null]);
+    expect(quotaText({ group: 'claude-code', longPct: null, span: 'week' })).toBe('Claude Code 每週 --');
   });
 
   it('an agy group that is out pauses its options until its reset', () => {
     const groups = groupQuotas(inputs({ agyUsage: { data: usage({ weekly: 0, weeklyReset: '2026-12-12T22:23:00Z' }), fetchedAtMs: NOW } }), NOW);
     const neon = optionQuota({ kind: 'agy', model: 'gemini-4-neon-high' }, 'claude', groups, null, NOW);
-    expect(neon).toEqual({ group: 'gemini', weeklyPct: 0, pausedUntilMs: Date.parse('2026-12-12T22:23:00Z') });
+    expect(neon).toEqual({ group: 'gemini', longPct: 0, span: 'week', pausedUntilMs: Date.parse('2026-12-12T22:23:00Z') });
     expect(optionQuota({ kind: 'subagent', model: 'sonnet', effort: 'high' }, 'claude', groups, null, NOW).pausedUntilMs).toBeNull();
   });
 
@@ -255,10 +256,10 @@ describe('pstack seats (D2)', () => {
 
 describe('quota resets (D8)', () => {
   const reset = Date.parse('2026-12-12T22:23:00Z');
-  const low = { remainingPct: 7, resetsAtMs: reset };
+  const low = { remainingPct: 7, resetsAtMs: reset, span: 'week' as const };
 
   it('remembers a group out or under 10% until its reset time, then announces it once, whatever the reading says', () => {
-    let state = trackQuotaResets({}, { gemini: low, 'claude-code': { remainingPct: 85, resetsAtMs: reset } }, NOW);
+    let state = trackQuotaResets({}, { gemini: low, 'claude-code': { remainingPct: 85, resetsAtMs: reset, span: 'week' as const } }, NOW);
     expect(state).toEqual({ low: { gemini: low }, resets: [] });
     state = trackQuotaResets(state.low, { gemini: low }, reset - 1);
     expect(state).toEqual({ low: { gemini: low }, resets: [] });
@@ -270,28 +271,28 @@ describe('quota resets (D8)', () => {
   });
 
   it('Claude Code’s reading moves only while it runs: its reset is announced on time, with no new reading', () => {
-    const week = { remainingPct: 3, resetsAtMs: reset };
+    const week = { remainingPct: 3, resetsAtMs: reset, span: 'week' as const };
     const remembered = trackQuotaResets({}, { 'claude-code': week }, NOW).low;
     expect(trackQuotaResets(remembered, { 'claude-code': week }, reset)).toEqual({ low: {}, resets: ['claude-code'] });
   });
 
   it('never remembers a reading whose window already reset, so an old file is never announced', () => {
-    expect(trackQuotaResets({}, { 'claude-code': { remainingPct: 2, resetsAtMs: NOW - HOUR } }, NOW)).toEqual({ low: {}, resets: [] });
+    expect(trackQuotaResets({}, { 'claude-code': { remainingPct: 2, resetsAtMs: NOW - HOUR, span: 'week' as const } }, NOW)).toEqual({ low: {}, resets: [] });
   });
 
   it('a new window that is already low is remembered again, with its own reset', () => {
-    const next = { remainingPct: 4, resetsAtMs: reset + 168 * HOUR };
+    const next = { remainingPct: 4, resetsAtMs: reset + 168 * HOUR, span: 'week' as const };
     expect(trackQuotaResets({ gemini: low }, { gemini: next }, reset + 1)).toEqual({ low: { gemini: next }, resets: ['gemini'] });
   });
 
   it('keeps what it knows while a group has no reading, and forgets one back above 10% before its reset', () => {
     expect(trackQuotaResets({ gemini: low }, { gemini: null }, NOW).low).toEqual({ gemini: low });
-    expect(trackQuotaResets({ gemini: low }, { gemini: { remainingPct: 50, resetsAtMs: reset } }, NOW)).toEqual({ low: {}, resets: [] });
+    expect(trackQuotaResets({ gemini: low }, { gemini: { remainingPct: 50, resetsAtMs: reset, span: 'week' as const } }, NOW)).toEqual({ low: {}, resets: [] });
   });
 
   it('follows the newest reading while the group stays low', () => {
-    const later = { remainingPct: 5, resetsAtMs: reset + HOUR };
-    expect(trackQuotaResets({ gemini: { remainingPct: 2, resetsAtMs: reset } }, { gemini: later }, NOW)).toEqual({ low: { gemini: later }, resets: [] });
+    const later = { remainingPct: 5, resetsAtMs: reset + HOUR, span: 'week' as const };
+    expect(trackQuotaResets({ gemini: { remainingPct: 2, resetsAtMs: reset, span: 'week' as const } }, { gemini: later }, NOW)).toEqual({ low: { gemini: later }, resets: [] });
   });
 
   it('the notice is a Tier 1 call: Neon for Gemini, Opus for Claude, the same id for the same reset', () => {
@@ -399,7 +400,7 @@ describe('desk labels (12/9 第 3 點)', () => {
 
 describe('Codex on the board (12/9 第 4 點 L6, L7)', () => {
   const CODEX_AT = Date.parse('2026-12-09T05:00:00Z');
-  const codexUsage = { atMs: CODEX_AT, primary: { usedPercent: 40, resetsAtMs: NOW + HOUR }, secondary: { usedPercent: 91, resetsAtMs: NOW + 30 * HOUR } };
+  const codexUsage = { atMs: CODEX_AT, primary: { usedPercent: 40, resetsAtMs: NOW + HOUR, minutes: null }, secondary: { usedPercent: 91, resetsAtMs: NOW + 30 * HOUR, minutes: null } };
 
   it('is offered only where reading is the work, last, as Codex（唯讀）', () => {
     const where = WORKFLOW_ROLES.filter((role) => ROLE_OPTIONS[role].some((o) => o.id === 'codex'));
@@ -430,10 +431,42 @@ describe('Codex on the board (12/9 第 4 點 L6, L7)', () => {
   it('spends the codex group, whose weekly reading comes from the newest rollout, and goes unknown when old', () => {
     expect(quotaGroupOf({ kind: 'codex' }, 'claude')).toBe('codex');
     expect(quotaGroupOf({ kind: 'controller' }, 'codex')).toBe('codex');
-    expect(optionQuota(optionOf('review', 'codex')!.runner, 'claude', groupQuotas(inputs({ codexUsage }), NOW), null, NOW)).toMatchObject({ group: 'codex', weeklyPct: 9 });
-    expect(groupQuotas(inputs({ codexUsage: { ...codexUsage, atMs: NOW - 25 * HOUR } }), NOW).codex.weeklyPct).toBeNull();
-    expect(weeklyReading(inputs({ codexUsage }), 'codex')).toMatchObject({ remainingPct: 9 });
-    expect(weeklyReading(inputs(), 'codex')).toBeNull();
+    expect(optionQuota(optionOf('review', 'codex')!.runner, 'claude', groupQuotas(inputs({ codexUsage }), NOW), null, NOW)).toMatchObject({ group: 'codex', longPct: 9 });
+    expect(groupQuotas(inputs({ codexUsage: { ...codexUsage, atMs: NOW - 25 * HOUR } }), NOW).codex.longPct).toBeNull();
+    expect(longReading(inputs({ codexUsage }), 'codex')).toMatchObject({ remainingPct: 9 });
+    expect(longReading(inputs(), 'codex')).toBeNull();
+  });
+
+  it('the free plan, a monthly primary alone: 「Codex 每月 100%」, a temporary workflow can end at its reset, and its notice says 每月', () => {
+    const monthReset = NOW + 30 * 24 * HOUR;
+    const free = { atMs: CODEX_AT, primary: { usedPercent: 0, resetsAtMs: monthReset, minutes: 43200 }, secondary: null };
+    const groups = groupQuotas(inputs({ codexUsage: free }), NOW);
+    expect(groups.codex).toEqual({ longPct: 100, span: 'month', pausedUntilMs: null });
+    const quota = optionQuota({ kind: 'codex' }, 'claude', groups, null, NOW);
+    expect(quotaText(quota)).toBe('Codex 每月 100%');
+    expect(resetTimeOf(inputs({ codexUsage: free }), 'codex', NOW)).toBe(monthReset);
+    expect(longReading(inputs({ codexUsage: free }), 'codex')).toEqual({ remainingPct: 100, resetsAtMs: monthReset, span: 'month' });
+    expect(quotaResetCall('codex', { remainingPct: 3, resetsAtMs: monthReset, span: 'month' }, NOW)).toMatchObject({ model: 'opus', summary: 'Codex 每月額度恢復了' });
+    expect(quotaResetCall('codex', { remainingPct: 3, resetsAtMs: monthReset, span: 'week' as const }, NOW).summary).toBe('Codex 每週額度恢復了');
+  });
+
+  it('a paid plan: the weekly secondary by its minutes, 「Codex 每週 N%」; a 5-hour window alone has no long reading', () => {
+    const paid = { atMs: CODEX_AT, primary: { usedPercent: 40, resetsAtMs: NOW + HOUR, minutes: 300 }, secondary: { usedPercent: 91, resetsAtMs: NOW + 30 * HOUR, minutes: 10080 } };
+    expect(quotaText(optionQuota({ kind: 'codex' }, 'claude', groupQuotas(inputs({ codexUsage: paid }), NOW), null, NOW))).toBe('Codex 每週 9%');
+    expect(longReading(inputs({ codexUsage: { ...paid, secondary: null } }), 'codex')).toBeNull();
+    expect(quotaText(optionQuota({ kind: 'codex' }, 'claude', groupQuotas(inputs({ codexUsage: { ...paid, secondary: null } }), NOW), null, NOW))).toBe('Codex 每週 --');
+  });
+
+  it('a temporary workflow until Codex\'s reset names it in the rules file, and a remembered monthly low survives the file', () => {
+    const until = { kind: 'until-reset' as const, group: 'codex' as const, atMs: NOW + HOUR };
+    expect(renderWorkflowRules({ active: active(CLAUDE_ONLY, until), templateName: '只用 Claude', utcOffsetMin: 480 })).toMatch(/期限：到 [^（]+（Codex 額度重置）/);
+    expect(EXPIRY_NAMES.codex).toBe('到 Codex 額度重置');
+    const file: WorkflowFile = { v: 1, active: active(CLAUDE_ONLY, until), custom: [], expiryNoticeSent: false, lowQuotas: { codex: { remainingPct: 3, resetsAtMs: NOW + HOUR, span: 'month' }, gemini: { remainingPct: 7, resetsAtMs: NOW + HOUR, span: 'week' as const } } };
+    expect(parseWorkflowFile(formatWorkflowFile(file))).toEqual({ file, warning: null });
+    // A file saved before the span was kept reads as weekly.
+    const old = JSON.parse(formatWorkflowFile(file));
+    delete old.lowQuotas.gemini.span;
+    expect(parseWorkflowFile(JSON.stringify(old)).file.lowQuotas.gemini).toEqual({ remainingPct: 7, resetsAtMs: NOW + HOUR, span: 'week' });
   });
 
   it('notes a Codex option that cannot run now, and nothing else', () => {

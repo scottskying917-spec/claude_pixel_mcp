@@ -15,9 +15,10 @@ import { DEMO_AGY, DEMO_CLAUDE, DEMO_SNIPPETS, seedDemoConversations } from '../
 import { FAKE_KEY, KEYED_DESCRIPTION_SHOWN, agentInput, agentLaunched, permissionRequest, postToolUse, preToolUse, sessionEnd, stop, subagentStart, subagentStop, type Caller } from '../../../../fixtures/hook-payloads.ts';
 import { MONITOR_SCREEN, STATE_CUE, ZZZ, popupLines, type Cue } from '../../../../src/renderer/visuals.ts';
 import { findAgyGroup, parseAgyUsage } from '../../../../src/shared/formats.ts';
-import { HOOK_EVENTS, packagedAgyHookSnippet } from '../../../../src/shared/hook-snippet.ts';
+import { CODEX_HOOK_EVENTS, CODEX_SHIM_NAME, HOOK_EVENTS, codexHookGroup, codexShimText, packagedAgyHookSnippet } from '../../../../src/shared/hook-snippet.ts';
 import { HANDOFF_PROMPT } from '../../../../src/shared/model-switch.ts';
 import { MANUAL_CHAPTER_IDS } from '../../../../src/shared/manual.ts';
+import { TUTORIAL_IMAGE, TUTORIAL_PAGES, TUTORIAL_PAGE_IDS, tutorialImage } from '../../../../src/shared/tutorial.ts';
 import { OFFICE_ROWS, TILES, TILE_SIZE, parseOffice, tileAt } from '../../../../src/shared/office.ts';
 import { findGitBash, parseStatuslineCommand } from '../../../../src/shared/statusline.ts';
 import { TIMEOUT_MS } from '../../../../src/shared/state-machine.ts';
@@ -56,10 +57,15 @@ const IDLE_SEED = 6;
 const MULTI_PROJECT_ARGS = '-- --project "{tmp}/data/alpha"';
 /** The `auto-update` journey's stand-in for GitHub Releases: a version on offer whose first download fails. */
 const AUTO_UPDATE_ARGS = `--set 'fake-update.json={"version":"0.2.1","failDownloads":1}'`;
-/** The `setup` journey's isolated home: Claude Code with the user's own status line, and agy installed (12/9 第 1 點). */
-const SETUP_ARGS = `--set 'home/.claude/settings.json={"model":"opus","statusLine":{"type":"command","command":"echo mine"}}' --set 'home/.gemini/config/hooks.json={}'`;
+/**
+ * The `setup` journey's isolated home: Claude Code with the user's own status line, agy installed (12/9 第 1 點), and
+ * Codex with the user's own PreToolUse hook (12/10 第 6 點).
+ */
+const SETUP_ARGS = `--set 'home/.claude/settings.json={"model":"opus","statusLine":{"type":"command","command":"echo mine"}}' --set 'home/.gemini/config/hooks.json={}' --set 'home/.codex/hooks.json={"hooks":{"PreToolUse":[{"matcher":"Bash|PowerShell","hooks":[{"type":"command","command":"\\"C:/Python/python.exe\\" -I C:/demo/block.py","timeout":10}]}]}}'`;
 /** The `accounts` journey's fake CLIs: Claude Code and Codex installed, Claude Code logged in (12/9 第 4 點), and a bound project. */
 const ACCOUNTS_ARGS = `--set bin/claude.cmd= --set bin/codex.cmd= --set 'fake-logins.json={"claude":"in"}' --mkdir "accounts project" -- --project "{tmp}/accounts project"`;
+/** The `tutorial` journey's first start: the demo data has seen the tutorial, and this takes that away. */
+const TUTORIAL_ARGS = `--set 'settings.json={}'`;
 const USAGE = `usage:
   ${SKILL} app (--journey <name> | --do "<action> ...") [setup] [-- <app args>]
   ${SKILL} cli [setup] [--expect-code N] -- <app args>
@@ -76,6 +82,7 @@ journeys: player-move  click-walk  quota-red  live-activity  inspect-card  find-
           auto-update    (needs a fake update: ${AUTO_UPDATE_ARGS})
           setup          (needs an isolated home: ${SETUP_ARGS})
           accounts       (needs fake CLIs and a project: ${ACCOUNTS_ARGS})
+          tutorial       (needs a first start: ${TUTORIAL_ARGS})
 --do and --emit split their text like a shell: quotes group words, e.g. --do 'emit:"quota --model neon --remaining 5"'.
 App args may use {tmp} (this run's scratch dir) and {evidence} (its evidence dir).`;
 
@@ -170,7 +177,7 @@ const inn = logins[command] === 'in';
 if (command === 'claude') { process.stdout.write(JSON.stringify({ loggedIn: inn })); process.exit(0); }
 if (command === 'agy') { if (inn) { process.stdout.write('{"status":"SUCCESS"}'); process.exit(0); } process.stderr.write('not logged in'); process.exit(1); }
 if (command === 'codex') { process.stdout.write(inn ? 'Logged in using ChatGPT' : 'Not logged in'); process.exit(inn ? 0 : 1); }
-if (command === 'grok') { if (inn) { process.stdout.write('ok'); process.exit(0); } process.stderr.write('please log in'); process.exit(1); }
+if (command === 'grok') { if (inn) { process.stdout.write('You are logged in with grok.com.\\n\\ngrok-4.7\\n'); process.exit(0); } process.stderr.write('You are not logged in. Run grok login.'); process.exit(1); }
 process.exit(2);
 `;
 }
@@ -536,13 +543,21 @@ async function clickWalk(s: Session): Promise<void> {
   const menu = await click(office.terminal);
   check(s, 'a click on the terminal walks beside it, faces it, and opens the model switch menu', nextTo(menu.after.player.tile, office.terminal) && menu.after.player.facing === facingTo(menu.after.player.tile, office.terminal) && menu.after.modelMenu?.open === true && menu.record.walking.movingSamples > 0, { player: menu.after.player, menu: menu.after.modelMenu?.open });
   await waitState('modelMenu.selectedModel=claude:opus');
+  await waitState('modelMenu.detect=done');
   const rescan = (await readState(s)).modelMenu;
-  check(s, 'the click on the terminal asked main to rescan agy\'s models (12/9 D7)', rescan?.rescanned === true, rescan);
+  check(s, 'the click on the terminal opens the model step, which detects agy\'s models again (12/9 D7, 12/10 第 9 點)', rescan?.step === 'model' && rescan.detect === 'done', rescan);
   await shot('terminal-menu');
-  const still = await click(floor);
-  check(s, 'with the menu open a click does nothing', sameTile(still.after.player.tile, menu.after.player.tile) && still.after.player.route === null && still.record.walking.movingSamples === 0, still.record);
-  await press('Escape');
-  await waitState('modelMenu.open=false');
+  const inside = await s.page.locator('#model-switch-menu').evaluate((box) => {
+    const r = box.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + 8 };
+  });
+  await s.page.mouse.click(inside.x, inside.y);
+  await s.page.waitForTimeout(300);
+  const kept = await readState(s);
+  check(s, 'a click inside the open menu does nothing: it stays open and the player stays put (12/10 第 8 點)', kept.modelMenu?.open === true && sameTile(kept.player.tile, menu.after.player.tile) && kept.player.route === null, { menu: kept.modelMenu?.open, player: kept.player });
+  // Above the menu, which covers the floor below the desks, and a tile the player could walk to.
+  const still = await click({ x: 6, y: 3 });
+  check(s, 'a click outside the open menu only closes it: no walk (12/10 第 8 點)', still.after.modelMenu?.open === false && sameTile(still.after.player.tile, menu.after.player.tile) && still.after.player.route === null && still.record.walking.movingSamples === 0, { menu: still.after.modelMenu, record: still.record });
 
   const board = await click(office.board[0]);
   check(s, 'a click on the workflow board walks beside it first, then opens it', office.board.some((b) => nextTo(board.after.player.tile, b)) && board.after.workflowBoard !== null && board.record.walking.movingSamples > 0, { player: board.after.player, open: board.after.workflowBoard !== null });
@@ -865,23 +880,24 @@ async function modelSwitch(s: Session): Promise<void> {
   check(s, 'three steps right from the spawn stand the player beside the terminal', sameTile(await tile(), beside), await tile());
   await press('Enter');
   await waitState('modelMenu.open=true');
-  // Opening asks main for the list again: the rows are there once a row is selected.
+  // The terminal opens the model step itself, which shows main's last list and detects again (12/10 第 9 點).
+  await waitState('modelMenu.detect=done');
   await waitState('modelMenu.selectedController=claude');
   const opened = await readState(s);
   const text = await menuText();
   check(
     s,
-    'Enter beside the terminal rescans agy and opens the menu: one row per model, Claude Code four ways first, every agy model after, the cursor on Claude Code Opus at Medium',
+    'Enter beside the terminal opens the model step itself and detects again: one row per model, Claude Code four ways first, every agy model after, the cursor on Claude Code Opus at Medium',
     show(opened.modelMenu) ===
-      show({ open: true, step: 'model', selectedIndex: 0, models: FIXTURE_MODELS, selectedModel: 'claude:opus', selectedEffort: 'medium', selectedController: 'claude', selectedClaude: { model: 'opus', effort: 'medium' }, rescanned: true, rows: [], selectedRow: null, busy: false, error: null, accountsSelected: false, setupSelected: false, helpSelected: false }),
+      show({ open: true, step: 'model', homeItem: null, detect: 'done', selectedIndex: 0, models: FIXTURE_MODELS, selectedModel: 'claude:opus', selectedEffort: 'medium', selectedController: 'claude', selectedClaude: { model: 'opus', effort: 'medium' }, rows: [], selectedRow: null, busy: false, error: null }),
     opened.modelMenu,
   );
   const openedLine = await selectedLine();
-  check(s, 'the menu names the project folder, not its path, marks Claude Code Opus as current with ◀ Medium ▶, and lists Hydrogen and an Orchestrator with four more rows below', text.includes(`專案 ${basename(project)}`) && /^▶ Claude Code · Opus +◀ Medium ▶（目前）$/.test(openedLine) && text.includes('agy · Gemini 4 Hydrogen') && text.includes('agy · Orchestrator (Carbon)') && text.includes('▼ 下面還有 4 個') && !text.includes(s.scratch.tmp), { line: openedLine, text });
+  check(s, 'the menu names the project folder, not its path, says the list was detected again, marks Claude Code Opus as current with ◀ Medium ▶, and lists Hydrogen and an Orchestrator with one more row below', text.includes(`專案 ${basename(project)} · 已更新`) && /^▶ Claude Code · Opus +◀ Medium ▶（目前）$/.test(openedLine) && text.includes('agy · Gemini 4 Hydrogen') && text.includes('agy · Orchestrator (Carbon)') && text.includes('▼ 下面還有 1 個') && !text.includes(s.scratch.tmp), { line: openedLine, text });
   const fits = await s.page.locator('#model-switch-menu').evaluate((box) => ({ rows: box.querySelectorAll('.option, .selected').length, bottom: box.getBoundingClientRect().bottom, height: window.innerHeight, spill: box.scrollWidth > box.clientWidth }));
-  check(s, 'eleven of its fifteen rows show at once, inside the window, with nothing spilling sideways', fits.rows === 11 && fits.bottom <= fits.height && !fits.spill, fits);
+  check(s, 'eleven of its twelve rows show at once, inside the window, with nothing spilling sideways', fits.rows === 11 && fits.bottom <= fits.height && !fits.spill, fits);
   const menuLines = await s.page.locator('#model-switch-menu > div').allTextContents();
-  check(s, 'under its title the menu says what it is for, and the rows below the eleven shown (「新增模型」, 「一鍵設定」, then 「使用說明」 last) are counted (12/9 第 5 點, 第 2 點, 第 1 點, 第 4 點)', menuLines[1] === MENU_ABOUT && menuLines.at(-2) === '▼ 下面還有 4 個', menuLines);
+  check(s, 'under its title the menu says what it is for, the row below the eleven shown is counted, and Esc closes it, opened at the terminal (12/9 第 5 點, 第 2 點, 12/10 第 9 點)', menuLines[1] === MENU_ABOUT && menuLines.at(-2) === '▼ 下面還有 1 個' && menuLines.at(-1) === '↑↓ 選擇 · ←→ 強度 · Enter 下一步 · Esc 關閉', menuLines);
   await shot('menu-open');
 
   await perform(s, { kind: 'focus', target: 'other' });
@@ -947,7 +963,8 @@ async function modelSwitch(s: Session): Promise<void> {
   await waitState(`controller=${AGY_OPUS}`);
   const first = await launched(1);
   check(s, 'Enter on 開新對話 starts one terminal in the project, running agy Opus 5.5 High with the hand-off prompt', first.length === 1 && first[0].cwd === project && first[0].plan.cwd === project && commandOf(first[0]) === agyCommand, first);
-  check(s, 'the switch saves agy Opus 5.5 High in controller.json', show(saved()) === show({ controller: AGY_OPUS }), saved());
+  // Each room keeps its own controller under `projects`, by folder name (12/10 第 11 點); the top level stays the fallback.
+  check(s, 'the switch saves agy Opus 5.5 High in controller.json, under the project', show(saved()) === show({ controller: 'claude', projects: { [basename(project)]: { controller: AGY_OPUS } } }), saved());
 
   await waitState('creature:opus.quotaColor=gray');
   const gray = creatureOf(await readState(s), 'opus');
@@ -963,11 +980,23 @@ async function modelSwitch(s: Session): Promise<void> {
 
   await walkTo('ArrowLeft', 'x', office.spawn.x);
   await press('m');
-  await waitState('modelMenu.open=true');
+  await waitState('modelMenu.step=home');
+  const home = await readState(s);
+  const homeLines = await s.page.locator('#model-switch-menu > div').allTextContents();
+  check(
+    s,
+    'M opens the home step away from the terminal (12/10 第 9 點): 切換模型, 新增模型, 一鍵設定 and 使用說明, the cursor on 切換模型, no list asked for yet',
+    home.modelMenu?.homeItem === 'model' && home.modelMenu.models.length === 0 && show(homeLines) === show(['選單', '選一項，Enter 進入', '▶ 切換模型', '  新增模型（登入 Claude、Gemini、ChatGPT、Grok）', '  一鍵設定', '  使用說明', '↑↓ 選擇 · Enter 進入 · Esc 關閉']),
+    { menu: home.modelMenu, lines: homeLines },
+  );
+  await shot('menu-home');
+  await press('Enter');
+  await waitState('modelMenu.detect=done');
   await waitState(`modelMenu.selectedController=${AGY_OPUS}`);
   const reopened = await readState(s);
   const reopenedLine = await selectedLine();
-  check(s, 'M opens the menu away from the terminal from main\'s cache, with the cursor on agy Opus 5.5 High, now current', reopened.modelMenu?.selectedIndex === AGY_OPUS_ROW && reopened.modelMenu.rescanned === false && !sameTile(reopened.player.tile, beside) && /^▶ agy · Claude Opus 5\.5 +◀ High +（目前）$/.test(reopenedLine), { menu: reopened.modelMenu, player: reopened.player, line: reopenedLine });
+  const reopenedHint = (await s.page.locator('#model-switch-menu > div').allTextContents()).at(-1);
+  check(s, 'Enter on 切換模型 opens the model step, detects again, with the cursor on agy Opus 5.5 High, now current, and Esc goes back home', reopened.modelMenu?.selectedIndex === AGY_OPUS_ROW && !sameTile(reopened.player.tile, beside) && /^▶ agy · Claude Opus 5\.5 +◀ High +（目前）$/.test(reopenedLine) && reopenedHint === '↑↓ 選擇 · ←→ 強度 · Enter 下一步 · Esc 返回', { menu: reopened.modelMenu, player: reopened.player, line: reopenedLine, hint: reopenedHint });
   for (let i = 0; i < AGY_OPUS_ROW; i++) await press('ArrowUp');
   await waitState('modelMenu.selectedController=claude');
   await press('ArrowRight');
@@ -1006,7 +1035,7 @@ async function modelSwitch(s: Session): Promise<void> {
       both[1].plan.args.at(-1) === `${s.scratch.env.PIXEL_OFFICE_CLAUDE_CMD} --model opus --effort high --resume ${DEMO_CLAUDE.current}`,
     both,
   );
-  check(s, 'controller.json says claude, with Opus at High', show(saved()) === show({ controller: 'claude', claude: { model: 'opus', effort: 'high' } }), saved());
+  check(s, 'controller.json says claude for the project, with Opus at High', show(saved()) === show({ controller: 'claude', projects: { [basename(project)]: { controller: 'claude', claude: { model: 'opus', effort: 'high' } } } }), saved());
 
   // M5: Opus running out under Claude Code offers agy's Opus; a click on the banner opens the menu on it.
   await emit('quota', '--model', 'opus', '--used', '100');
@@ -1025,6 +1054,8 @@ async function modelSwitch(s: Session): Promise<void> {
 
   // 12/8: resume an older agy conversation of this project by its id.
   await press('m');
+  await waitState('modelMenu.step=home');
+  await press('Enter');
   await waitState(`modelMenu.selectedController=${AGY_OPUS}`);
   await press('Enter');
   await waitState(`modelMenu.selectedRow=${AGY_ROWS[0]}`);
@@ -1037,6 +1068,8 @@ async function modelSwitch(s: Session): Promise<void> {
   const third = await launched(3);
   check(s, 'picking an older conversation starts a third terminal in the project running agy with --conversation and its id, and no prompt', third.length === 3 && third[2].cwd === project && commandOf(third[2]) === `$env:PIXEL_OFFICE_AGY_ROLE='controller'; try { agy --model claude-opus-5-5-high --conversation ${DEMO_AGY.handoff} } finally { Remove-Item Env:PIXEL_OFFICE_AGY_ROLE -ErrorAction SilentlyContinue }`, third[2]);
   await press('m');
+  await waitState('modelMenu.step=home');
+  await press('Enter');
   await waitState(`modelMenu.selectedController=${AGY_OPUS}`);
   await press('Enter');
   await waitState(`modelMenu.selectedRow=${AGY_ROWS[0]}`);
@@ -1044,20 +1077,38 @@ async function modelSwitch(s: Session): Promise<void> {
   await waitState('modelMenu.open=false');
   check(s, 'M closes the menu from the conversation step and starts nothing', launches().length === 3, launches());
 
-  // 12/9 第 5 點: 「使用說明」 below the models opens the file cabinet on its manual.
+  // 12/10 第 8 點: a click outside the menu closes it from the conversation step, and does nothing else.
   await press('m');
+  await waitState('modelMenu.step=home');
+  await press('Enter');
   await waitState(`modelMenu.selectedController=${AGY_OPUS}`);
-  for (let i = 0; i <= AGY_OPUS_ROW; i++) await press('ArrowUp');
-  await waitState('modelMenu.helpSelected=true');
+  await press('Enter');
+  await waitState(`modelMenu.selectedRow=${AGY_ROWS[0]}`);
+  const standing = await tile();
+  const outside = await perform(s, { kind: 'click', tile: { x: 6, y: 3 } });
+  check(s, 'a click on the floor outside the menu closes it from the conversation step, and neither walks nor starts anything', outside.after.modelMenu?.open === false && sameTile(outside.after.player.tile, standing) && outside.after.player.route === null && outside.record.walking.movingSamples === 0 && launches().length === 3, { menu: outside.after.modelMenu, player: outside.after.player, launches: launches().length });
+  await shot('menu-closed-by-click');
+
+  // 12/9 第 5 點, 12/10 第 9 點: 「使用說明」 on the home step opens the tutorial (12/10 第 7 點), whose last page opens
+  // the file cabinet on its manual.
+  await press('m');
+  await waitState('modelMenu.step=home');
+  await press('ArrowUp');
+  await waitState('modelMenu.homeItem=help');
   const onHelp = await readState(s);
   const helpLines = await s.page.locator('#model-switch-menu > div').allTextContents();
-  check(s, 'ArrowUp from the first model wraps to 「使用說明」: no model under the cursor, and the hint says Enter opens it', onHelp.modelMenu?.selectedIndex === FIXTURE_MODELS.length + 2 && onHelp.modelMenu.setupSelected === false && onHelp.modelMenu.selectedController === null && show(helpLines.slice(-2)) === show(['▶ 使用說明', '↑↓ 選擇 · Enter 打開使用說明 · Esc 關閉']), { menu: onHelp.modelMenu, lines: helpLines.slice(-2) });
+  check(s, 'ArrowUp on the home step wraps to 「使用說明」, and no model is listed', onHelp.modelMenu?.step === 'home' && onHelp.modelMenu.selectedController === null && show(helpLines.slice(-2)) === show(['▶ 使用說明', '↑↓ 選擇 · Enter 進入 · Esc 關閉']), { menu: onHelp.modelMenu, lines: helpLines.slice(-2) });
   await shot('menu-help-row');
   await press('Enter');
   await waitState('modelMenu.open=false');
+  await waitState('tutorial.page=1');
+  check(s, 'Enter on 「使用說明」 closes the menu and opens the tutorial on its first page', (await readState(s)).tutorial?.id === 'welcome', (await readState(s)).tutorial);
+  for (let i = 1; i < TUTORIAL_PAGE_IDS.length; i++) await press('ArrowRight');
+  await waitState(`tutorial.page=${TUTORIAL_PAGE_IDS.length}`);
+  await press('Enter');
   await waitState('cabinet.tab=manual');
   const manual = await readState(s);
-  check(s, 'Enter on 「使用說明」 closes the menu and opens the file cabinet on the manual, with no launch and the controller unchanged', manual.cabinet?.viewingId === null && manual.cabinet.selectedId === 'walking' && manual.cabinet.itemCount === MANUAL_CHAPTER_IDS.length && launches().length === 3 && manual.controller === AGY_OPUS, { cabinet: manual.cabinet, controller: manual.controller, launches: launches().length });
+  check(s, "Enter on the tutorial's last page closes it and opens the file cabinet on the manual, with no launch and the controller unchanged", manual.tutorial === null && manual.cabinet?.viewingId === null && manual.cabinet.selectedId === 'walking' && manual.cabinet.itemCount === MANUAL_CHAPTER_IDS.length && launches().length === 3 && manual.controller === AGY_OPUS, { tutorial: manual.tutorial, cabinet: manual.cabinet, controller: manual.controller, launches: launches().length });
   await shot('help-manual');
   await press('Escape');
   await waitState('cabinet=null');
@@ -1905,16 +1956,23 @@ async function multiProject(s: Session): Promise<void> {
   await s.page.evaluate(() => document.getElementById('find-me-banner')!.click());
   await waitState('currentRoom=beta');
   const walking = await until(s, () => readState(s), (st) => creatureOf(st, 'opus').visit !== 'seated', 5_000);
-  check(s, "a click on the banner goes to beta, and beta's Koru walks over to the player", creatureOf(walking, 'opus').visit !== 'seated', creatureOf(walking, 'opus').visit);
+  check(
+    s,
+    "a click on the banner goes to beta, beta's Koru walks over to the player, and beta's tab loses its 「!」",
+    creatureOf(walking, 'opus').visit !== 'seated' && (await tabs()).includes('2beta') && !(await tabs()).includes('2beta!'),
+    { visit: creatureOf(walking, 'opus').visit, tabs: await tabs() },
+  );
   await shot('koru-walks-in-beta');
 
   await press('m');
-  await waitState('modelMenu.open=true');
+  await waitState('modelMenu.step=home');
+  await press('Enter');
+  await waitState('modelMenu.step=model');
   const menu = await until(s, () => s.page.evaluate(() => document.getElementById('model-switch-menu')!.textContent ?? ''), (t) => t.includes('專案 beta'), 2_000);
   check(s, 'the model menu names the room shown, beta', menu.includes('專案 beta') && !menu.includes('alpha'), menu);
   await clearOfTabs('#model-switch-menu');
   await shot('model-menu');
-  await press('Escape');
+  await press('m');
   await waitState('modelMenu.open=false');
   await clickTab('alpha');
   await waitState('currentRoom=alpha');
@@ -2131,10 +2189,6 @@ async function workflowBoard(s: Session): Promise<void> {
 }
 
 /**
- * The one-click setup (12/9 第 1 點): it opens by itself, a first Enter only lists the files, the second writes the
- * office's hooks, wraps the user's status line and adds agy's block, with backups; M opens it again, and 全部拿掉 puts
- * the settings back byte for byte. Everything lands in the isolated home, `<data dir>/home`.
- */
 /**
  * 12/9 第 4 點: the control panel opens 模型帳號; Codex logs in through a confirmed terminal and the window follows the
  * fake's answer; 新增模型 in the menu opens it too; Codex then takes over from the menu at High, wearing its look.
@@ -2199,11 +2253,9 @@ async function accountsJourney(s: Session): Promise<void> {
   check(s, 'Esc closes it and the desk labels come back', await labelsShown(), null);
 
   await press('m');
-  await waitState('modelMenu.selectedController=claude');
-  const rows = (await readState(s)).modelMenu!.models.map((m) => m.key);
-  check(s, 'the menu lists ChatGPT · Codex right after Claude Code\'s four, now that it is installed', rows[4] === 'codex', rows.slice(0, 6));
-  for (let i = 0; i < 3; i++) await press('ArrowUp');
-  await waitState('modelMenu.accountsSelected=true');
+  await waitState('modelMenu.step=home');
+  await press('ArrowDown');
+  await waitState('modelMenu.homeItem=accounts');
   await shot('menu-accounts-row');
   await press('Enter');
   await waitState('accounts.step=list');
@@ -2212,7 +2264,11 @@ async function accountsJourney(s: Session): Promise<void> {
   await waitState('accounts=null');
 
   await press('m');
+  await waitState('modelMenu.step=home');
+  await press('Enter');
   await waitState('modelMenu.selectedController=claude');
+  const rows = (await readState(s)).modelMenu!.models.map((m) => m.key);
+  check(s, 'the menu lists ChatGPT · Codex right after Claude Code\'s four, now that it is installed', rows[4] === 'codex', rows.slice(0, 6));
   for (let i = 0; i < 4; i++) await press('ArrowDown');
   await waitState('modelMenu.selectedModel=codex');
   await press('ArrowRight');
@@ -2233,23 +2289,31 @@ async function accountsJourney(s: Session): Promise<void> {
   await shot('codex-controller');
 }
 
+/**
+ * The one-click setup (12/9 第 1 點): it opens by itself, a first Enter only lists the files, the second writes the
+ * office's hooks, wraps the user's status line, adds agy's block and Codex's hooks with the shim, with backups; M opens
+ * it again, and 全部拿掉 puts the settings back byte for byte. Everything lands in the isolated home, `<data dir>/home`.
+ */
 async function setupJourney(s: Session): Promise<void> {
   const { press, waitState, shot, tile } = stepsFor(s);
   const home = join(s.scratch.dataDir, 'home');
   const settingsFile = join(home, '.claude', 'settings.json');
   const agyFile = join(home, '.gemini', 'config', 'hooks.json');
-  if (!existsSync(settingsFile) || !existsSync(agyFile)) throw new Error(`setup needs an isolated home: ${SKILL} app --journey setup ${SETUP_ARGS}`);
+  const codexFile = join(home, '.codex', 'hooks.json');
+  const shimFile = join(s.scratch.dataDir, CODEX_SHIM_NAME);
+  if (!existsSync(settingsFile) || !existsSync(agyFile) || !existsSync(codexFile)) throw new Error(`setup needs an isolated home: ${SKILL} app --journey setup ${SETUP_ARGS}`);
   const exe = s.scratch.env.PIXEL_OFFICE_FAKE_EXE;
   const original = readFileSync(settingsFile, 'utf8');
+  const codexOriginal = readFileSync(codexFile, 'utf8');
   const lines = () => s.page.locator('#setup-window > div').allTextContents();
   const setupOf = async () => (await readState(s)).setup;
   const backups = (dir: string) => readdirSync(dir).filter((f) => f.includes('.pixel-office-backup-'));
 
   const opened = await waitState('setup.step=items');
   const items = opened.after.setup!.items;
-  check(s, 'a first start opens the setup by itself, every item to do checked', show(items.map((i) => [i.id, i.status, i.checked])) === show([['hooks', 'missing', true], ['statusline', 'other', true], ['agy', 'missing', true]]), items);
+  check(s, 'a first start opens the setup by itself, every item to do checked', show(items.map((i) => [i.id, i.status, i.checked])) === show([['hooks', 'missing', true], ['statusline', 'other', true], ['agy', 'missing', true], ['codex', 'missing', true]]), items);
   const text = await lines();
-  check(s, 'it says what it is for and what each item does, in plain words', text[1] === '讓辦公室看得到 Claude Code 和 agy 在做什麼。寫入前會先備份，只加辦公室自己的設定。' && text[3] === '  [x] Claude Code 狀態列：你的狀態列沒有記錄額度 → 包起來：照樣顯示原本的內容，並記錄額度', text);
+  check(s, 'it says what it is for and what each item does, in plain words', text[1] === '讓辦公室看得到 Claude Code、agy 和 Codex 在做什麼。寫入前會先備份，只加辦公室自己的設定。' && text[3] === '  [x] Claude Code 狀態列：你的狀態列沒有記錄額度 → 包起來：照樣顯示原本的內容，並記錄額度', text);
   const before = await tile();
   await press('ArrowDown');
   check(s, 'the player stands still while it is open', sameTile(await tile(), before), await tile());
@@ -2258,7 +2322,7 @@ async function setupJourney(s: Session): Promise<void> {
 
   await press('Enter');
   await waitState('setup.step=confirm');
-  check(s, 'the first Enter lists the files and writes nothing', show((await setupOf())!.files) === show(['~/.claude/settings.json（Claude Code hook、Claude Code 狀態列）', '~/.gemini/config/hooks.json（agy hook）']) && readFileSync(settingsFile, 'utf8') === original && readFileSync(agyFile, 'utf8') === '{}', await setupOf());
+  check(s, 'the first Enter lists the files and writes nothing', show((await setupOf())!.files) === show(['~/.claude/settings.json（Claude Code hook、Claude Code 狀態列）', '~/.gemini/config/hooks.json（agy hook）', '~/.codex/hooks.json（Codex hook）']) && readFileSync(settingsFile, 'utf8') === original && readFileSync(agyFile, 'utf8') === '{}' && readFileSync(codexFile, 'utf8') === codexOriginal && !existsSync(shimFile), await setupOf());
   const shell = findGitBash(process.env, existsSync) === null ? 'PowerShell' : 'Git Bash';
   const confirmLines = await lines();
   check(s, 'the confirm step names the shell Claude Code will run the status line in', confirmLines.at(-2) === `狀態列會用 ${shell} 執行（Claude Code 會用的 shell）`, confirmLines.slice(-2));
@@ -2266,26 +2330,36 @@ async function setupJourney(s: Session): Promise<void> {
 
   await press('Enter');
   await waitState('setup.items.2.status=installed');
+  await waitState('setup.items.3.status=installed');
   const settings = JSON.parse(readFileSync(settingsFile, 'utf8'));
   const officeHook = { hooks: [{ type: 'command', command: exe, args: ['--hook'], async: true, timeout: 5 }] };
   check(s, 'the second Enter writes the office hook on all nine events, keeping the user own keys', show(Object.keys(settings)) === show(['model', 'statusLine', 'hooks']) && HOOK_EVENTS.every((e) => show(settings.hooks[e]) === show([officeHook])), settings);
   const line = parseStatuslineCommand(settings.statusLine.command);
   check(s, "the user's status line is wrapped, not replaced", line?.wrapped === 'echo mine' && line.exe === exe.replaceAll('\\', '/'), { command: settings.statusLine.command, parsed: line });
   check(s, "agy's hooks.json gets the pixel-office block", show(JSON.parse(readFileSync(agyFile, 'utf8'))) === show(packagedAgyHookSnippet(exe)), readFileSync(agyFile, 'utf8'));
+  const codexHooks = JSON.parse(readFileSync(codexFile, 'utf8')).hooks;
+  check(s, 'Codex gets the shim, which runs this exe with --hook --codex', existsSync(shimFile) && readFileSync(shimFile, 'utf8') === codexShimText(exe), existsSync(shimFile) ? readFileSync(shimFile, 'utf8') : null);
+  check(
+    s,
+    "Codex's hooks.json runs the shim on all nine events, the user's PreToolUse hook kept first",
+    CODEX_HOOK_EVENTS.every((e) => show(codexHooks[e]?.at(-1)) === show(codexHookGroup(e, shimFile))) && show(codexHooks.PreToolUse[0]) === show(JSON.parse(codexOriginal).hooks.PreToolUse[0]),
+    codexHooks,
+  );
   const claudeBackups = backups(join(home, '.claude'));
-  check(s, 'each file was backed up first, as it was', claudeBackups.length === 1 && readFileSync(join(home, '.claude', claudeBackups[0]), 'utf8') === original && backups(join(home, '.gemini', 'config')).length === 1, claudeBackups);
-  check(s, 'the window says what it wrote and where the backups are', (await lines()).includes('已寫入：Claude Code hook、Claude Code 狀態列、agy hook') && (await lines()).includes(`備份：~/.claude/${claudeBackups[0]}`), await lines());
+  check(s, 'each file was backed up first, as it was', claudeBackups.length === 1 && readFileSync(join(home, '.claude', claudeBackups[0]), 'utf8') === original && backups(join(home, '.gemini', 'config')).length === 1 && backups(join(home, '.codex')).length === 1, claudeBackups);
+  check(s, 'the window says what it wrote and where the backups are', (await lines()).includes('已寫入：Claude Code hook、Claude Code 狀態列、agy hook、Codex hook') && (await lines()).includes(`備份：~/.claude/${claudeBackups[0]}`), await lines());
+  check(s, 'it says to trust the hook in Codex with /hooks', (await lines()).includes('到 Codex 裡輸入 /hooks，把 Pixel Office 的 hook 設成信任（Codex 規定新的 hook 要先信任才會執行）'), await lines());
   await shot('written');
 
   await press('Escape');
   await waitState('setup=null');
-  check(s, 'closing remembers the state, so it will not open by itself again', readFileSync(join(s.scratch.dataDir, 'setup.json'), 'utf8').includes('hooks:installed,statusline:wrapped,agy:installed'), readFileSync(join(s.scratch.dataDir, 'setup.json'), 'utf8'));
+  check(s, 'closing remembers the state, so it will not open by itself again', readFileSync(join(s.scratch.dataDir, 'setup.json'), 'utf8').includes('hooks:installed,statusline:wrapped,agy:installed,codex:installed'), readFileSync(join(s.scratch.dataDir, 'setup.json'), 'utf8'));
 
   await press('m');
-  await waitState('modelMenu.open=true');
+  await waitState('modelMenu.step=home');
   await press('ArrowUp');
   await press('ArrowUp');
-  await waitState('modelMenu.setupSelected=true');
+  await waitState('modelMenu.homeItem=setup');
   await shot('menu-row');
   await press('Enter');
   await waitState('setup.step=items');
@@ -2296,9 +2370,69 @@ async function setupJourney(s: Session): Promise<void> {
   await shot('remove-confirm');
   await press('Enter');
   await waitState('setup.items.0.status=missing');
+  await waitState('setup.items.3.status=missing');
   check(s, '全部拿掉 puts the settings back byte for byte, and empties agy of the office block', readFileSync(settingsFile, 'utf8') === original && readFileSync(agyFile, 'utf8').trim() === '{}', { settings: readFileSync(settingsFile, 'utf8'), agy: readFileSync(agyFile, 'utf8') });
+  check(s, "全部拿掉 gives Codex's hooks.json back byte for byte and deletes the shim", readFileSync(codexFile, 'utf8') === codexOriginal && !existsSync(shimFile), readFileSync(codexFile, 'utf8'));
   await shot('removed');
   await press('Escape');
+}
+
+/**
+ * The tutorial (12/10 第 7 點) on a first start: it opens by itself once and remembers it in the data dir; ←→ turn
+ * every page with its picture loaded, stopping at both ends, and the player never walks; Enter on the last page opens
+ * the cabinet's manual; the menu's 「使用說明」 opens it again, and a click outside closes it without a walk.
+ */
+async function tutorialJourney(s: Session): Promise<void> {
+  const { press, shot, waitState, tile } = stepsFor(s);
+  const settings = join(s.scratch.dataDir, 'settings.json');
+  const seen = () => (existsSync(settings) ? readFileSync(settings, 'utf8') : '');
+  const picture = () =>
+    s.page.locator('#tutorial img').evaluate((img: HTMLImageElement) => ({ src: img.getAttribute('src'), alt: img.alt, width: img.naturalWidth, height: img.naturalHeight }));
+  const lines = () => s.page.locator('#tutorial > div').allTextContents();
+
+  // The demo data has seen it already: only a first start opens it by itself.
+  const opened = await until(s, async () => (await readState(s)).tutorial, (t) => t !== null);
+  if (opened === null) throw new Error(`the tutorial did not open by itself, so this is no first start: ${SKILL} app --journey tutorial ${TUTORIAL_ARGS}`);
+  await waitState('tutorial.page=1');
+  await until(s, async () => seen(), (text) => text.includes('"tutorialSeen": true'));
+  check(s, 'a first start opens the tutorial by itself on its first page, and settings.json in the data dir says it was seen', JSON.parse(seen()).tutorialSeen === true, seen());
+  const start = await tile();
+  await press('ArrowLeft');
+  check(s, '← on the first page stays there', (await readState(s)).tutorial?.page === 1, (await readState(s)).tutorial);
+
+  for (const [i, page] of TUTORIAL_PAGES.entries()) {
+    if (i > 0) await press('ArrowRight');
+    await waitState(`tutorial.page=${i + 1}`);
+    const loaded = await until(s, picture, (p) => p.width > 0);
+    const text = await lines();
+    check(
+      s,
+      `page ${i + 1} (${page.id}): its own picture loaded at ${TUTORIAL_IMAGE.width}×${TUTORIAL_IMAGE.height} with its words, the title, at most two lines and where it is`,
+      show(loaded) === show({ src: `./${tutorialImage(page.id)}`, alt: page.alt, width: TUTORIAL_IMAGE.width, height: TUTORIAL_IMAGE.height }) && text[0] === `新手教學 · ${page.title}` && show(text.slice(1, -1)) === show(page.lines) && text.at(-1)!.startsWith(`${i + 1} / ${TUTORIAL_PAGES.length}`),
+      { picture: loaded, text },
+    );
+    await shot(`page-${String(i + 1).padStart(2, '0')}-${page.id}`);
+  }
+  await press('ArrowRight');
+  const last = await readState(s);
+  check(s, '→ on the last page stays there, and no arrow walked the player', last.tutorial?.page === TUTORIAL_PAGES.length && sameTile(last.player.tile, start), { tutorial: last.tutorial, player: last.player });
+
+  await press('Enter');
+  await waitState('cabinet.tab=manual');
+  check(s, "Enter on the last page closes the tutorial and opens the cabinet's manual", (await readState(s)).tutorial === null && (await readState(s)).cabinet?.selectedId === 'walking', (await readState(s)).cabinet);
+  await press('Escape');
+  await waitState('cabinet=null');
+
+  await press('m');
+  await waitState('modelMenu.step=home');
+  await press('ArrowUp');
+  await waitState('modelMenu.homeItem=help');
+  await press('Enter');
+  await waitState('tutorial.page=1');
+  const standing = await tile();
+  const outside = await perform(s, { kind: 'click', tile: { x: 2, y: 12 } });
+  check(s, "a click outside the tutorial closes it, and the player does not walk there", outside.after.tutorial === null && sameTile(outside.after.player.tile, standing) && outside.after.player.route === null && outside.record.walking.movingSamples === 0, { tutorial: outside.after.tutorial, player: outside.after.player });
+  await shot('closed-by-click');
 }
 
 const JOURNEYS: Record<string, (s: Session) => Promise<void>> = {
@@ -2318,6 +2452,7 @@ const JOURNEYS: Record<string, (s: Session) => Promise<void>> = {
   'workflow-board': workflowBoard,
   setup: setupJourney,
   accounts: accountsJourney,
+  tutorial: tutorialJourney,
 };
 
 // ---- Main --------------------------------------------------------------------------------------

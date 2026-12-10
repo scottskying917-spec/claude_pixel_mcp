@@ -55,7 +55,7 @@ const inn = login === 'in';
 if (command === 'claude') { process.stdout.write(JSON.stringify({ loggedIn: inn, authMethod: 'claude.ai' })); process.exit(0); }
 if (command === 'agy') { if (inn) { process.stdout.write('{"status":"SUCCESS"}'); process.exit(0); } process.stderr.write('Error: not logged in'); process.exit(1); }
 if (command === 'codex') { process.stdout.write(inn ? 'Logged in using ChatGPT' : 'Not logged in'); process.exit(inn ? 0 : 1); }
-if (command === 'grok') { if (inn) { process.stdout.write('weekly 12%'); process.exit(0); } process.stderr.write('Please log in first'); process.exit(1); }
+if (command === 'grok') { if (inn) { process.stdout.write('You are logged in with grok.com.\\n\\ngrok-4.7\\n'); process.exit(0); } process.stderr.write('You are not logged in. Run grok login.'); process.exit(1); }
 process.exit(2);
 `,
   );
@@ -105,10 +105,17 @@ function writeCodexRollout(): void {
   appendFileSync(join(day, 'rollout-2026-12-10T08-00-00-demo.jsonl'), `${JSON.stringify({ timestamp: new Date().toISOString(), type: 'event_msg', payload: { type: 'token_count', info: null, rate_limits: limits } })}\n`);
 }
 
-/** Opens the menu with M, and waits for its rows. */
+/** Opens the menu with M on its home step (12/10 第 9 點). */
 async function openMenu(): Promise<void> {
   await page.keyboard.press('m');
-  await expect.poll(async () => (await menu())?.models.length ?? 0).toBeGreaterThan(0);
+  await expect.poll(async () => (await menu())?.step).toBe('home');
+}
+
+/** Opens the menu with M, enters 「切換模型」, and waits for the detected rows. */
+async function openModels(): Promise<void> {
+  await openMenu();
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await menu())?.detect, { timeout: RECHECK_TIMEOUT }).toBe('done');
 }
 
 test.beforeAll(() => mkdirSync(SHOTS, { recursive: true }));
@@ -193,6 +200,17 @@ test('12/9-4 the control panel opens 模型帳號; Codex logs in through a confi
     await shot('03-codex-logged-in');
   });
 
+  await test.step('Grok logged in: coming back to the office shows it at once, without waiting for the next check (12/10 第 4 點)', async () => {
+    // Wait for an answer, so the next timed check is a full RECHECK_MS away.
+    const checks = (await accounts())!.checks;
+    await expect.poll(async () => (await accounts())!.checks, { timeout: RECHECK_TIMEOUT }).toBeGreaterThan(checks);
+    setLogins({ claude: 'in', agy: 'out', codex: 'in', grok: 'in' });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect.poll(async () => (await accounts())?.accounts.find((a) => a.id === 'grok')?.login, { timeout: 3_000 }).toBe('logged_in');
+    expect((await accounts())!.notice).toBe('Grok 已登入，可以在分工板的 X 研究用它');
+    await expect(box()).toContainText('Grok：已登入');
+  });
+
   await test.step('Esc closes it, the labels come back, and no more checks run', async () => {
     await page.keyboard.press('Escape');
     await expect.poll(accounts).toBeNull();
@@ -209,15 +227,10 @@ test('12/9-4 M menu: 新增模型 opens the window; Codex switches in at its eff
   writeCodexRollout();
   await open(['claude', 'codex']);
 
-  await test.step('新增模型 sits above 一鍵設定 and opens the accounts window', async () => {
+  await test.step('新增模型, second on the home step, opens the accounts window', async () => {
     await openMenu();
-    const { models } = (await menu())!;
-    expect(models.map((m) => m.key).slice(0, 6)).toEqual(['claude:opus', 'claude:sonnet', 'claude:haiku', 'claude:fable', 'codex', 'agy:claude-opus-5-5']);
-    for (let i = 0; i <= models.length; i++) {
-      if ((await menu())!.accountsSelected) break;
-      await page.keyboard.press('ArrowUp');
-    }
-    await expect.poll(async () => (await menu())?.accountsSelected).toBe(true);
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(async () => (await menu())?.homeItem).toBe('accounts');
     await expect(page.locator('#model-switch-menu .selected')).toHaveText('▶ 新增模型（登入 Claude、Gemini、ChatGPT、Grok）');
     await shot('04-menu-accounts-row');
     await page.keyboard.press('Enter');
@@ -230,7 +243,8 @@ test('12/9-4 M menu: 新增模型 opens the window; Codex switches in at its eff
   });
 
   await test.step('Codex at High, a new conversation: the fake terminal gets the codex command, the controller desk turns Codex', async () => {
-    await openMenu();
+    await openModels();
+    expect((await menu())!.models.map((m) => m.key).slice(0, 6)).toEqual(['claude:opus', 'claude:sonnet', 'claude:haiku', 'claude:fable', 'codex', 'agy:claude-opus-5-5']);
     for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown');
     await expect.poll(async () => (await menu())?.selectedModel).toBe('codex');
     expect((await menu())!.selectedEffort).toBe('medium');
@@ -258,7 +272,7 @@ test('12/9-4 M menu: 新增模型 opens the window; Codex switches in at its eff
   });
 });
 
-test('12/9-4 M menu shows a logged-out Codex at once, and takes a slow recheck in place (第 2 輪第 3 點)', async () => {
+test('12/10-9 切換模型 shows the last list at once while it detects, then the new one in place: Codex logged in, and a model agy lists since', async () => {
   setLogins({ claude: 'in', agy: 'out', codex: 'out', grok: 'out' });
   await open(['claude', 'codex']);
   const menuBox = page.locator('#model-switch-menu');
@@ -270,49 +284,32 @@ test('12/9-4 M menu shows a logged-out Codex at once, and takes a slow recheck i
     await expect.poll(accounts).toBeNull();
   });
 
-  await test.step('logged in since, with a 4 s status check: the menu opens on the last check, then its row follows', async () => {
+  await test.step('logged in since, agy lists one more model, and the status check takes 4 s: the old list shows, detecting', async () => {
     setLogins({ claude: 'in', agy: 'out', codex: 'in', grok: 'out' });
     writeFileSync(slowFile, '4000');
+    // The fake agy's second answer: isolated mode reads the data dir's list again only when the menu detects.
+    appendFileSync(join(dataDir, 'agy-models.txt'), 'gemini-5-flash-high\tGemini 5 Flash (High)\n');
     const before = statusRuns().length;
-    await page.keyboard.press('m');
-    await expect(menuBox).toContainText('Codex（預設模型）（未登入）', { timeout: 2_500 });
-    await shot('09-menu-codex-checking');
-    await expect(menuBox).toContainText('Codex（預設模型）', { timeout: 10_000 });
-    await expect(menuBox).not.toContainText('（未登入）', { timeout: 10_000 });
+    await openMenu();
+    await page.keyboard.press('Enter');
+    await expect(menuBox).toContainText('偵測模型中…', { timeout: 2_500 });
+    await expect(menuBox).toContainText('（預設模型）（未登入）');
+    expect((await menu())!.models.map((m) => m.key)).not.toContain('agy:gemini-5-flash');
+    expect(await menu()).toMatchObject({ step: 'model', detect: 'running' });
+    await shot('09-menu-detecting');
+    await expect.poll(async () => (await menu())?.detect, { timeout: 10_000 }).toBe('done');
+    await expect(menuBox).toContainText('已更新');
+    await expect(menuBox).not.toContainText('（未登入）');
     expect(statusRuns().slice(before)).toEqual(['start codex', 'end codex']);
-    await shot('10-menu-codex-rechecked');
   });
-});
 
-test('12/9-4 L4 with no controller saved, the first logged-in of Claude, agy, Codex shows as the controller', async () => {
-  setLogins({ claude: 'out', agy: 'in', codex: 'in', grok: 'out' });
-  await open(['claude', 'agy', 'codex']);
-  await expect.poll(async () => (await state()).controller, { timeout: 15_000 }).toBe('agy:gemini-4-neon-high');
-  expect(existsSync(controllerFile())).toBe(false);
-  expect(terminals()).toEqual([]);
-  // Only the start check ran: Claude, then agy, which was logged in.
-  expect(statusRuns().filter((l) => l.startsWith('start'))).toEqual(['start claude', 'start agy']);
-});
-
-test('12/9-4 the board offers Codex（唯讀）, grayed while Codex is not installed, and writes it into the rules file', async () => {
-  setLogins({});
-  await open([]);
-  await clickTile(office.board[0]);
-  await expect.poll(async () => (await state()).workflowBoard?.row, { timeout: WALK_TIMEOUT }).toBe('analysis');
-  const board = page.locator('#workflow-board');
-  // Codex is each read-only role's last option: one step left from the first wraps to it.
-  await page.keyboard.press('ArrowLeft');
-  await expect.poll(async () => (await state()).workflowBoard?.draft?.analysis).toBe('codex');
-  await expect(board.locator('.selected')).toContainText('Codex（唯讀）');
-  await expect(board.locator('.selected')).toContainText('（Codex 沒有安裝）');
-  await expect(board).toContainText('這個選項現在用不了');
-  await shot('07-board-codex-option');
-  await page.keyboard.press('Enter');
-  await expect.poll(() => (existsSync(rulesFile()) ? readFileSync(rulesFile(), 'utf8') : '')).toContain('| 三階段的階段 1 分析（寫 `.ai/plan.md`） | Codex（唯讀） | Codex：`codex exec -s read-only "<prompt>"`');
-  expect(readFileSync(rulesFile(), 'utf8')).toContain('- Codex 只讀、不改檔。');
-  await page.keyboard.press('Escape');
-  await expect.poll(async () => (await state()).workflowBoard).toBeNull();
-  await expect.poll(async () => (await state()).deskLabels.sonnet).toBe('Codex：分析');
-  await expect(label('sonnet')).toHaveText('Codex：分析');
-  await shot('08-desk-label-codex');
+  await test.step('the new model sits in agy\'s rows, and the cursor stayed on Claude Code Opus', async () => {
+    const after = (await menu())!;
+    expect(after.models.map((m) => m.key)).toContain('agy:gemini-5-flash');
+    expect(after.selectedModel).toBe('claude:opus');
+    for (let i = 0; i < after.models.findIndex((m) => m.key === 'agy:gemini-5-flash'); i++) await page.keyboard.press('ArrowDown');
+    await expect.poll(async () => (await menu())?.selectedModel).toBe('agy:gemini-5-flash');
+    await expect(menuBox.locator('.selected')).toContainText('agy · Gemini 5 Flash');
+    await shot('10-menu-detected-new-model');
+  });
 });

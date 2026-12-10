@@ -1,14 +1,15 @@
 /**
- * One-click setup in the main process (12/9 第 1 點 S2): reads Claude Code's settings and agy's hooks.json, and writes
- * what `src/shared/setup.ts` plans, only when the window (or `--unsetup`) asks. Every write backs the file up first,
- * next to it, and goes through a temp file and a rename. No Electron import: tests use temp dirs.
+ * One-click setup in the main process (12/9 第 1 點 S2): reads Claude Code's settings, agy's hooks.json and Codex's
+ * hooks.json (12/10 第 6 點), and writes what `src/shared/setup.ts` plans, only when the window (or `--unsetup`) asks.
+ * Every write backs the file up first, next to it, and goes through a temp file and a rename. Codex's hooks run a shim
+ * in the office's own folder, which needs no backup. No Electron import: tests use temp dirs.
  */
-import { copyFileSync, existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { displayPath } from '../../shared/data-paths.ts';
 import { parseStatusline } from '../../shared/formats.ts';
 import { writeTextAtomic } from '../../shared/launcher.ts';
-import { SETUP_ITEMS, inspectSetup, planInstall, planRemove, promptsSetup, settingsGitBashPath, setupSignature, type FileText, type SetupData, type SetupFileId, type SetupInput, type SetupItem, type SetupResult, type SetupWrites } from '../../shared/setup.ts';
+import { SETUP_ITEMS, codexHooksHold, inspectSetup, planInstall, planRemove, promptsSetup, settingsGitBashPath, setupSignature, type FileText, type SetupData, type SetupFileId, type SetupInput, type SetupItem, type SetupResult, type SetupWrites } from '../../shared/setup.ts';
 import { findGitBash, OFFICE_WRITER, type StatuslineShell, type StatuslineTarget } from '../../shared/statusline.ts';
 
 /** A status line that wrote the quota this recently records Opus's quota; once seen, `setup.json` remembers it. */
@@ -18,6 +19,10 @@ export interface SetupPaths {
   setupHome: string;
   claudeSettings: string;
   agyHooks: string;
+  /** Codex's hooks.json, under `CODEX_HOME` or `~/.codex`. */
+  codexHooks: string;
+  /** The shim Codex's hook command runs, in the office's own folder. */
+  codexShim: string;
   setupFile: string;
   /** `statusline-state.json`, whose age says whether another status line already records the quota. */
   statusline: string;
@@ -56,6 +61,10 @@ export const SETUP_TEXT = {
   writeFailed: (file: string, code: string) => `寫不進 ${file}（${code}），沒有寫入`,
   readFailed: (file: string, code: string) => `讀不到 ${file}（${code}），沒有改它`,
   hardLink: (file: string) => `${file} 有別的硬連結，改寫會讓它們分開，沒有寫入：請照使用說明手動設定`,
+  shimFailed: (code: string) => `寫不進 Codex 的 hook 轉接檔 pixel-office-codex-hook.cmd（${code}），沒有改 Codex 的設定`,
+  shimNotRemoved: (code: string) => `刪不掉 Codex 的 hook 轉接檔 pixel-office-codex-hook.cmd（${code}）`,
+  shimKept: (file: string) => `留著 Codex 的 hook 轉接檔 pixel-office-codex-hook.cmd：${file} 裡還有辦公室的 hook 會執行它`,
+  shimKeptUnknown: (file: string) => `留著 Codex 的 hook 轉接檔 pixel-office-codex-hook.cmd：讀不懂 ${file}，不知道還有沒有 hook 會執行它`,
 } as const;
 
 /** `setup.json`: the state the window was last closed on, and whether another status line has recorded the quota. */
@@ -114,9 +123,14 @@ function destination(path: string): { path: string } | { refused: true } {
 }
 
 export function createSetupService({ paths, target, env = process.env, exists = existsSync, readOnly = false, now = () => new Date(), readFile = readText }: SetupServiceDeps): SetupService {
-  const show = (path: string) => displayPath(path, paths.setupHome).replaceAll('\\', '/');
-  const files: Record<SetupFileId, string> = { claudeSettings: paths.claudeSettings, agyHooks: paths.agyHooks };
-  const shown = { claudeSettings: show(paths.claudeSettings), agyHooks: show(paths.agyHooks) };
+  // A Codex folder outside the home (`CODEX_HOME`) is named by the variable, so no full path reaches the window or the dump.
+  const codexFolder = dirname(paths.codexHooks);
+  const codexOutside = !displayPath(codexFolder, paths.setupHome).startsWith('~');
+  const inCodexFolder = (path: string) => path.toLowerCase().startsWith(codexFolder.toLowerCase()) && /^(?:$|[\\/])/.test(path.slice(codexFolder.length));
+  const show = (path: string) =>
+    codexOutside && inCodexFolder(path) ? `$CODEX_HOME${path.slice(codexFolder.length)}` : displayPath(path, paths.setupHome).replaceAll('\\', '/');
+  const files: Record<SetupFileId, string> = { claudeSettings: paths.claudeSettings, agyHooks: paths.agyHooks, codexHooks: paths.codexHooks };
+  const shown: Record<SetupFileId, string> = { claudeSettings: show(paths.claudeSettings), agyHooks: show(paths.agyHooks), codexHooks: show(paths.codexHooks) };
 
   /** Another status line wrote the quota in the last day; one the office's own status line wrote never counts. */
   function quotaFresh(): boolean {
@@ -162,6 +176,9 @@ export function createSetupService({ paths, target, env = process.env, exists = 
       claudeDir: isDir(dirname(paths.claudeSettings)),
       agyHooks: readSafe(paths.agyHooks),
       agyDir: isDir(dirname(dirname(paths.agyHooks))),
+      codexHooks: readSafe(paths.codexHooks),
+      codexDir: isDir(dirname(paths.codexHooks)),
+      codexShim: { path: paths.codexShim, text: readSafe(paths.codexShim) },
       quotaSeen: quotaFresh() || loadSetupFile().quotaSeen === true,
       target: { ...install, shell: shellOf(claudeSettings) },
     };
@@ -219,16 +236,57 @@ export function createSetupService({ paths, target, env = process.env, exists = 
     return { error: SETUP_TEXT.conflict(shown[id]) };
   }
 
-  function run(plan: (input: SetupInput) => SetupWrites, unread: 'error' | 'skip'): SetupResult {
+  /**
+   * Writes or deletes Codex's shim as `plan` has it, from a fresh read. Returns the error, or null when it is done or
+   * there was nothing to do.
+   */
+  function writeShim(install: SetupTarget, plan: (input: SetupInput) => SetupWrites): string | null {
+    const text = plan(read(install)).codexShim;
+    if (text === undefined) return null;
+    try {
+      if (text === null) rmSync(paths.codexShim, { force: true });
+      else writeTextAtomic(paths.codexShim, text);
+      return null;
+    } catch (error) {
+      return text === null ? SETUP_TEXT.shimNotRemoved(codeOf(error)) : SETUP_TEXT.shimFailed(codeOf(error));
+    }
+  }
+
+  /**
+   * A remove deletes the shim only once no hook can run it: the write to Codex's hooks.json went through (or had
+   * nothing to do), and a fresh read of it holds no office hook. Otherwise the shim stays, and the error says why.
+   */
+  function removeShim(install: SetupTarget, codexFailed: boolean): string | null {
+    const input = read(install);
+    if (typeof input.codexShim.text !== 'string') return null;
+    const holds = codexHooksHold(input.codexHooks);
+    if (holds === 'unknown') return SETUP_TEXT.shimKeptUnknown(shown.codexHooks);
+    if (holds === 'office' || codexFailed) return SETUP_TEXT.shimKept(shown.codexHooks);
+    return writeShim(install, () => ({ codexShim: null }));
+  }
+
+  function run(plan: (input: SetupInput) => SetupWrites, unread: 'error' | 'skip', op: 'install' | 'remove'): SetupResult {
     if (target === null) return { data: get(), changed: [], backups: [], errors: [SETUP_TEXT.unavailable] };
     const before = inspect(false).items;
     const backups: string[] = [];
     const errors: string[] = [];
+    // An install writes the shim before Codex's hooks.json, and skips that file when it could not: no hook may run a
+    // missing shim. A remove takes the hooks out first, then the shim.
+    const shimError = op === 'install' ? writeShim(target, plan) : null;
+    if (shimError !== null) errors.push(shimError);
+    let codexFailed = false;
     for (const id of Object.keys(files) as SetupFileId[]) {
+      if (id === 'codexHooks' && shimError !== null) continue;
       const done = write(target, id, plan, unread);
       if (done === null) continue;
-      if ('error' in done) errors.push(done.error);
-      else if (done.backup !== null) backups.push(done.backup);
+      if ('error' in done) {
+        errors.push(done.error);
+        if (id === 'codexHooks') codexFailed = true;
+      } else if (done.backup !== null) backups.push(done.backup);
+    }
+    if (op === 'remove') {
+      const removeError = removeShim(target, codexFailed);
+      if (removeError !== null) errors.push(removeError);
     }
     const data = inspect(false);
     const changed = data.items.filter((item) => before.find((b) => b.id === item.id)?.status !== item.status).map((item) => item.id);
@@ -239,9 +297,9 @@ export function createSetupService({ paths, target, env = process.env, exists = 
     get,
     install(ids) {
       const chosen = Array.isArray(ids) ? SETUP_ITEMS.filter((id) => ids.includes(id)) : [];
-      return run((input) => planInstall(input, chosen), 'skip');
+      return run((input) => planInstall(input, chosen), 'skip', 'install');
     },
-    remove: () => run(planRemove, 'error'),
+    remove: () => run(planRemove, 'error', 'remove'),
     dismiss() {
       if (target === null) return;
       saveSetupFile({ dismissed: setupSignature(get().items) });

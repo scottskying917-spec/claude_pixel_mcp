@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CODEX_LOGIN_FIRST, buildModelRows, type CurrentModel } from '../shared/model-switch.ts';
 import type { AgyModelEntry, ClaudeLaunch, CodexLaunch, ControllerId, ConversationMenuData, ModelSwitchMenuData, ModelSwitchResult, SwitchLaunchChoice } from '../shared/types.ts';
+import { dismiss } from './click-outside.ts';
 import { MENU_VISIBLE_ROWS, ModelSwitchMenu, menuKeyAction, menuLines, opensMenu, rowWindow, type KeyInput, type MenuApi, type MenuState } from './model-switch-menu.ts';
 
 const key = (k: string, extra: Partial<KeyInput> = {}): KeyInput => ({ key: k, code: '', repeat: false, ctrlKey: false, altKey: false, metaKey: false, ...extra });
@@ -11,7 +12,7 @@ const AGY: AgyModelEntry[] = [
   { id: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)' },
 ];
 const ON_AGY_OPUS: CurrentModel = { controller: 'agy:claude-opus-5-5-high', claude: null, codex: null };
-/** Main's answer from real rows: 0-3 Claude Code's Opus, Sonnet, Haiku and Fable, 4 agy Opus (Low, High; current), 5 an Orchestrator; 6 is 「新增模型」, 7 「一鍵設定」, 8 「使用說明」. */
+/** Main's answer from real rows: 0-3 Claude Code's Opus, Sonnet, Haiku and Fable, 4 agy Opus (Low, High; current), 5 an Orchestrator. */
 const menuData = (agy: AgyModelEntry[] = AGY, current: CurrentModel = ON_AGY_OPUS, over: Partial<ModelSwitchMenuData> = {}): ModelSwitchMenuData => ({
   rows: buildModelRows(agy, current),
   projectName: 'demo project',
@@ -19,13 +20,11 @@ const menuData = (agy: AgyModelEntry[] = AGY, current: CurrentModel = ON_AGY_OPU
   warning: null,
   preferAgyOpus: false,
   rescanned: false,
-  codexChecking: false,
   ...over,
 });
 const DATA = menuData();
-const ACCOUNTS = DATA.rows.length;
-const SETUP = ACCOUNTS + 1;
-const HELP = SETUP + 1;
+/** The same list as main detects it again (12/10 第 9 點). */
+const fresh = (data: ModelSwitchMenuData = DATA): ModelSwitchMenuData => ({ ...data, rescanned: true });
 const MODEL_KEYS = ['claude:opus', 'claude:sonnet', 'claude:haiku', 'claude:fable', 'agy:claude-opus-5-5', 'agy:gemini-pro-orchestrator'];
 
 const ID = 'a0000000-0000-4000-8000-000000000004';
@@ -63,17 +62,13 @@ const flush = () => new Promise<void>((done) => setTimeout(done, 0));
 
 /** A menu over a fake IPC that records every list and switch it is asked for. */
 function setup() {
-  const lists: ReturnType<typeof deferred<ModelSwitchMenuData>>[] = [];
+  const lists: (ReturnType<typeof deferred<ModelSwitchMenuData>> & { refresh: boolean })[] = [];
   const conversations: { controller: ControllerId; reply: ReturnType<typeof deferred<ConversationMenuData>> }[] = [];
   const switches: { controller: ControllerId; choice: SwitchLaunchChoice | undefined; claude: ClaudeLaunch | undefined; codex?: CodexLaunch; reply: ReturnType<typeof deferred<ModelSwitchResult>> }[] = [];
-  const refreshes: (boolean | undefined)[] = [];
-  const waits: (boolean | undefined)[] = [];
   const api: MenuApi = {
     listModelOptions: (options) => {
       const d = deferred<ModelSwitchMenuData>();
-      lists.push(d);
-      refreshes.push(options?.refresh);
-      waits.push(options?.waitCodex);
+      lists.push({ ...d, refresh: options?.refresh === true });
       return d.promise;
     },
     listConversations: (controller) => {
@@ -94,13 +89,14 @@ function setup() {
   const menu = new ModelSwitchMenu(api, (state) => shown.push(state), () => helps.push(shown.length), () => setups.push(shown.length), () => accounts.push(shown.length));
   const press = (k: string, extra?: Partial<KeyInput>) => menu.handleKey(key(k, extra));
   const dump = () => menu.dump();
-  return { menu, lists, refreshes, waits, conversations, switches, shown, helps, setups, accounts, press, dump };
+  const lines = () => menuLines(shown.at(-1)!);
+  return { menu, lists, conversations, switches, shown, helps, setups, accounts, press, dump, lines };
 }
 
-/** Opens the menu and lets the list arrive. */
+/** Opens the model step directly, as the terminal does, and lets main's last list arrive; the new one still runs. */
 async function opened(data = DATA) {
   const t = setup();
-  t.menu.open();
+  t.menu.openModels();
   t.lists[0].resolve(data);
   await flush();
   return t;
@@ -111,7 +107,7 @@ const times = (t: { press: (k: string) => void }, k: string, n: number) => {
   for (let i = 0; i < n; i++) t.press(k);
 };
 
-/** Opens the menu, picks the current row with Enter, and lets its conversations arrive. */
+/** Opens the model step, picks the current row with Enter, and lets its conversations arrive. */
 async function atConversations(rows = AGY_ROWS, data = DATA) {
   const t = await opened(data);
   t.press('Enter');
@@ -165,19 +161,160 @@ describe('menuKeyAction (the menu is open)', () => {
   });
 });
 
-describe('ModelSwitchMenu: the model step', () => {
+describe('ModelSwitchMenu: the home step (12/10 第 9 點)', () => {
   it('is closed and reports no menu until it is first opened', () => {
     const { menu, dump } = setup();
     expect(menu.isOpen).toBe(false);
     expect(dump()).toBeNull();
   });
 
-  it('asks for the list on every open and starts the cursor on the current model at its current effort', async () => {
+  it('M opens the home step on 「切換模型」 and asks main for nothing yet', () => {
+    const t = setup();
+    t.menu.open();
+    expect(t.menu.isOpen).toBe(true);
+    expect(t.dump()).toEqual({
+      open: true,
+      step: 'home',
+      homeItem: 'model',
+      detect: null,
+      selectedIndex: 0,
+      models: [],
+      selectedModel: null,
+      selectedEffort: null,
+      selectedController: null,
+      selectedClaude: null,
+      rows: [],
+      selectedRow: null,
+      busy: false,
+      error: null,
+    });
+    expect(t.lines()).toEqual([
+      { role: 'title', text: '選單' },
+      { role: 'about', text: '選一項，Enter 進入' },
+      { role: 'selected', text: '▶ 切換模型' },
+      { role: 'option', text: '  新增模型（登入 Claude、Gemini、ChatGPT、Grok）' },
+      { role: 'option', text: '  一鍵設定' },
+      { role: 'option', text: '  使用說明' },
+      { role: 'hint', text: '↑↓ 選擇 · Enter 進入 · Esc 關閉' },
+    ]);
+    expect(t.lists).toEqual([]);
+  });
+
+  it('↑↓ moves through the four items with wrap-around; ←→ does nothing', () => {
+    const t = setup();
+    t.menu.open();
+    const items = () => t.dump()?.homeItem;
+    t.press('ArrowDown');
+    expect(items()).toBe('accounts');
+    t.press('ArrowDown');
+    expect(items()).toBe('setup');
+    t.press('ArrowDown');
+    expect(items()).toBe('help');
+    t.press('ArrowDown');
+    expect(items()).toBe('model');
+    t.press('ArrowUp');
+    expect(items()).toBe('help');
+    const shown = t.shown.length;
+    t.press('ArrowLeft');
+    t.press('ArrowRight');
+    expect(t.shown).toHaveLength(shown);
+  });
+
+  it('Escape or M closes it', () => {
+    for (const k of ['Escape', 'm']) {
+      const t = setup();
+      t.menu.open();
+      t.press(k);
+      expect(t.menu.isOpen).toBe(false);
+      expect(t.dump()).toMatchObject({ open: false, step: 'model', homeItem: null });
+    }
+  });
+
+  it('Enter on 「新增模型」, 「一鍵設定」 or 「使用說明」 closes the menu, then hands over to its window once; no list is asked for', () => {
+    for (const [down, handed] of [
+      [1, 'accounts'],
+      [2, 'setups'],
+      [3, 'helps'],
+    ] as const) {
+      const t = setup();
+      t.menu.open();
+      times(t, 'ArrowDown', down);
+      t.press('Enter');
+      expect(t.menu.isOpen).toBe(false);
+      // Handed over after the closed menu was shown, so the window opens with no other window open.
+      expect(t.shown.at(-1)).toEqual({ kind: 'closed' });
+      expect({ accounts: t.accounts, setups: t.setups, helps: t.helps }).toEqual({ accounts: [], setups: [], helps: [], [handed]: [t.shown.length] });
+      expect(t.lists).toEqual([]);
+    }
+  });
+
+  it('only Enter hands over: not Escape or M on an item', () => {
+    const t = setup();
+    for (const k of ['Escape', 'm']) {
+      t.menu.open();
+      times(t, 'ArrowDown', 3);
+      t.press(k);
+    }
+    expect([t.accounts, t.setups, t.helps]).toEqual([[], [], []]);
+  });
+
+  it('Enter on 「切換模型」 enters the model step, which asks main for its last list and for a new one', () => {
+    const t = setup();
+    t.menu.open();
+    t.press('Enter');
+    expect(t.lists.map((l) => l.refresh)).toEqual([false, true]);
+    expect(t.dump()).toMatchObject({ open: true, step: 'model', homeItem: null, detect: 'running', models: [] });
+    expect(t.lines()).toContainEqual({ role: 'info', text: '偵測模型中…' });
+  });
+
+  it('Escape on the model step goes back home, on 「切換模型」; M closes the whole menu', async () => {
+    const t = setup();
+    t.menu.open();
+    t.press('Enter');
+    t.press('Escape');
+    expect(t.dump()).toMatchObject({ open: true, step: 'home', homeItem: 'model' });
+    // Back home while the lists load: their late answers are dropped.
+    t.lists[0].resolve(DATA);
+    t.lists[1].resolve(fresh());
+    await flush();
+    expect(t.dump()).toMatchObject({ step: 'home', models: [] });
+    t.press('Enter');
+    t.lists[2].resolve(DATA);
+    await flush();
+    expect(t.lines().at(-1)).toEqual({ role: 'hint', text: '↑↓ 選擇 · ←→ 強度 · Enter 下一步 · Esc 返回' });
+    t.press('m');
+    expect(t.menu.isOpen).toBe(false);
+  });
+
+  it('Escape from the conversation step goes back to the models, then home', async () => {
+    const t = setup();
+    t.menu.open();
+    t.press('Enter');
+    t.lists[0].resolve(DATA);
+    await flush();
+    t.press('Enter');
+    t.conversations[0].reply.resolve(AGY_ROWS);
+    await flush();
+    expect(t.dump()?.step).toBe('conversation');
+    t.press('Escape');
+    expect(t.dump()?.step).toBe('model');
+    t.press('Escape');
+    expect(t.dump()).toMatchObject({ step: 'home', homeItem: 'model' });
+    t.press('Escape');
+    expect(t.menu.isOpen).toBe(false);
+  });
+});
+
+describe('ModelSwitchMenu: the model step', () => {
+  it('opened directly, it asks for both lists and starts the cursor on the current model at its current effort', async () => {
     const t = await opened();
+    expect(t.lists.map((l) => l.refresh)).toEqual([false, true]);
     expect(t.menu.isOpen).toBe(true);
     expect(t.dump()).toEqual({
       open: true,
       step: 'model',
+      homeItem: null,
+      detect: 'running',
       selectedIndex: 4,
       models: [
         { key: 'claude:opus', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
@@ -191,75 +328,62 @@ describe('ModelSwitchMenu: the model step', () => {
       selectedEffort: 'high',
       selectedController: 'agy:claude-opus-5-5-high',
       selectedClaude: null,
-      rescanned: false,
       rows: [],
       selectedRow: null,
       busy: false,
       error: null,
-      accountsSelected: false,
-      setupSelected: false,
-      helpSelected: false,
     });
-    t.press('Escape');
-    t.menu.open();
-    expect(t.lists).toHaveLength(2);
   });
 
-  it('asks main to rescan agy only when opened with refresh, and says so while it waits (D7)', async () => {
-    const t = setup();
-    t.menu.open();
-    expect(menuLines(t.shown.at(-1)!)).toContainEqual({ role: 'info', text: '讀取模型清單…' });
+  it('opened directly, Escape closes it rather than going home, and says so', async () => {
+    const t = await opened();
+    expect(t.lines().at(-1)).toEqual({ role: 'hint', text: '↑↓ 選擇 · ←→ 強度 · Enter 下一步 · Esc 關閉' });
     t.press('Escape');
-    t.menu.open({ refresh: true });
-    expect(menuLines(t.shown.at(-1)!)).toContainEqual({ role: 'info', text: '重新掃描模型…' });
-    expect(t.refreshes).toEqual([false, true]);
-    t.lists[1].resolve({ ...DATA, rescanned: true });
-    await flush();
-    expect(t.dump()).toMatchObject({ open: true, rescanned: true });
+    expect(t.menu.isOpen).toBe(false);
   });
 
-  it('is open, and swallows keys, while the list loads', () => {
+  it('is open, and swallows keys, while no list has come', () => {
     const t = setup();
-    t.menu.open();
+    t.menu.openModels();
     t.press('ArrowLeft');
+    t.press('Enter');
     expect(t.menu.isOpen).toBe(true);
-    expect(t.dump()).toMatchObject({ open: true, step: 'model', models: [], selectedModel: null, selectedController: null, busy: false });
+    expect(t.conversations).toEqual([]);
+    expect(t.dump()).toMatchObject({ open: true, step: 'model', detect: 'running', models: [], selectedModel: null, selectedController: null, busy: false });
   });
 
-  it('moves the cursor with wrap-around, through 「新增模型」, 「一鍵設定」 and 「使用說明」 below the models, and Escape closes it', async () => {
+  it('moves the cursor over the models alone, with wrap-around, and Escape closes it', async () => {
     const t = await opened();
     t.press('ArrowDown');
     expect(t.dump()).toMatchObject({ selectedIndex: 5, selectedModel: 'agy:gemini-pro-orchestrator', selectedEffort: null, selectedController: 'agy:gemini-pro-orchestrator' });
     t.press('ArrowDown');
-    expect(t.dump()).toMatchObject({ selectedIndex: ACCOUNTS, selectedModel: null, selectedController: null, accountsSelected: true, setupSelected: false, helpSelected: false });
-    t.press('ArrowDown');
-    expect(t.dump()).toMatchObject({ selectedIndex: SETUP, selectedModel: null, selectedController: null, selectedClaude: null, setupSelected: true, helpSelected: false });
-    t.press('ArrowDown');
-    expect(t.dump()).toMatchObject({ selectedIndex: HELP, selectedModel: null, selectedController: null, selectedClaude: null, setupSelected: false, helpSelected: true });
-    t.press('ArrowDown');
-    expect(t.dump()).toMatchObject({ selectedIndex: 0, selectedModel: 'claude:opus', selectedEffort: 'medium', selectedController: 'claude', selectedClaude: { model: 'opus', effort: 'medium' }, helpSelected: false });
-    times(t, 'ArrowUp', 4);
-    expect(t.dump()).toMatchObject({ selectedIndex: 5, accountsSelected: false, setupSelected: false, helpSelected: false });
+    expect(t.dump()).toMatchObject({ selectedIndex: 0, selectedModel: 'claude:opus', selectedEffort: 'medium', selectedController: 'claude', selectedClaude: { model: 'opus', effort: 'medium' } });
+    t.press('ArrowUp');
+    expect(t.dump()).toMatchObject({ selectedIndex: 5 });
     t.press('Escape');
     expect(t.menu.isOpen).toBe(false);
     expect(t.dump()).toMatchObject({ open: false, busy: false, error: null });
   });
 
-  it('a list that arrives after the menu closed is dropped', async () => {
+  it('lists that arrive after the menu closed are dropped', async () => {
     const t = setup();
-    t.menu.open();
+    t.menu.openModels();
     t.press('Escape');
     t.lists[0].resolve(DATA);
+    t.lists[1].resolve(fresh());
     await flush();
     expect(t.menu.isOpen).toBe(false);
   });
 
-  it('a list that cannot be read shows an error and still closes with Escape', async () => {
+  it('when both lists fail it shows an error and still closes with Escape', async () => {
     const t = setup();
-    t.menu.open();
+    t.menu.openModels();
     t.lists[0].reject(new Error('ipc down'));
     await flush();
-    expect(t.dump()).toMatchObject({ open: true, models: [], error: expect.any(String) });
+    expect(t.dump()).toMatchObject({ open: true, models: [], detect: 'running', error: null });
+    t.lists[1].reject(new Error('ipc down'));
+    await flush();
+    expect(t.dump()).toMatchObject({ open: true, models: [], detect: 'failed', error: expect.stringContaining('ipc down') });
     t.press('Enter');
     t.press('ArrowRight');
     expect(t.conversations).toHaveLength(0);
@@ -276,65 +400,155 @@ describe('ModelSwitchMenu: the model step', () => {
     expect(t.dump()).toMatchObject({ open: true, step: 'conversation', selectedController: 'claude', rows: [], selectedRow: null, busy: false });
   });
 
-  it('Enter on 「新增模型」 closes the menu, then hands over to the accounts window once (第 4 點); it lists no conversation', async () => {
-    const t = await opened();
-    times(t, 'ArrowDown', 2);
-    t.press('Enter');
-    expect(t.menu.isOpen).toBe(false);
-    expect(t.accounts).toEqual([t.shown.length]);
-    expect(t.setups).toEqual([]);
-    expect(t.helps).toEqual([]);
-    expect(t.conversations).toEqual([]);
-    expect(t.dump()).toMatchObject({ open: false, accountsSelected: false });
-  });
-
-  it('Enter on 「一鍵設定」 closes the menu, then hands over to the setup window once; it lists no conversation', async () => {
-    const t = await opened();
-    times(t, 'ArrowDown', 3);
-    t.press('Enter');
-    expect(t.menu.isOpen).toBe(false);
-    expect(t.setups).toEqual([t.shown.length]);
-    expect(t.helps).toEqual([]);
-    expect(t.conversations).toEqual([]);
-    expect(t.dump()).toMatchObject({ open: false, setupSelected: false });
-  });
-
-  it('Enter on 「使用說明」 closes the menu, then hands over to the manual once; it lists no conversation', async () => {
-    const t = await opened();
-    times(t, 'ArrowDown', 4);
-    expect(t.helps).toEqual([]);
-    t.press('Enter');
-    expect(t.menu.isOpen).toBe(false);
-    // Handed over after the closed menu was shown, so the cabinet opens with no other window open.
-    expect(t.helps).toEqual([t.shown.length]);
-    expect(t.setups).toEqual([]);
-    expect(t.shown.at(-1)).toEqual({ kind: 'closed' });
-    expect(t.conversations).toEqual([]);
-    expect(t.switches).toEqual([]);
-    expect(t.dump()).toMatchObject({ open: false, helpSelected: false });
-  });
-
-  it('only Enter on 「一鍵設定」 or 「使用說明」 hands over: not Escape or M on them, nor Enter on a model', async () => {
-    const t = await opened();
-    t.press('Enter');
-    t.press('Escape');
-    times(t, 'ArrowDown', 4);
-    t.press('Escape');
-    t.menu.open();
-    t.lists[1].resolve(DATA);
-    await flush();
-    times(t, 'ArrowDown', 3);
-    t.press('m');
-    expect(t.menu.isOpen).toBe(false);
-    expect(t.helps).toEqual([]);
-    expect(t.setups).toEqual([]);
-    expect(t.accounts).toEqual([]);
-  });
-
   it('hands every change to its view', async () => {
     const t = await opened();
     t.press('ArrowDown');
     expect(t.shown.map((s) => s.kind)).toEqual(['loading', 'ready', 'ready']);
+  });
+});
+
+describe('ModelSwitchMenu: detecting again on the model step (12/10 第 9 點)', () => {
+  const NEW_MODEL: AgyModelEntry = { id: 'gemini-5-flash-high', name: 'Gemini 5 Flash (High)' };
+  const withNew = fresh(menuData([...AGY.slice(0, 2), NEW_MODEL, ...AGY.slice(2)]));
+
+  it('shows main\'s last list at once, saying it detects, then the new one in place, saying so', async () => {
+    const t = await opened();
+    expect(t.lines()).toContainEqual({ role: 'info', text: '專案 demo project · 偵測模型中…' });
+    t.lists[1].resolve(withNew);
+    await flush();
+    expect(t.dump()).toMatchObject({ detect: 'done', selectedModel: 'agy:claude-opus-5-5', selectedEffort: 'high' });
+    expect(t.dump()?.models.map((m) => m.key)).toEqual(['claude:opus', 'claude:sonnet', 'claude:haiku', 'claude:fable', 'agy:claude-opus-5-5', 'agy:gemini-5-flash', 'agy:gemini-pro-orchestrator']);
+    expect(t.lines()).toContainEqual({ role: 'info', text: '專案 demo project · 已更新' });
+    expect(t.lines()).toContainEqual({ role: 'option', text: expect.stringContaining('agy · Gemini 5 Flash') });
+  });
+
+  it('keeps the cursor on its row and every row\'s effort; a new row starts on main\'s effort, a row gone is gone', async () => {
+    const t = await opened();
+    times(t, 'ArrowUp', 3);
+    t.press('ArrowRight');
+    t.press('ArrowDown');
+    t.press('ArrowRight');
+    expect(t.dump()).toMatchObject({ selectedModel: 'claude:haiku', selectedEffort: 'high' });
+    // Sonnet's row is gone from Claude Code's (as if), and Flash is new.
+    const data = { ...withNew, rows: withNew.rows.filter((r) => r.key !== 'claude:sonnet') };
+    t.lists[1].resolve(data);
+    await flush();
+    expect(t.dump()).toMatchObject({ selectedIndex: 1, selectedModel: 'claude:haiku', selectedEffort: 'high', detect: 'done' });
+    t.press('ArrowUp');
+    expect(t.dump()).toMatchObject({ selectedModel: 'claude:opus', selectedEffort: 'medium' });
+    times(t, 'ArrowDown', 4);
+    expect(t.dump()).toMatchObject({ selectedModel: 'agy:gemini-5-flash', selectedEffort: 'high' });
+  });
+
+  it('a new list during the conversation step keeps the picked effort and the conversations, and shows on Escape (審查 F3)', async () => {
+    const t = await opened();
+    t.press('ArrowLeft');
+    t.press('Enter');
+    t.conversations[0].reply.resolve(AGY_ROWS);
+    await flush();
+    // Opus is listed with only High now: the conversation step still opens at the effort picked.
+    const onlyHigh = { ...withNew, rows: withNew.rows.map((r) => (r.key === 'agy:claude-opus-5-5' ? { ...r, efforts: r.efforts.filter((e) => e.effort === 'high'), start: 0 } : r)) };
+    t.lists[1].resolve(onlyHigh);
+    await flush();
+    expect(t.dump()).toMatchObject({ step: 'conversation', detect: 'done', selectedController: 'agy:claude-opus-5-5-low' });
+    expect(t.dump()?.models).toHaveLength(6);
+    t.press('Escape');
+    expect(t.dump()).toMatchObject({ step: 'model', detect: 'done', selectedModel: 'agy:claude-opus-5-5', selectedEffort: 'high' });
+    expect(t.dump()?.models).toHaveLength(7);
+  });
+
+  it('a cursor whose row is gone stays at its place on the list', async () => {
+    const t = await opened();
+    t.lists[1].resolve(fresh(menuData([AGY[2]])));
+    await flush();
+    expect(t.dump()).toMatchObject({ selectedIndex: 4, selectedModel: 'agy:gemini-pro-orchestrator', detect: 'done' });
+  });
+
+  it('a new list that fails keeps the last one on screen and says so', async () => {
+    const t = await opened();
+    t.press('ArrowLeft');
+    t.lists[1].reject(new Error('agy hung'));
+    await flush();
+    expect(t.dump()).toMatchObject({ detect: 'failed', selectedEffort: 'low', error: null });
+    expect(t.dump()?.models.map((m) => m.key)).toEqual(MODEL_KEYS);
+    expect(t.lines()).toContainEqual({ role: 'info', text: '專案 demo project · 偵測失敗，先用上次的清單' });
+  });
+
+  it('the new list first: main\'s last one, coming after, is dropped', async () => {
+    const t = setup();
+    t.menu.openModels();
+    t.lists[1].resolve(withNew);
+    await flush();
+    t.lists[0].resolve(DATA);
+    await flush();
+    expect(t.dump()).toMatchObject({ detect: 'done' });
+    expect(t.dump()?.models).toHaveLength(7);
+  });
+
+  it('the new list failing first, main\'s last one still shows, marked failed', async () => {
+    const t = setup();
+    t.menu.openModels();
+    t.lists[1].reject(new Error('agy hung'));
+    await flush();
+    t.lists[0].resolve(DATA);
+    await flush();
+    expect(t.dump()).toMatchObject({ detect: 'failed', models: expect.arrayContaining([expect.objectContaining({ key: 'claude:opus' })]), error: null });
+  });
+
+  it('says nothing of the detection when the new list carries main\'s own warning', async () => {
+    const t = await opened();
+    t.lists[1].resolve(fresh({ ...DATA, warning: 'agy models failed; showing the last list', modelsSource: 'cache' }));
+    await flush();
+    expect(t.lines()).toContainEqual({ role: 'info', text: '專案 demo project' });
+    expect(t.lines()).toContainEqual({ role: 'warning', text: 'agy models failed; showing the last list' });
+  });
+
+  it('lands on the conversation step too, which keeps its picked model; Escape back shows the new list', async () => {
+    const t = await atConversations();
+    t.lists[1].resolve(withNew);
+    await flush();
+    expect(t.dump()).toMatchObject({ step: 'conversation', selectedController: 'agy:claude-opus-5-5-high', detect: 'done' });
+    t.press('Escape');
+    expect(t.dump()).toMatchObject({ step: 'model', selectedModel: 'agy:claude-opus-5-5' });
+    expect(t.dump()?.models).toHaveLength(7);
+  });
+
+  it('the conversation step of a model the new list dropped keeps its list: the pick stands, main checks it again', async () => {
+    const t = await atConversations();
+    t.lists[1].resolve(fresh(menuData([AGY[2]])));
+    await flush();
+    expect(t.dump()).toMatchObject({ step: 'conversation', selectedController: 'agy:claude-opus-5-5-high', detect: 'done' });
+    t.press('Enter');
+    expect(t.switches.map((s) => s.controller)).toEqual(['agy:claude-opus-5-5-high']);
+  });
+
+  it('every entry detects again: one from home after another asks main twice more, and a late answer to the first is dropped', async () => {
+    const t = setup();
+    t.menu.open();
+    t.press('Enter');
+    t.lists[0].resolve(DATA);
+    await flush();
+    t.press('Escape');
+    t.press('Enter');
+    expect(t.lists.map((l) => l.refresh)).toEqual([false, true, false, true]);
+    t.lists[1].resolve(withNew);
+    await flush();
+    expect(t.dump()).toMatchObject({ detect: 'running', models: [] });
+    t.lists[2].resolve(DATA);
+    t.lists[3].resolve(withNew);
+    await flush();
+    expect(t.dump()).toMatchObject({ detect: 'done' });
+    expect(t.dump()?.models).toHaveLength(7);
+  });
+
+  it('every open starts each row afresh from main\'s start', async () => {
+    const t = await opened();
+    t.press('ArrowLeft');
+    t.press('Escape');
+    t.menu.openModels();
+    t.lists[2].resolve(DATA);
+    await flush();
+    expect(t.dump()).toMatchObject({ selectedModel: 'agy:claude-opus-5-5', selectedEffort: 'high' });
   });
 });
 
@@ -369,17 +583,14 @@ describe('ModelSwitchMenu: the effort (12/9 第 2 點)', () => {
     expect(t.dump()).toMatchObject({ selectedModel: 'agy:claude-opus-5-5', selectedEffort: 'low' });
   });
 
-  it('←→ does nothing on a model without efforts or on 「新增模型」', async () => {
+  it('←→ does nothing on a model without efforts', async () => {
     const t = await opened();
     t.press('ArrowDown');
     const shown = t.shown.length;
     t.press('ArrowRight');
     t.press('ArrowLeft');
-    t.press('ArrowDown');
-    t.press('ArrowRight');
-    t.press('ArrowLeft');
-    expect(t.shown).toHaveLength(shown + 1);
-    expect(t.dump()).toMatchObject({ accountsSelected: true });
+    expect(t.shown).toHaveLength(shown);
+    expect(t.dump()).toMatchObject({ selectedModel: 'agy:gemini-pro-orchestrator', selectedEffort: null });
   });
 
   it('Claude Code starts with the row\'s model and effort; agy with the effort\'s own model id', async () => {
@@ -417,15 +628,6 @@ describe('ModelSwitchMenu: the effort (12/9 第 2 點)', () => {
     expect(t.dump()).toMatchObject({ step: 'model', selectedModel: 'agy:claude-opus-5-5', selectedEffort: 'low' });
   });
 
-  it('every open starts each row afresh from main\'s start', async () => {
-    const t = await opened();
-    t.press('ArrowLeft');
-    t.press('Escape');
-    t.menu.open();
-    t.lists[1].resolve(DATA);
-    await flush();
-    expect(t.dump()).toMatchObject({ selectedModel: 'agy:claude-opus-5-5', selectedEffort: 'high' });
-  });
 });
 
 describe('ModelSwitchMenu: the conversation step (12/8)', () => {
@@ -543,27 +745,26 @@ describe('ModelSwitchMenu: the conversation step (12/8)', () => {
 
 describe('menuLines', () => {
   const efforts = DATA.rows.map((r) => r.start);
-  const ready = (over: Partial<Extract<MenuState, { kind: 'ready' }>> = {}): MenuState => ({ kind: 'ready', data: DATA, index: 0, efforts, error: null, ...over });
-  const step2 = (over: Partial<Extract<MenuState, { kind: 'conversations' }>> = {}): MenuState => ({ kind: 'conversations', data: DATA, index: 4, efforts, conv: AGY_ROWS, row: 0, error: null, ...over });
+  const entry = { scan: 1, viaHome: false, detect: 'done' } as const;
+  const ready = (over: Partial<Extract<MenuState, { kind: 'ready' }>> = {}): MenuState => ({ kind: 'ready', ...entry, data: DATA, index: 0, efforts, error: null, ...over });
+  const step2 = (over: Partial<Extract<MenuState, { kind: 'conversations' }>> = {}): MenuState => ({ kind: 'conversations', ...entry, data: DATA, index: 4, efforts, conv: AGY_ROWS, row: 0, error: null, ...over });
   /** Every name padded to the longest, 「agy · Orchestrator (Carbon)」, so the efforts line up in the monospaced font. */
   const name = (label: string) => label.padEnd('agy · Orchestrator (Carbon)'.length);
 
-  it('shows the folder name, one row per model with its effort, ◀ ▶ where the cursor\'s can move, the current one marked, and the keys', () => {
+  it('shows the folder name and the detection, one row per model with its effort, ◀ ▶ where the cursor\'s can move, the current one marked, and the keys', () => {
     expect(menuLines(ready())).toEqual([
       { role: 'title', text: '切換主控' },
       { role: 'about', text: '選一個模型，開新的終端機接手目前的工作' },
-      { role: 'info', text: '專案 demo project' },
+      { role: 'info', text: '專案 demo project · 已更新' },
       { role: 'selected', text: `▶ ${name('Claude Code · Opus')}  ◀ Medium ▶` },
       { role: 'option', text: `  ${name('Claude Code · Sonnet')}    Medium` },
       { role: 'option', text: `  ${name('Claude Code · Haiku')}    Medium` },
       { role: 'option', text: `  ${name('Claude Code · Fable')}    Medium` },
       { role: 'option', text: `  ${name('agy · Claude Opus 5.5')}    High    （目前）` },
       { role: 'option', text: '  agy · Orchestrator (Carbon)' },
-      { role: 'option', text: '  新增模型（登入 Claude、Gemini、ChatGPT、Grok）' },
-      { role: 'option', text: '  一鍵設定' },
-      { role: 'option', text: '  使用說明' },
       { role: 'hint', text: '↑↓ 選擇 · ←→ 強度 · Enter 下一步 · Esc 關閉' },
     ]);
+    expect(menuLines(ready({ viaHome: true })).at(-1)).toEqual({ role: 'hint', text: '↑↓ 選擇 · ←→ 強度 · Enter 下一步 · Esc 返回' });
   });
 
   it('shows no arrow toward an end the effort has reached', () => {
@@ -574,34 +775,20 @@ describe('menuLines', () => {
     expect(at(5, 0)).toBe('▶ agy · Orchestrator (Carbon)');
   });
 
-  it('marks 「使用說明」, 「一鍵設定」 or 「新增模型」 under the cursor and says Enter opens it', () => {
-    const lines = menuLines(ready({ index: HELP }));
-    expect(lines.slice(-2)).toEqual([
-      { role: 'selected', text: '▶ 使用說明' },
-      { role: 'hint', text: '↑↓ 選擇 · Enter 打開使用說明 · Esc 關閉' },
-    ]);
-    expect(lines.filter((l) => l.role === 'selected')).toHaveLength(1);
-    expect(menuLines(ready({ index: SETUP })).slice(-3)).toEqual([
-      { role: 'selected', text: '▶ 一鍵設定' },
-      { role: 'option', text: '  使用說明' },
-      { role: 'hint', text: '↑↓ 選擇 · Enter 打開一鍵設定 · Esc 關閉' },
-    ]);
-    expect(menuLines(ready({ index: ACCOUNTS })).slice(-4)).toEqual([
-      { role: 'selected', text: '▶ 新增模型（登入 Claude、Gemini、ChatGPT、Grok）' },
-      { role: 'option', text: '  一鍵設定' },
-      { role: 'option', text: '  使用說明' },
-      { role: 'hint', text: '↑↓ 選擇 · Enter 打開模型帳號 · Esc 關閉' },
-    ]);
-  });
-
-  it('says what the menu is for under the title in every state', () => {
-    const states: MenuState[] = [ready(), step2(), { kind: 'loading', request: 1, refresh: false }, { kind: 'failed', error: 'x' }, { kind: 'busy', data: DATA, index: 4, efforts, conv: AGY_ROWS, row: 1 }];
+  it('says what the menu is for under the title on every model and conversation state', () => {
+    const states: MenuState[] = [
+      ready(),
+      step2(),
+      { kind: 'loading', scan: 1, viaHome: true, failed: null },
+      { kind: 'failed', scan: 1, viaHome: false, error: 'x' },
+      { kind: 'busy', ...entry, data: DATA, index: 4, efforts, conv: AGY_ROWS, row: 1 },
+    ];
     for (const state of states) expect(menuLines(state).slice(0, 2)).toEqual([{ role: 'title', text: '切換主控' }, { role: 'about', text: '選一個模型，開新的終端機接手目前的工作' }]);
   });
 
   it('says when no project is bound, and shows the warning and the error as plain text', () => {
-    const lines = menuLines(ready({ data: { ...DATA, projectName: null, warning: 'agy models unavailable' }, error: '<b>no</b>' }));
-    expect(lines).toContainEqual({ role: 'info', text: '未綁定專案' });
+    const lines = menuLines(ready({ detect: 'running', data: { ...DATA, projectName: null, warning: 'agy models unavailable' }, error: '<b>no</b>' }));
+    expect(lines).toContainEqual({ role: 'info', text: '未綁定專案 · 偵測模型中…' });
     expect(lines).toContainEqual({ role: 'warning', text: 'agy models unavailable' });
     expect(lines).toContainEqual({ role: 'error', text: '<b>no</b>' });
   });
@@ -610,7 +797,7 @@ describe('menuLines', () => {
     expect(menuLines(step2())).toEqual([
       { role: 'title', text: '切換主控' },
       { role: 'about', text: '選一個模型，開新的終端機接手目前的工作' },
-      { role: 'info', text: '專案 demo project' },
+      { role: 'info', text: '專案 demo project · 已更新' },
       { role: 'info', text: 'agy · Claude Opus 5.5 · High · 選擇對話' },
       { role: 'selected', text: '▶ 測試失敗的那三個先修好（12/04 08:15）' },
       { role: 'option', text: '  開新對話（讀 STATE.md）' },
@@ -624,10 +811,14 @@ describe('menuLines', () => {
   });
 
   it('says what it waits for while loading either list and while switching', () => {
-    expect(menuLines({ kind: 'loading', request: 1, refresh: false })).toContainEqual({ role: 'info', text: '讀取模型清單…' });
-    expect(menuLines({ kind: 'loading', request: 1, refresh: true })).toContainEqual({ role: 'info', text: '重新掃描模型…' });
-    expect(menuLines({ kind: 'loading-conversations', data: DATA, index: 4, efforts, request: 1 })).toContainEqual({ role: 'info', text: '讀取對話清單…' });
-    expect(menuLines({ kind: 'busy', data: DATA, index: 4, efforts, conv: AGY_ROWS, row: 1 })).toContainEqual({ role: 'hint', text: '切換中…' });
+    expect(menuLines({ kind: 'loading', scan: 1, viaHome: false, failed: null })).toContainEqual({ role: 'info', text: '偵測模型中…' });
+    expect(menuLines({ kind: 'loading-conversations', ...entry, data: DATA, index: 4, efforts, request: 1 })).toContainEqual({ role: 'info', text: '讀取對話清單…' });
+    expect(menuLines({ kind: 'busy', ...entry, data: DATA, index: 4, efforts, conv: AGY_ROWS, row: 1 })).toContainEqual({ role: 'hint', text: '切換中…' });
+  });
+
+  it('a failed model step says Esc goes back home, or closes when opened directly', () => {
+    expect(menuLines({ kind: 'failed', scan: 1, viaHome: true, error: 'x' }).at(-1)).toEqual({ role: 'hint', text: 'Esc 返回' });
+    expect(menuLines({ kind: 'failed', scan: 1, viaHome: false, error: 'x' }).at(-1)).toEqual({ role: 'hint', text: 'Esc 關閉' });
   });
 
   it('draws nothing when closed', () => {
@@ -640,14 +831,14 @@ describe('menuLines', () => {
 });
 
 describe('the model step scrolls when its rows do not fit (12/9 第 2 點 review)', () => {
-  /** Seven agy groups and an Orchestrator: with Claude Code's four, 「新增模型」, 「一鍵設定」 and 「使用說明」, 15 rows, four more than fit. */
+  /** Ten agy groups and an Orchestrator: with Claude Code's four, 15 rows, four more than fit. */
   const MANY: AgyModelEntry[] = [
-    ...['claude-opus-5-5', 'claude-sonnet-5-5', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-5-neon', 'gemini-5-carbon'].map((base) => ({ id: `${base}-high`, name: `${base} (High)` })),
+    ...['claude-opus-5-5', 'claude-sonnet-5-5', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-5-neon', 'gemini-5-carbon', 'gemini-5-flash', 'gemini-5-argon', 'gemini-5-xenon'].map((base) => ({ id: `${base}-high`, name: `${base} (High)` })),
     { id: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)' },
   ];
   const data = menuData(MANY);
-  const count = data.rows.length + 3;
-  const at = (index: number): MenuState => ({ kind: 'ready', data, index, efforts: data.rows.map((r) => r.start), error: null });
+  const count = data.rows.length;
+  const at = (index: number): MenuState => ({ kind: 'ready', scan: 1, viaHome: true, detect: 'running', data, index, efforts: data.rows.map((r) => r.start), error: null });
   const shown = (index: number) => menuLines(at(index)).filter((l) => l.role === 'option' || l.role === 'selected').map((l) => l.text);
   const more = (index: number) => menuLines(at(index)).filter((l) => l.text.startsWith('▲') || l.text.startsWith('▼')).map((l) => l.text);
 
@@ -673,11 +864,11 @@ describe('the model step scrolls when its rows do not fit (12/9 第 2 點 review
     expect(more(0)).toEqual(['▼ 下面還有 4 個']);
     expect(shown(0)[0]).toMatch(/Claude Code · Opus/);
     expect(more(count - 1)).toEqual(['▲ 上面還有 4 個']);
-    expect(shown(count - 1).at(-1)).toBe('▶ 使用說明');
+    expect(shown(count - 1).at(-1)).toBe('▶ agy · Orchestrator (Carbon)');
   });
 
   it('a list that fits shows no 還有 line', () => {
-    expect(menuLines({ kind: 'ready', data: DATA, index: 0, efforts: DATA.rows.map((r) => r.start), error: null }).some((l) => /還有/.test(l.text))).toBe(false);
+    expect(menuLines({ kind: 'ready', scan: 1, viaHome: true, detect: 'done', data: DATA, index: 0, efforts: DATA.rows.map((r) => r.start), error: null }).some((l) => /還有/.test(l.text))).toBe(false);
   });
 });
 
@@ -712,8 +903,8 @@ describe('the cursor when main prefers agy Opus (M5)', () => {
     const t = await opened({ ...out, preferAgyOpus: false });
     expect(t.dump()).toMatchObject({ selectedController: 'claude' });
     t.press('Escape');
-    t.menu.open();
-    t.lists[1].resolve(out);
+    t.menu.openModels();
+    t.lists[2].resolve(out);
     await flush();
     expect(t.dump()).toMatchObject({ selectedController: 'agy:claude-opus-5-5-high' });
   });
@@ -747,41 +938,78 @@ describe('Codex in the menu (12/9 第 4 點)', () => {
     ]);
   });
 
+  it("lines its effort up with every other row's: wide text only after the effort (12/10 第 5 點)", () => {
+    for (const login of ['logged_in', 'logged_out'] as const) {
+      const data = withCodex(login);
+      const lines = menuLines({ kind: 'ready', scan: 1, viaHome: false, detect: 'done', data, index: 0, efforts: data.rows.map((r) => r.start), error: null });
+      const modelLines = lines.slice(3, 3 + data.rows.length).map((l) => l.text).filter((t) => /Low|Medium|High|XHigh|Max/.test(t));
+      // Every model row's text before its effort is half-width, so a column in characters is a column on screen.
+      for (const text of modelLines) expect(text.slice(0, text.search(/(Low|Medium|High|XHigh|Max)/)), text).toMatch(/^[\x20-\x7e·◀▶]*$/);
+      const columns = new Set(modelLines.map((t) => t.search(/(Low|Medium|High|XHigh|Max)/)));
+      expect(columns.size).toBe(1);
+      const codex = modelLines.find((t) => t.includes('ChatGPT · Codex'))!;
+      expect(codex).toMatch(login === 'logged_out' ? /Medium +（預設模型）（未登入）$/ : /Medium +（預設模型）$/);
+    }
+  });
+
+  it('a new list with Codex logged in takes away the 「未登入」 shown on Enter (審查 F3)', async () => {
+    const t = await opened(withCodex('logged_out'));
+    t.press('ArrowUp');
+    t.press('Enter');
+    expect(t.dump()).toMatchObject({ error: CODEX_LOGIN_FIRST });
+    t.lists[1].resolve(fresh(withCodex('logged_in')));
+    await flush();
+    expect(t.dump()).toMatchObject({ selectedModel: 'codex', error: null, detect: 'done' });
+  });
+
   it('a logged-out Codex row says so, and Enter shows how to log in instead of asking for conversations', async () => {
     const t = await opened(withCodex('logged_out'));
     t.press('ArrowUp');
-    expect(menuLines(t.shown.at(-1)!).find((l) => l.role === 'selected')!.text).toContain('（未登入）');
+    expect(t.lines().find((l) => l.role === 'selected')!.text).toContain('（未登入）');
     t.press('Enter');
     expect(t.conversations).toEqual([]);
     expect(t.dump()).toMatchObject({ open: true, step: 'model', error: CODEX_LOGIN_FIRST });
   });
 
-  it('shows at once while main checks a logged-out Codex again, then takes its answer in place (第 2 輪第 3 點)', async () => {
-    const t = await opened({ ...withCodex('logged_out'), codexChecking: true });
-    expect(t.waits).toEqual([undefined, true]);
+  it('a logged-out Codex that the new list finds logged in takes Enter, at the effort picked meanwhile (12/10 第 9 點)', async () => {
+    const t = await opened(withCodex('logged_out'));
     t.press('ArrowUp');
     t.press('ArrowRight');
     expect(t.dump()).toMatchObject({ selectedModel: 'codex', selectedEffort: 'high' });
-    t.lists[1].resolve(withCodex('logged_in'));
+    t.lists[1].resolve(fresh(withCodex('logged_in')));
     await flush();
     expect(t.dump()).toMatchObject({ selectedModel: 'codex', selectedEffort: 'high' });
-    expect(menuLines(t.shown.at(-1)!).find((l) => l.role === 'selected')!.text).not.toContain('（未登入）');
+    expect(t.lines().find((l) => l.role === 'selected')!.text).not.toContain('（未登入）');
     t.press('Enter');
     expect(t.conversations.map((c) => c.controller)).toEqual(['codex']);
   });
+});
 
-  it('asks for no check when main started none, and drops one that answers after the menu closed', async () => {
-    expect((await opened(withCodex('logged_out'))).waits).toEqual([undefined]);
-    const t = await opened({ ...withCodex('logged_out'), codexChecking: true });
-    t.press('Escape');
+describe('a click outside the menu (12/10 第 8 點)', () => {
+  it('closes it from any step, the conversation step included, as Escape pressed until it closes', async () => {
+    const home = setup();
+    home.menu.open();
+    expect(dismiss(home.menu)).toBe(true);
+    const t = setup();
     t.menu.open();
-    t.lists[2].resolve(withCodex('logged_out'));
-    await flush();
-    t.lists[1].resolve(withCodex('logged_in'));
-    await flush();
-    t.press('ArrowUp');
     t.press('Enter');
-    expect(t.conversations).toEqual([]);
-    expect(t.dump()).toMatchObject({ error: CODEX_LOGIN_FIRST });
+    t.lists[0].resolve(DATA);
+    await flush();
+    t.press('Enter');
+    t.conversations[0].reply.resolve(AGY_ROWS);
+    await flush();
+    expect(dismiss(t.menu)).toBe(true);
+    expect(t.menu.isOpen).toBe(false);
+    expect(t.switches).toEqual([]);
+  });
+
+  it('leaves it open while a switch is under way', async () => {
+    const t = await atConversations();
+    t.press('Enter');
+    expect(dismiss(t.menu)).toBe(false);
+    expect(t.dump()).toMatchObject({ open: true, busy: true });
+    t.switches[0].reply.resolve({ ok: false, error: 'could not open the terminal' });
+    await flush();
+    expect(dismiss(t.menu)).toBe(true);
   });
 });

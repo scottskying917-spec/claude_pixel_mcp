@@ -183,6 +183,12 @@ export interface PixelAgy {
   outcome: (typeof AGY_OUTCOMES)[number] | null;
 }
 
+/** An event from Codex's own hook (`--hook --codex`, 12/10 第 6 點), not Claude Code's. */
+export interface PixelCodex {
+  /** Codex's `model`, for example `gpt-5.5`; null when it is not a plain model id (letters, digits, `_.:-`). */
+  model: string | null;
+}
+
 export interface PixelEvent {
   v: (typeof PIXEL_EVENT_VERSIONS)[number];
   ts: string;
@@ -235,6 +241,8 @@ export interface PixelEvent {
   is_verify: boolean | null;
   /** Added for agy's hook (agy is the Antigravity CLI): set on its events, null on Claude Code's and on older lines. */
   antigravity: PixelAgy | null;
+  /** Added for Codex's hook (12/10 第 6 點): set on its events, null on Claude Code's, agy's and older lines. */
+  codex: PixelCodex | null;
 }
 
 function nullableField<T>(raw: Json, key: string, is: (v: unknown) => v is T, what: string): T | null {
@@ -268,6 +276,14 @@ function parseAgy(a: unknown): PixelAgy | null {
   const outcome = a.outcome ?? null;
   if (outcome !== null && !AGY_OUTCOMES.includes(outcome as (typeof AGY_OUTCOMES)[number])) throw new FormatError('event: antigravity outcome is unknown');
   return { model, from_claude: a.from_claude, controller, outcome: outcome as PixelAgy['outcome'] };
+}
+
+function parseCodex(c: unknown): PixelCodex | null {
+  if (c === undefined || c === null) return null;
+  if (!isObject(c)) throw new FormatError('event: codex must be an object');
+  const model = c.model ?? null;
+  if (model === '' || !isNullableString(model)) throw new FormatError('event: codex model must be a string or null');
+  return { model };
 }
 
 /**
@@ -308,5 +324,6 @@ export function parsePixelEvent(line: string): PixelEvent {
     rate_limited: flag('rate_limited'),
     is_verify: flag('is_verify'),
     antigravity: parseAgy(raw.antigravity),
+    codex: parseCodex(raw.codex),
   };
 }

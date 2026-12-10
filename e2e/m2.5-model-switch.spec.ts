@@ -25,9 +25,6 @@ const FIXTURE_MODELS = [
   { key: 'agy:gemini-4-hydrogen', efforts: ['low', 'medium', 'high', 'xhigh'] },
   ...['gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator', 'gemini-pro-orchestrator-argon'].map((id) => ({ key: `agy:${id}`, efforts: [null] })),
 ];
-const ACCOUNTS_INDEX = FIXTURE_MODELS.length;
-const SETUP_INDEX = ACCOUNTS_INDEX + 1;
-const HELP_INDEX = SETUP_INDEX + 1;
 const rowOf = (key: string) => FIXTURE_MODELS.findIndex((m) => m.key === key);
 /** The time a walking key needs to finish its step, or to prove it did nothing. */
 const SETTLE_MS = 400;
@@ -81,9 +78,12 @@ async function walk(keys: string[], to: Tile): Promise<void> {
   await expect.poll(async () => (await state()).player, { timeout: 3_000 }).toMatchObject({ tile: to, moving: false });
 }
 
-/** Opens the menu with M and waits for its rows. */
+/** Opens the menu with M, enters 「切換模型」 from its home step (12/10 第 9 點), and waits for the detected rows. */
 async function openWithM(): Promise<void> {
   await page.keyboard.press('m');
+  await expect.poll(async () => (await menu())?.step).toBe('home');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await menu())?.detect).toBe('done');
   await expect.poll(async () => (await menu())?.selectedController ?? null).not.toBeNull();
 }
 
@@ -163,32 +163,31 @@ test('M2.5-U3 the terminal and M open the menu; an open menu takes every key; on
     await shot('terminal-tile');
   });
 
-  await test.step('Enter beside the terminal rescans agy and opens the menu: one row per model, Claude Code four ways first, the folder name only', async () => {
+  await test.step('Enter beside the terminal opens the model step itself, which detects again: one row per model, Claude Code four ways first, the folder name only', async () => {
     await press('Enter');
     await expect.poll(menu).toEqual({
       open: true,
       step: 'model',
+      homeItem: null,
+      detect: 'done',
       selectedIndex: 0,
       models: FIXTURE_MODELS,
       selectedModel: 'claude:opus',
       selectedEffort: 'medium',
       selectedController: 'claude',
       selectedClaude: { model: 'opus', effort: 'medium' },
-      rescanned: true,
       rows: [],
       selectedRow: null,
       busy: false,
       error: null,
-      accountsSelected: false,
-      setupSelected: false,
-      helpSelected: false,
     });
     await expect(menuBox()).toBeVisible();
-    await expect(menuBox()).toContainText('專案 switch project; demo');
+    await expect(menuBox()).toContainText('專案 switch project; demo · 已更新');
     await expect(menuBox().locator('.selected')).toHaveText(/^▶ Claude Code · Opus +◀ Medium ▶（目前）$/);
     const text = await menuBox().textContent();
-    // Eleven of the fifteen rows show; the last four (an Orchestrator, 「新增模型」, 「一鍵設定」 and 「使用說明」) scroll in with the cursor.
-    for (const name of ['Claude Code · Fable', 'agy · Gemini 4 Hydrogen', 'agy · Orchestrator (Carbon)', '▼ 下面還有 4 個', '↑↓ 選擇 · ←→ 強度 · Enter 下一步 · Esc 關閉']) expect(text).toContain(name);
+    // Eleven of the twelve rows show; the last, an Orchestrator, scrolls in with the cursor.
+    for (const name of ['Claude Code · Fable', 'agy · Gemini 4 Hydrogen', 'agy · Orchestrator (Carbon)', '▼ 下面還有 1 個', '↑↓ 選擇 · ←→ 強度 · Enter 下一步 · Esc 關閉']) expect(text).toContain(name);
+    for (const name of ['新增模型', '一鍵設定', '使用說明']) expect(text).not.toContain(name);
     expect(text).not.toContain('agy · Orchestrator (Argon)');
     expect(text).not.toMatch(/\((Low|Medium|High|XHigh)\)/);
     expect(text).not.toContain(dir);
@@ -210,17 +209,26 @@ test('M2.5-U3 the terminal and M open the menu; an open menu takes every key; on
     await expect(menuBox()).toBeHidden();
     await press('Space');
     await expect.poll(async () => (await menu())?.open).toBe(true);
-    await expect.poll(async () => (await menu())?.rescanned).toBe(true);
+    await expect.poll(async () => (await menu())?.detect).toBe('done');
+    expect((await menu())!.step).toBe('model');
     await press('Escape');
+    expect(await menu()).toMatchObject({ open: false });
   });
 
-  await test.step('M opens it anywhere, from main\'s cache', async () => {
+  await test.step('M opens the home step anywhere (12/10 第 9 點); Enter on 切換模型 lists the models, Esc goes back home', async () => {
     await walk(['ArrowLeft', 'ArrowLeft', 'ArrowLeft'], spawn);
     await press('m');
-    await expect.poll(async () => (await menu())?.open).toBe(true);
-    await expect.poll(async () => (await menu())?.selectedModel ?? null).toBe('claude:opus');
-    expect((await menu())!.rescanned).toBe(false);
+    await expect.poll(menu).toMatchObject({ open: true, step: 'home', homeItem: 'model', models: [], detect: null });
+    await expect(menuBox().locator('> div')).toHaveText(['選單', '選一項，Enter 進入', '▶ 切換模型', '  新增模型（登入 Claude、Gemini、ChatGPT、Grok）', '  一鍵設定', '  使用說明', '↑↓ 選擇 · Enter 進入 · Esc 關閉']);
+    await shot('menu-home');
+    await press('Enter');
+    await expect.poll(async () => (await menu())?.detect).toBe('done');
+    expect(await menu()).toMatchObject({ step: 'model', selectedModel: 'claude:opus' });
+    await expect(menuBox().locator('.hint')).toHaveText('↑↓ 選擇 · ←→ 強度 · Enter 下一步 · Esc 返回');
     await press('Escape');
+    expect(await menu()).toMatchObject({ open: true, step: 'home', homeItem: 'model' });
+    await press('Escape');
+    expect(await menu()).toMatchObject({ open: false });
     await press('Shift+M');
     await expect.poll(async () => (await menu())?.open).toBe(true);
     await press('m'); // M closes it again
@@ -248,18 +256,14 @@ test('M2.5-U3 the terminal and M open the menu; an open menu takes every key; on
     await page.waitForFunction(() => window.pixelApi.isWindowFocused());
   });
 
-  await test.step('in the menu, arrows move only the cursor and the effort; after Escape they walk at once', async () => {
+  await test.step('in the menu, arrows move only the cursor and the effort; once M closes it they walk at once', async () => {
     // A burst inside one frame: each press moves the cursor once, though Phaser hands the scene some events twice.
     for (let i = 0; i < 8; i++) await page.keyboard.press('ArrowDown');
     await page.waitForTimeout(SETTLE_MS);
     expect(await menu()).toMatchObject({ selectedIndex: 8, selectedModel: 'agy:gemini-4-hydrogen', selectedEffort: 'high', selectedController: 'agy:gemini-4-hydrogen-high' });
-    for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown');
+    for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown');
     await page.waitForTimeout(SETTLE_MS);
-    expect(await menu()).toMatchObject({ selectedIndex: ACCOUNTS_INDEX, selectedModel: null, selectedController: null, accountsSelected: true }); // 「新增模型」 (12/9 第 4 點)
-    await press('ArrowDown');
-    expect(await menu()).toMatchObject({ selectedIndex: SETUP_INDEX, selectedModel: null, selectedController: null, setupSelected: true }); // 「一鍵設定」 (12/9 第 1 點)
-    await press('ArrowDown');
-    expect(await menu()).toMatchObject({ selectedIndex: HELP_INDEX, selectedModel: null, selectedController: null, helpSelected: true }); // 「使用說明」 (12/9 第 5 點)
+    expect(await menu()).toMatchObject({ selectedIndex: FIXTURE_MODELS.length - 1, selectedModel: 'agy:gemini-pro-orchestrator-argon' }); // the last model, then the top
     await press('ArrowDown'); // wraps to the top
     await press('ArrowDown');
     expect(await menu()).toMatchObject({ selectedIndex: 1, selectedModel: 'claude:sonnet', selectedEffort: 'medium' });
@@ -271,7 +275,7 @@ test('M2.5-U3 the terminal and M open the menu; an open menu takes every key; on
     await page.waitForTimeout(SETTLE_MS);
     expect(await menu()).toMatchObject({ selectedIndex: 1, selectedEffort: 'low' });
     expect((await state()).player).toMatchObject({ tile: spawn, moving: false });
-    await press('Escape');
+    await press('m');
     await walk(['ArrowUp'], { x: spawn.x, y: spawn.y - 1 });
   });
 
@@ -331,7 +335,7 @@ test('M2.5-U3 switching from the menu: agy Opus with its badge and quota, back t
     expect(await menu()).toMatchObject({ selectedModel: 'agy:claude-opus-5-5', selectedEffort: 'high', selectedController: AGY_OPUS, selectedIndex: rowOf('agy:claude-opus-5-5') });
     await expect(menuBox().locator('.selected')).toHaveText(/^▶ agy · Claude Opus 5\.5 +◀ High +（目前）$/);
     await shot('menu-current-agy');
-    await press('Escape');
+    await press('m');
   });
 
   await test.step('choosing Claude Code Sonnet at XHigh opens claude with that model and effort, and Opus reads the statusline again, without the badge', async () => {
@@ -351,7 +355,7 @@ test('M2.5-U3 switching from the menu: agy Opus with its badge and quota, back t
     await openWithM();
     expect(await menu()).toMatchObject({ selectedModel: 'claude:sonnet', selectedEffort: 'xhigh' });
     await expect(menuBox().locator('.selected')).toHaveText(/^▶ Claude Code · Sonnet +◀ XHigh +▶（目前）$/);
-    await press('Escape');
+    await press('m');
   });
 
   await test.step('after a restart on the same data dir, agy is still the controller, and Claude Code\'s launch is kept', async () => {
@@ -448,6 +452,8 @@ test('M2.5-U3 with no project and no agy list the menu still works: warning, bus
     await expect.poll(menu, { timeout: 5_000 }).toMatchObject({ open: true, busy: false, error: 'stub: the terminal did not start' });
     await press('Escape'); // back to the models
     expect(await menu()).toMatchObject({ open: true, step: 'model', error: null });
+    await press('Escape'); // back home
+    expect(await menu()).toMatchObject({ open: true, step: 'home' });
     await press('Escape');
     expect(await menu()).toMatchObject({ open: false });
   });

@@ -11,7 +11,7 @@ import {
   isValidConversationId,
   validateLaunchChoice,
 } from './conversations.ts';
-import { HANDOFF_PROMPT } from './model-switch.ts';
+import { HANDOFF_PROMPT, OLD_HANDOFF_PROMPT } from './model-switch.ts';
 import type { ConversationEntry } from './types.ts';
 
 const HOME = 'C:\\Users\\demo-user';
@@ -49,6 +49,7 @@ describe('conversationSnippet', () => {
   it('names the office hand-off prompt instead of quoting it', () => {
     expect(conversationSnippet(HANDOFF_PROMPT, HOME)).toBe(HANDOFF_SNIPPET);
     expect(conversationSnippet(` ${HANDOFF_PROMPT}\n`, HOME)).toBe(HANDOFF_SNIPPET);
+    expect(conversationSnippet(OLD_HANDOFF_PROMPT, HOME)).toBe(HANDOFF_SNIPPET);
   });
 
   it('drops paste markers and cuts at 20 characters with one ellipsis', () => {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { OFFICE_ROWS, parseOffice } from '../shared/office.ts';
 import type { CreatureSnapshot, Look } from '../shared/types.ts';
 import { createWorld, type World } from '../shared/world.ts';
+import { dismiss } from './click-outside.ts';
 import type { LogLine } from './find-me-log-view.ts';
 import type { KeyInput } from './model-switch-menu.ts';
 import { SUBAGENT_ROWS, SubagentList, liveSubagents, opensSubagentList, subagentRow } from './subagent-list.ts';
@@ -63,6 +64,13 @@ describe('SubagentList', () => {
     list.open();
     return { world, list, shown, last: () => shown.at(-1)! };
   }
+
+  it('a click outside closes it (12/10 第 8 點)', () => {
+    const t = open();
+    expect(dismiss(t.list)).toBe(true);
+    expect(t.list.isOpen).toBe(false);
+    expect(t.last()).toEqual([]);
+  });
 
   it('opens on the first row, lists every live subagent, and scrolls to the last and no further', () => {
     const t = open();

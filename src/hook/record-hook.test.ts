@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { agyPostInvocation, agyPostToolUse, agyPreInvocation, agyPreToolUse, agySessionStart, agyStop, runCommand } from '../../fixtures/agy-hook-payloads.ts';
+import { codexBash, codexPatch, codexPermission, codexPostToolUse, codexPreToolUse, codexPrompt, codexSessionEnd, codexSessionStart, codexStop, codexSubagentStart, codexSubagentStop, CODEX_MODEL, CODEX_SESSION } from '../../fixtures/codex-hook-payloads.ts';
 import { bashOutput, DEMO_HOME, FAKE_KEY, postToolUse, preToolUse, stop } from '../../fixtures/hook-payloads.ts';
 import { APP_NAME } from '../shared/data-paths.ts';
 import { parsePixelEvent } from '../shared/formats.ts';
@@ -80,6 +81,60 @@ describe('recordHook', () => {
   });
 });
 
+describe('recordHook --codex (12/10 第 6 點)', () => {
+  const codex = (env: NodeJS.ProcessEnv = {}): HookContext => ({ ...isolated(), env: { ...isolated().env, ...env }, codex: true });
+
+  it("picks Claude Code's fixed fields from each Codex event, marks it Codex's with its model, and keeps no free text", () => {
+    for (const payload of [
+      codexSessionStart(),
+      codexPrompt(),
+      codexPreToolUse('Bash', codexBash(), 'call-1'),
+      codexPostToolUse('Bash', codexBash(), 'call-1'),
+      codexPreToolUse('apply_patch', codexPatch(), 'call-2'),
+      codexPermission('Bash', codexBash('rm -rf build')),
+      codexSubagentStart(),
+      codexSubagentStop(),
+      codexStop(),
+      codexSessionEnd(),
+    ]) {
+      expect(recordHook(JSON.stringify(payload), codex())).not.toBeNull();
+    }
+    const written = lines(join(data, 'events.jsonl'));
+    const events = written.map((l) => parsePixelEvent(l));
+    expect(events.map((e) => [e.event, e.session_id, e.detected_model, e.subagent?.agent_id ?? null, e.summary])).toEqual([
+      ['SessionStart', CODEX_SESSION, 'opus', null, '開始工作階段'],
+      ['UserPromptSubmit', CODEX_SESSION, 'opus', null, '思考中'],
+      ['PreToolUse', CODEX_SESSION, 'opus', null, '執行指令'],
+      ['PostToolUse', CODEX_SESSION, 'opus', null, '執行指令'],
+      ['PreToolUse', CODEX_SESSION, 'opus', null, '修改檔案'],
+      ['PermissionRequest', CODEX_SESSION, 'opus', null, '等你核准'],
+      ['SubagentStart', CODEX_SESSION, 'sonnet', 'codex-agent-1', '子代理開始工作'],
+      ['SubagentStop', CODEX_SESSION, 'sonnet', 'codex-agent-1', '子代理完成工作'],
+      ['Stop', CODEX_SESSION, 'opus', null, '回合結束'],
+      ['SessionEnd', CODEX_SESSION, 'opus', null, '結束工作階段'],
+    ]);
+    for (const e of events) expect(e.codex).toEqual({ model: CODEX_MODEL });
+    expect(events.every((e) => e.antigravity === null && e.project === 'demo-office')).toBe(true);
+    expect(events[2]).toMatchObject({ tool_name: 'Bash', tool_use_id: 'call-1', is_verify: true });
+    // The prompt, the last message, the patch, tool output and the transcript never reach the line.
+    const text = written.join('\n');
+    expect(text).not.toContain(FAKE_KEY);
+    expect(text).not.toMatch(/transcript|rollout-|Begin Patch|printed|fix the parser|rm -rf|npm test|last_assistant|prompt"/);
+  });
+
+  it("records nothing for a Codex that Claude Code's Bash tool started (CLAUDECODE=1), and a model id of another shape as null", () => {
+    expect(recordHook(JSON.stringify(codexStop()), codex({ CLAUDECODE: '1' }))).toBeNull();
+    expect(existsSync(join(data, 'events.jsonl'))).toBe(false);
+    recordHook(JSON.stringify({ ...codexStop(), model: `gpt 5 ${FAKE_KEY}` }), codex({ CLAUDECODE: '0' }));
+    expect(parsePixelEvent(lines(join(data, 'events.jsonl'))[0]).codex).toEqual({ model: null });
+  });
+
+  it('without --codex a Codex payload reads as Claude Code\'s, unmarked', () => {
+    recordHook(JSON.stringify(codexStop()), isolated());
+    expect(parsePixelEvent(lines(join(data, 'events.jsonl'))[0]).codex).toBeNull();
+  });
+});
+
 describe('pixel-hook entry', () => {
   const run = (stdin: string, dataDir: string) =>
     spawnSync(process.execPath, [ENTRY], { input: stdin, encoding: 'utf8', env: { ...process.env, PIXEL_OFFICE_DATA_DIR: dataDir }, timeout: 15_000 });
@@ -99,6 +154,14 @@ describe('pixel-hook entry', () => {
     });
     expect(r).toMatchObject({ status: 0, stdout: '', stderr: '' });
     expect(parsePixelEvent(lines(join(data, 'events.jsonl'))[0]).antigravity).toMatchObject({ from_claude: true, outcome: 'done' });
+  });
+
+  it('with --codex, records a Codex payload silently with exit 0, and nothing under CLAUDECODE=1', () => {
+    const codex = (env: NodeJS.ProcessEnv) => spawnSync(process.execPath, [ENTRY, '--codex'], { input: JSON.stringify(codexStop()), encoding: 'utf8', env: { ...process.env, PIXEL_OFFICE_DATA_DIR: data, ...env }, timeout: 15_000 });
+    expect(codex({ CLAUDECODE: '1' })).toMatchObject({ status: 0, stdout: '', stderr: '' });
+    expect(existsSync(join(data, 'events.jsonl'))).toBe(false);
+    expect(codex({ CLAUDECODE: '' })).toMatchObject({ status: 0, stdout: '', stderr: '' });
+    expect(parsePixelEvent(lines(join(data, 'events.jsonl'))[0])).toMatchObject({ event: 'Stop', codex: { model: CODEX_MODEL } });
   });
 
   it('exits 0 with no output on garbage stdin and on a missing data dir', () => {

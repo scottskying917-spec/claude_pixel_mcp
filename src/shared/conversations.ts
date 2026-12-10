@@ -2,7 +2,7 @@
  * Resuming a conversation on a switch (12/8, v2 the same evening): each row shows what the user last said in it,
  * the second step's rows, and checking the choice the renderer sends back. Pure: no Node, no DOM.
  */
-import { HANDOFF_PROMPT } from './model-switch.ts';
+import { HANDOFF_PROMPT, OLD_HANDOFF_PROMPT } from './model-switch.ts';
 import { redactText } from './redact.ts';
 import type { ConversationEntry, ConversationRow, ControllerId, SwitchLaunchChoice } from './types.ts';
 
@@ -28,7 +28,7 @@ export const isPlanText = (text: string): boolean => /^\/plan(?:\s|$)/.test(text
  */
 export function conversationSnippet(raw: string | null, homeDir: string): string {
   if (raw === null) return NO_MESSAGE;
-  if (raw.trim() === HANDOFF_PROMPT) return HANDOFF_SNIPPET;
+  if (raw.trim() === HANDOFF_PROMPT || raw.trim() === OLD_HANDOFF_PROMPT) return HANDOFF_SNIPPET;
   return redactText(raw.replace(PASTE_MARKER, ' '), homeDir, SNIPPET_MAX) || NO_MESSAGE;
 }
 

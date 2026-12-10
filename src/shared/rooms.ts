@@ -29,6 +29,11 @@ export interface Room {
   dir: string | null;
   /** Calls raised while it was not current, oldest first: the creatures walk over once the player comes. */
   pending: RoomCall[];
+  /**
+   * The creatures, by instance id, that were waiting on the player when the player last left: the player has seen
+   * them, so they mark no tab. One drops out once it stops waiting, and its next wait marks the tab again.
+   */
+  seen: Set<string>;
   /** The newest event's own time; 0 before any. */
   lastEventMs: number;
 }
@@ -56,7 +61,7 @@ export interface Rooms extends RoomsOptions {
 function newRoom(rooms: Pick<Rooms, 'prepare' | 'nextId'>, name: string | null, dir: string | null, pinned: boolean): Room {
   const machine = createOfficeMachine();
   rooms.prepare(machine, name);
-  return { id: rooms.nextId++, name, machine, pinned, dir, pending: [], lastEventMs: 0 };
+  return { id: rooms.nextId++, name, machine, pinned, dir, pending: [], seen: new Set(), lastEventMs: 0 };
 }
 
 const byName = (rooms: Pick<Rooms, 'list'>, name: string | null) => rooms.list.find((r) => r.name === name);
@@ -142,6 +147,9 @@ export function takeCalls(rooms: Rooms, live: boolean): RoomCall[] {
   return out;
 }
 
+/** The creatures in `room` waiting on the player (a permission, a finished turn), by instance id. */
+const waitingIds = (room: Room): string[] => [...room.machine.creatures].filter(([, c]) => c.activity?.state === 'waiting_user').map(([id]) => id);
+
 /** A call is still due while its creature is there and has started nothing since. */
 function stillDue(m: OfficeMachine, call: RoomCall): boolean {
   const c = m.creatures.get(call.instanceId);
@@ -163,7 +171,7 @@ function close(rooms: Rooms, room: Room): void {
 
 /**
  * Drops the calls no longer due (the creature went back to work, or left), forgets the sessions that ended (a timeout
- * too), and closes each quiet room that is neither pinned nor current once ROOM_GRACE_MS has passed since its last
+ * too) and the creatures seen waiting that wait no more, and closes each quiet room that is neither pinned nor current once ROOM_GRACE_MS has passed since its last
  * event. Returns whether anything changed.
  */
 export function tidyRooms(rooms: Rooms, nowMs: number): boolean {
@@ -175,16 +183,24 @@ export function tidyRooms(rooms: Rooms, nowMs: number): boolean {
     rooms.changes++;
   }
   for (const [id, room] of rooms.sessions) if (!room.machine.sessions.has(id)) rooms.sessions.delete(id);
+  for (const room of rooms.list) {
+    const waiting = new Set(waitingIds(room));
+    for (const id of room.seen) if (!waiting.has(id)) room.seen.delete(id);
+  }
   for (const room of rooms.list.filter((r) => r !== rooms.current && !r.pinned && quiet(r) && r.lastEventMs + ROOM_GRACE_MS <= nowMs)) close(rooms, room);
   return rooms.changes !== before;
 }
 
-/** Makes room `id` current. Returns the calls that waited for the player there, now due; null when there is no such room. */
+/**
+ * Makes room `id` current. The room left behind counts everyone waiting in it as seen. Returns the calls that waited
+ * for the player there, now due; null when there is no such room.
+ */
 export function switchRoom(rooms: Rooms, id: number): RoomCall[] | null {
   const room = rooms.list.find((r) => r.id === id);
   if (!room) return null;
   const calls = room.pending;
   room.pending = [];
+  if (room !== rooms.current) rooms.current.seen = new Set(waitingIds(rooms.current));
   if (room !== rooms.current || calls.length > 0) rooms.changes++;
   rooms.current = room;
   return calls;
@@ -232,7 +248,7 @@ function roomSnapshot(rooms: Rooms, room: Room): RoomSnapshot {
     sessions: room.machine.sessions.size,
     busy: creatures.filter((c) => c.activity !== null).length,
     findMe: room.pending.length,
-    attention: room.pending.length > 0 || creatures.some((c) => c.activity?.state === 'waiting_user'),
+    attention: room !== rooms.current && (room.pending.length > 0 || waitingIds(room).some((id) => !room.seen.has(id))),
   };
 }
 

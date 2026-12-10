@@ -5,11 +5,13 @@ import { opensModelMenu } from '../shared/model-switch.ts';
 import { opensWorkflowBoard } from '../shared/workflow.ts';
 import { OFFICE_ROWS, TILE_SIZE, parseOffice } from '../shared/office.ts';
 import { spriteKey } from '../shared/looks.ts';
+import type { SetupData } from '../shared/setup.ts';
 import { MODEL_IDS, type FindMeEvent, type Look, type OfficeSnapshot, type RoomSwitch, type UpdateState } from '../shared/types.ts';
 import { bannerShown, updateBannerText, updateStartable } from '../shared/update.ts';
 import type { Visits } from '../shared/visits.ts';
 import { answerFindMe, applySnapshot, changesRoom, createWorld, dumpState, enterRoom } from '../shared/world.ts';
 import { AccountsWindow, accountsLines } from './accounts-window.ts';
+import { listenForClickOutside, windowBoxes, type Dismissable } from './click-outside.ts';
 import { FileCabinet, cabinetLines } from './file-cabinet.ts';
 import { FindMeLogView, logLines } from './find-me-log-view.ts';
 import { BANNER_MS, countFindMe } from './find-me.ts';
@@ -18,6 +20,7 @@ import { ModelSwitchMenu, renderLines, renderMenu } from './model-switch-menu.ts
 import { OfficeScene } from './office-scene.ts';
 import { SetupWindow, setupLines } from './setup-window.ts';
 import { SubagentList } from './subagent-list.ts';
+import { TutorialWindow, openAtStart, renderTutorial, tutorialView } from './tutorial-window.ts';
 import { NO_PROJECT_ROOM, roomTabs, type RoomTab } from './visuals.ts';
 import { WorkflowBoard, boardLines } from './workflow-board.ts';
 
@@ -96,15 +99,15 @@ async function goToRoom(id: number | undefined): Promise<void> {
 }
 
 const menuEl = document.getElementById('model-switch-menu')!;
-// 「使用說明」 in the menu closes it and opens the cabinet on the manual; 「一鍵設定」 the setup window; 「新增模型」 the
-// accounts window (12/9 第 4 點).
+// 「使用說明」 on the menu's home step closes it and opens the tutorial (12/10 第 7 點); 「一鍵設定」 the setup window;
+// 「新增模型」 the accounts window (12/9 第 4 點).
 const menu: ModelSwitchMenu = new ModelSwitchMenu(
   window.pixelApi,
   (state) => {
     renderMenu(menuEl, state);
     world.modelMenu = menu.dump();
   },
-  () => cabinet.open('manual'),
+  () => tutorial.open(),
   () => setupWindow.open(),
   () => accountsWindow.open(),
 );
@@ -125,10 +128,28 @@ const cabinet: FileCabinet = new FileCabinet(
   () => manualChapters(nameOf),
 );
 
+// The tutorial (12/10 第 7 點): Enter on its last page closes it and opens the full manual in the cabinet.
+const tutorialEl = document.getElementById('tutorial')!;
+const tutorial: TutorialWindow = new TutorialWindow(
+  (state) => {
+    renderTutorial(tutorialEl, tutorialView(state));
+    world.tutorial = tutorial.dump();
+  },
+  () => cabinet.open('manual'),
+);
+
 const setupEl = document.getElementById('setup-window')!;
+/** What a start opens by itself, once main has answered: the tutorial waits for the setup window to close. */
+let atStart: { setupClosed(): void } | undefined;
+/** What main last said of the Codex item, for Codex's line on the controller's card (12/10 第 6 點 F6). */
+const noteCodexSetup = (data: SetupData) => {
+  world.codexInstalled = data.items.some((i) => i.id === 'codex' && i.status === 'installed');
+};
 const setupWindow: SetupWindow = new SetupWindow(window.pixelApi, (state) => {
   renderLines(setupEl, setupLines(state));
   world.setup = setupWindow.dump();
+  if ('data' in state) noteCodexSetup(state.data);
+  if (state.kind === 'closed') atStart?.setupClosed();
 });
 
 const accountsEl = document.getElementById('accounts-window')!;
@@ -136,6 +157,8 @@ const accountsWindow: AccountsWindow = new AccountsWindow(window.pixelApi, (stat
   renderLines(accountsEl, accountsLines(state));
   world.accounts = accountsWindow.dump();
 });
+// Back from logging in in the terminal or the browser: the window shows the new login at once.
+window.addEventListener('focus', () => accountsWindow.recheckNow());
 
 const subagentsEl = document.getElementById('subagent-list')!;
 const subagents: SubagentList = new SubagentList(world, nameOf, (lines) => {
@@ -336,6 +359,7 @@ const scene = new OfficeScene({
   board,
   setup: setupWindow,
   accounts: accountsWindow,
+  tutorial,
   visits,
   idle: idleSettings(window.pixelApi.isolated, window.pixelApi.idleArgs),
   names,
@@ -359,12 +383,18 @@ updateEl.addEventListener('click', () => {
 });
 window.pixelApi.onOpenModelMenu(() => scene.openModelMenu());
 // One-click setup (12/9 第 1 點): main says when the window opens by itself, on a first start or after the install moved.
-void window.pixelApi.getSetup().then(
+// The tutorial opens by itself on the first start (12/10 第 7 點), after the setup window when that one opens.
+const setupPrompt = window.pixelApi.getSetup().then(
   (data) => {
-    if (data.prompt) scene.openSetup();
+    noteCodexSetup(data);
+    return data.prompt;
   },
-  () => undefined,
+  () => false,
 );
+const tutorialSeen = window.pixelApi.getTutorialSeen().catch(() => true);
+void Promise.all([setupPrompt, tutorialSeen]).then(([prompt, seen]) => {
+  atStart = openAtStart({ setupPrompt: prompt, tutorialSeen: seen }, { setup: () => scene.openSetup(), tutorial: () => scene.openTutorial() }, () => void window.pixelApi.markTutorialSeen().catch(() => undefined));
+});
 window.pixelApi.onOpenWorkflowBoard(() => scene.openWorkflowBoard());
 // The tabs (12/10 第 11 點): a tab switches to its room, its 「✕」 unpins it, and 「＋」 adds a project's room. Not while a
 // window is open, which takes every click.
@@ -380,6 +410,26 @@ tabsEl.addEventListener('click', (event) => {
     void goToRoom(Number(tab.dataset.room));
   }
 });
+
+// A left click outside the open window closes it, and does nothing else (12/10 第 8 點). Each of the scene's windows and
+// the box it draws in: a window the scene gets without one here stops the office at start (審查 F4).
+listenForClickOutside(
+  window,
+  windowBoxes(
+    scene.allWindows,
+    new Map<Dismissable, HTMLElement>([
+      [menu, menuEl],
+      [log, logEl],
+      [subagents, subagentsEl],
+      [cabinet, cabinetEl],
+      [board, boardEl],
+      [setupWindow, setupEl],
+      [accountsWindow, accountsEl],
+      [tutorial, tutorialEl],
+    ]),
+  ),
+  () => window.pixelApi.isWindowFocused(),
+);
 
 new Phaser.Game({
   type: Phaser.AUTO,

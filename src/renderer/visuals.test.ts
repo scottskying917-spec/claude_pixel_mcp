@@ -3,7 +3,7 @@ import { DEMO_HOME, FAKE_KEY, GROK_COMMAND, bashOutput, permissionRequest, postT
 import { hookPayloadToPixelEvent } from '../shared/model-detector.ts';
 import { applyPixelEvent, buildOfficeSnapshot, createOfficeMachine } from '../shared/state-machine.ts';
 import { MONITOR_COLORS, type PopupDump, type RoomSnapshot, type TaskHistoryEntry } from '../shared/types.ts';
-import { CODEX_NO_HOOK, MONITOR_SCREEN, NO_PROJECT_ROOM, STATE_CUE, STATE_LABEL, creatureBadge, formatDuration, popupLines, quotaBar, roomTabs } from './visuals.ts';
+import { CODEX_NO_HOOK, CODEX_UNTRUSTED, MONITOR_SCREEN, NO_PROJECT_ROOM, STATE_CUE, STATE_LABEL, creatureBadge, formatDuration, popupLines, quotaBar, roomTabs } from './visuals.ts';
 
 describe('STATE_CUE', () => {
   it('gives each busy state its own cue, idle none, and exhausted the countdown', () => {
@@ -67,9 +67,20 @@ describe('popupLines', () => {
     expect(popupLines(neon, 'Prizu')).toEqual(['Prizu · neon', '工作中', 'Neon：審查卡片白話計畫', '已跑 00:01:05', '額度 8%']);
   });
 
-  it('says Codex\'s progress waits for its hook, on the controller wearing the Codex look (第 4 點)', () => {
-    expect(popupLines({ ...neon, id: 'opus', look: 'codex', state: 'idle', task: null, elapsedSec: null }, 'Tobi')).toContain(CODEX_NO_HOOK);
-    expect(popupLines(neon, 'Prizu')).not.toContain(CODEX_NO_HOOK);
+  it('tells how to get Codex\'s progress, on the controller wearing the Codex look, until the room has had a Codex hook event (12/10 第 6 點)', () => {
+    const tobi = { ...neon, id: 'opus' as const, look: 'codex' as const, state: 'idle' as const, task: null, elapsedSec: null };
+    expect(CODEX_NO_HOOK).toBe('看進度：一鍵設定裝 Codex hook，再 /hooks 信任');
+    expect(CODEX_UNTRUSTED).toBe('看進度：到 Codex 輸入 /hooks 信任辦公室的 hook');
+    // Not installed: the setup first. Installed with no event yet: trust it in /hooks. An event seen: no line.
+    expect(popupLines(tobi, 'Tobi', { installed: false, hooked: false })[2]).toBe(CODEX_NO_HOOK);
+    expect(popupLines(tobi, 'Tobi', { installed: true, hooked: false })[2]).toBe(CODEX_UNTRUSTED);
+    const seen = popupLines(tobi, 'Tobi', { installed: true, hooked: true });
+    expect(seen).not.toContain(CODEX_NO_HOOK);
+    expect(seen).not.toContain(CODEX_UNTRUSTED);
+    // Events seen with the item read otherwise (a hook added by hand) need no line either.
+    expect(popupLines(tobi, 'Tobi', { installed: false, hooked: true })).not.toContain(CODEX_NO_HOOK);
+    expect(popupLines(tobi, 'Tobi')).toContain(CODEX_NO_HOOK);
+    expect(popupLines(neon, 'Prizu', { installed: true, hooked: false })).not.toContain(CODEX_UNTRUSTED);
   });
 
   it('says 閒置中 for an idle creature, with no task or elapsed time', () => {

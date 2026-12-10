@@ -69,6 +69,7 @@ const EVENT_KEYS = [
   'background_output_path',
   'background_task_id',
   'background_task_ids',
+  'codex',
   'cwd',
   'delegate_model',
   'detected_model',
@@ -119,6 +120,9 @@ describe('parsePixelEvent', () => {
       { antigravity: { model: 'gemini-4-neon-low', from_claude: true, controller: 'yes' } },
       { antigravity: { model: 'gemini-4-neon-low', from_claude: 'yes' } },
       { antigravity: { model: 'gemini-4-neon-low', from_claude: false, outcome: 'timed_out' } },
+      { codex: 'yes' },
+      { codex: { model: '' } },
+      { codex: { model: 5 } },
       { background_task_id: 5 },
       { background_task_ids: 'b1' },
       { background_task_ids: ['b1', 2] },
@@ -167,6 +171,13 @@ describe('parsePixelEvent', () => {
     expect(agy({ model: null, from_claude: false, controller: false })!.model).toBeNull();
     expect(agy({ from_claude: true })!.model).toBeNull();
     expect(parsePixelEvent(JSON.stringify(base)).antigravity).toBeNull();
+  });
+
+  it('reads a Codex line, its model null when omitted, and older lines with no codex as null (12/10 第 6 點)', () => {
+    const base = { v: 2, ts: '2026-12-10T13:20:00Z', source: 'hook', event: 'Stop' };
+    expect(parsePixelEvent(JSON.stringify({ ...base, codex: { model: 'gpt-5.5' } })).codex).toEqual({ model: 'gpt-5.5' });
+    expect(parsePixelEvent(JSON.stringify({ ...base, codex: {} })).codex).toEqual({ model: null });
+    expect(parsePixelEvent(JSON.stringify(base)).codex).toBeNull();
   });
 
   it('keeps the M2 fields when present', () => {

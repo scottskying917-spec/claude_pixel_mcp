@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { CODEX_SHIM_NAME } from './hook-snippet.ts';
 import type { CustomSoundMime } from './types.ts';
 import { RULES_FILE_NAME } from './workflow.ts';
 
@@ -52,6 +53,8 @@ export interface DataPathsInput {
   userDataDir: string;
   /** Absolute project dir from `PIXEL_OFFICE_PROJECT` or `--project`. */
   projectDir?: string;
+  /** Absolute `CODEX_HOME`, when set: where Codex keeps its hooks.json. Default mode only. */
+  codexHome?: string;
 }
 
 export interface DataPaths {
@@ -93,20 +96,32 @@ export interface DataPaths {
   claudeSettings: string;
   /** agy's hooks: `<setupHome>/.gemini/config/hooks.json`. */
   agyHooks: string;
+  /**
+   * Codex's user hooks (12/10 第 6 點): `<CODEX_HOME>/hooks.json` when it is set, else `<setupHome>/.codex/hooks.json`.
+   * Isolated mode never reads `CODEX_HOME`.
+   */
+  codexHooks: string;
+  /** The `.cmd` file Codex's hook command runs, next to the app's other files. */
+  codexShim: string;
   /** The state the setup window last closed on, next to the app's other files. */
   setupFile: string;
+  /** The office's own settings (12/10 第 7 點): whether the tutorial has been seen. Next to the app's other files. */
+  settingsFile: string;
 }
 
-/** The setup files under `home`. */
-const setupPaths = (home: string, appDir: string) => ({
+/** The setup files under `home`, and Codex's under `codexHome` when given. */
+const setupPaths = (home: string, appDir: string, codexHome?: string) => ({
   setupHome: home,
   claudeSettings: join(home, '.claude', 'settings.json'),
   agyHooks: join(home, '.gemini', 'config', 'hooks.json'),
+  codexHooks: join(codexHome ?? join(home, '.codex'), 'hooks.json'),
+  codexShim: join(appDir, CODEX_SHIM_NAME),
   setupFile: join(appDir, 'setup.json'),
+  settingsFile: join(appDir, 'settings.json'),
 });
 
 /** Where each source lives. Pure: no fs access. Isolated mode never points outside `dataDir`. */
-export function resolveDataPaths({ dataDir, homeDir, userDataDir, projectDir }: DataPathsInput): DataPaths {
+export function resolveDataPaths({ dataDir, homeDir, userDataDir, projectDir, codexHome }: DataPathsInput): DataPaths {
   if (dataDir) {
     return {
       mode: 'isolated',
@@ -147,7 +162,7 @@ export function resolveDataPaths({ dataDir, homeDir, userDataDir, projectDir }: 
     customSoundDir: userDataDir,
     workflowFile: join(userDataDir, 'workflow.json'),
     workflowRules: join(homeDir, '.claude', 'rules', RULES_FILE_NAME),
-    ...setupPaths(homeDir, userDataDir),
+    ...setupPaths(homeDir, userDataDir, codexHome),
   };
 }
 

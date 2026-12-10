@@ -1,4 +1,5 @@
 import type { AccountId, AccountAction, LoginState } from './accounts.ts';
+import type { TutorialPageId } from './tutorial.ts';
 import type { SetupItemId, SetupStatus } from './setup.ts';
 import type { WorkflowBoardDump, WorkflowStatus } from './workflow.ts';
 
@@ -53,7 +54,7 @@ export type CreatureKey = `model:${ModelId}` | `subagent:${string}`;
 
 /** `unmeasured`: a source with no percentage (Grok) that is not at its limit. `unknown`: missing or stale data. */
 export type QuotaStatus = 'ok' | 'low' | 'exhausted' | 'unmeasured' | 'unknown';
-export type QuotaWindow = '5h' | '7d' | 'weekly' | 'state_md';
+export type QuotaWindow = '5h' | '7d' | 'weekly' | 'month' | 'state_md';
 
 export const QUOTA_COLORS = ['normal', 'yellow', 'red', 'gray'] as const;
 export type QuotaColor = (typeof QUOTA_COLORS)[number];
@@ -135,8 +136,13 @@ export interface ModelRowEffort {
 export interface ModelSwitchRow {
   /** `claude:<alias>` or `agy:<id minus the effort>`: what `state()` reports. */
   key: string;
-  /** Plain text for display. */
+  /**
+   * Plain text for display, before the effort column: half-width characters only, so every row's effort lines up in
+   * the menu's monospaced font (12/10 第 5 點). Wide text goes in `note`.
+   */
   label: string;
+  /** Shown after the effort, like 「（目前）」: 「（預設模型）」, 「（未登入）」. Empty for none. */
+  note: string;
   /** Lowest effort first; one entry when there is nothing to choose. */
   efforts: ModelRowEffort[];
   /** The effort the cursor starts on (D4): the current one on the current row, else Medium for Claude Code and High for agy. */
@@ -160,42 +166,46 @@ export interface ModelSwitchMenuData {
   warning: string | null;
   /** Opus has run out under Claude Code: the cursor starts on agy's Opus (M5). From the same snapshot as `rows`. */
   preferAgyOpus: boolean;
-  /** Main was asked to run `agy models` again, past its cache (D7). Isolated mode reads its file either way. */
+  /**
+   * Main ran `agy models` again, past its cache, and checked Codex's login again (12/10 第 9 點); isolated mode reads
+   * its file again instead. Otherwise the list is main's last answer.
+   */
   rescanned: boolean;
-  /** Codex's row shows a logged-out check that main is checking again; the list with `waitCodex` has its answer (第 2 輪第 3 點). */
-  codexChecking: boolean;
 }
 
 export type ModelSwitchResult = { ok: true; controller: ControllerId } | { ok: false; error: string };
 
+/** The menu's first step (12/10 第 9 點), in order: the model step, then the accounts window, one-click setup and the manual. */
+export const MENU_HOME_ITEMS = ['model', 'accounts', 'setup', 'help'] as const;
+export type MenuHomeItem = (typeof MENU_HOME_ITEMS)[number];
+
+/** The model step's detection (12/10 第 9 點): main is asked again, its answer came, or the asking failed. */
+export type MenuDetect = 'running' | 'done' | 'failed';
+
 /** The menu as `window.__pixelOffice.state()` reports it. */
 export interface ModelMenuDump {
   open: boolean;
-  /** `model` picks the controller; `conversation` (12/8) picks how its terminal starts. */
-  step: 'model' | 'conversation';
+  /** `home` picks what to do (12/10 第 9 點), `model` picks the controller, `conversation` (12/8) how its terminal starts. */
+  step: 'home' | 'model' | 'conversation';
+  /** The item under the home step's cursor; null on the other steps. */
+  homeItem: MenuHomeItem | null;
+  /** The model step's detection, kept through the conversation step; null on the home step. */
+  detect: MenuDetect | null;
   /** The model step's cursor and row, kept through the conversation step. */
   selectedIndex: number;
   /** The model rows (`ModelSwitchRow.key`) and each one's efforts, as the user can pick them; `null` for a row with none. */
   models: { key: string; efforts: (Effort | null)[] }[];
-  /** The row under the cursor, its effort now, and what Enter starts there; all null on 「使用說明」 or with no rows. */
+  /** The row under the cursor, its effort now, and what Enter starts there; all null with no rows. */
   selectedModel: string | null;
   selectedEffort: Effort | null;
   selectedController: ControllerId | null;
   selectedClaude: ClaudeLaunch | null;
-  /** The list on screen came from a rescan of `agy models` (D7). */
-  rescanned: boolean;
   /** The conversation step's row keys (`ConversationRow.key`) and the one under its cursor; empty and null elsewhere. */
   rows: string[];
   selectedRow: string | null;
   /** A switch is under way. */
   busy: boolean;
   error: string | null;
-  /** The model step's cursor is on 「新增模型」, the row below the models (12/9 第 4 點). */
-  accountsSelected: boolean;
-  /** The model step's cursor is on 「一鍵設定」, below 「新增模型」 (12/9 第 1 點). */
-  setupSelected: boolean;
-  /** The model step's cursor is on its last row, 「使用說明」, below 「一鍵設定」 (12/9 第 5 點). */
-  helpSelected: boolean;
 }
 
 // ---- Resuming a conversation on a switch (12/8) ----
@@ -390,7 +400,10 @@ export interface RoomSnapshot {
   busy: number;
   /** 「AI 找我」 calls raised while it was not the current room, still waiting for the player to come. */
   findMe: number;
-  /** Its tab shows 「!」: a call waits, or someone in it waits on the player (a permission, a finished turn). */
+  /**
+   * Its tab shows 「!」: it is not the current room, and a call waits there, or someone in it waits on the player (a
+   * permission, a finished turn) and was not yet waiting when the player last left it. Going there clears it.
+   */
   attention: boolean;
 }
 
@@ -400,6 +413,8 @@ export interface OfficeSnapshot {
   generatedAtMs: number;
   /** The current room's controller. While agy is it, Opus's quota comes from the agy group its model runs on: Claude, or Gemini for Neon and Carbon. */
   controller: ControllerId;
+  /** The current room has had an event from Codex's own hook (12/10 第 6 點), so Codex's card shows its work. */
+  codexHooked: boolean;
   /** The current room's: the five fixed creatures first, then one per live subagent. */
   creatures: CreatureSnapshot[];
   /** Every room, in tab order; exactly one is current. */
@@ -573,6 +588,16 @@ export interface OfficeStateDump {
   setup: SetupWindowDump | null;
   /** The accounts window (12/9 第 4 點); null while closed. */
   accounts: AccountsWindowDump | null;
+  /** The tutorial (12/10 第 7 點); null while closed. */
+  tutorial: TutorialDump | null;
+}
+
+/** The tutorial as a test sees it: the page shown, counted from 1 as on screen, of how many, and its picture. */
+export interface TutorialDump {
+  page: number;
+  pages: number;
+  id: TutorialPageId;
+  image: string;
 }
 
 /** The setup window as a test sees it: the step, each item, the cursor, and what the last write did. */

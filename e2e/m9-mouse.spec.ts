@@ -82,7 +82,7 @@ async function arrived(): Promise<OfficeStateDump['player']> {
   return player();
 }
 
-test('M9 a click on the floor walks there tile by tile; a second click changes the goal; an arrow takes over; an open window ignores clicks', async () => {
+test('M9 a click on the floor walks there tile by tile; a second click changes the goal; an arrow takes over; a click outside an open window only closes it', async () => {
   await open();
   const goal = { x: 3, y: 10 };
 
@@ -124,28 +124,27 @@ test('M9 a click on the floor walks there tile by tile; a second click changes t
     expect(await player()).toMatchObject({ tile: at, moving: false, route: null });
   });
 
-  await test.step('with a window open a click does nothing', async () => {
+  await test.step('with a window open a click outside only closes it (12/10 第 8 點): no walk', async () => {
     const at = (await player()).tile;
     await page.keyboard.press('m');
     await expect.poll(async () => (await state()).modelMenu?.open).toBe(true);
     await clickTile(goal);
+    await expect.poll(async () => (await state()).modelMenu?.open).toBe(false);
     await page.waitForTimeout(400);
     expect(await player()).toMatchObject({ tile: at, moving: false, route: null });
-    await page.keyboard.press('Escape');
-    await expect.poll(async () => (await state()).modelMenu?.open).toBe(false);
   });
 });
 
 test('M9 a click on the terminal, the board or the file icon walks there first, then opens it', async () => {
   await open();
 
-  await test.step('the terminal: the player walks beside it, faces it, and the model switch menu opens on a rescan of agy (12/9 D7)', async () => {
+  await test.step('the terminal: the player walks beside it, faces it, and the model step opens, detecting agy again (12/9 D7, 12/10 第 9 點)', async () => {
     await clickTile(office.terminal);
     await walking({ kind: 'terminal', to: { x: 12, y: 11 } }, office.spawn);
     expect((await state()).modelMenu?.open ?? false).toBe(false);
     await expect.poll(async () => (await state()).modelMenu?.open, { timeout: WALK_TIMEOUT }).toBe(true);
     await expect.poll(async () => (await state()).modelMenu?.selectedModel ?? null).toBe('claude:opus');
-    expect((await state()).modelMenu?.rescanned).toBe(true);
+    await expect.poll(async () => (await state()).modelMenu).toMatchObject({ step: 'model', detect: 'done' });
     expect(await player()).toMatchObject({ tile: { x: 12, y: 11 }, facing: 'down', route: null });
     await shot('03-terminal-menu');
     await page.keyboard.press('Escape');

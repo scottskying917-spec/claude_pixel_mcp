@@ -4,7 +4,7 @@
  * Claude Code, and the quota notices (a weekly reset, a temporary workflow running out). Pure: main and renderer share it.
  */
 import type { LoginState } from './accounts.ts';
-import type { CodexUsage } from './codex-usage.ts';
+import { codexLongWindow, type CodexUsage } from './codex-usage.ts';
 import { findAgyGroup, isIsoDate, type QuotaLine } from './formats.ts';
 import { lookOfModel } from './looks.ts';
 import { geminiCreatureOf } from './model-detector.ts';
@@ -245,8 +245,8 @@ export function deskLabels(a: Assignment): Readonly<Record<ModelId, string>> {
 
 // ---- How long a workflow lasts (D6) ----
 
-/** The agy groups whose weekly reset can end a temporary workflow. */
-export const RESET_GROUPS = ['gemini', 'agy-claude'] as const;
+/** The groups whose long reset can end a temporary workflow: agy's weekly ones, and Codex's weekly or monthly one. */
+export const RESET_GROUPS = ['gemini', 'agy-claude', 'codex'] as const;
 export type ResetGroup = (typeof RESET_GROUPS)[number];
 export const EXPIRY_CHOICES = ['none', ...RESET_GROUPS] as const;
 export type ExpiryChoice = (typeof EXPIRY_CHOICES)[number];
@@ -255,7 +255,10 @@ export type Expiry = { kind: 'none' } | { kind: 'until-reset'; group: ResetGroup
 
 export const expiryChoiceOf = (e: Expiry): ExpiryChoice => (e.kind === 'none' ? 'none' : e.group);
 
-export const EXPIRY_NAMES: Readonly<Record<ExpiryChoice, string>> = { none: '一直用', gemini: '到 Gemini 每週額度重置', 'agy-claude': '到 agy Claude 每週額度重置' };
+export const EXPIRY_NAMES: Readonly<Record<ExpiryChoice, string>> = { none: '一直用', gemini: '到 Gemini 每週額度重置', 'agy-claude': '到 agy Claude 每週額度重置', codex: '到 Codex 額度重置' };
+
+/** The reset a temporary workflow waits for, as the rules file names it. */
+const EXPIRY_RESET: Readonly<Record<ResetGroup, string>> = { gemini: 'Gemini 每週額度重置', 'agy-claude': 'agy 的 Claude 群組每週額度重置', codex: 'Codex 額度重置' };
 
 /** The expiry as the board's title shows it: nothing, or 「（到 12/13 06:23）」. */
 export const expiryNote = (e: Expiry): string => (e.kind === 'none' ? '' : `（到 ${shortTime(e.atMs)}）`);
@@ -266,10 +269,15 @@ export const expiryNote = (e: Expiry): string => (e.kind === 'none' ? '' : `（�
 export const WATCHED_GROUPS = ['claude-code', 'gemini', 'agy-claude', 'codex'] as const;
 export type WatchedGroup = (typeof WATCHED_GROUPS)[number];
 
-/** A group's weekly window while it is out or low: what a later reset is measured against. */
+/** How long a group's long window runs: a week, or a month (Codex's free plan, 12/10 第 6 點). */
+export type LongSpan = 'week' | 'month';
+
+/** A group's long window while it is out or low: what a later reset is measured against. */
 export interface LowQuota {
   remainingPct: number;
   resetsAtMs: number;
+  /** Monthly only for Codex's free plan; a file saved before 12/10 第 6 點 has none, and reads as weekly. */
+  span: LongSpan;
 }
 export type LowQuotas = Readonly<Partial<Record<WatchedGroup, LowQuota>>>;
 
@@ -327,7 +335,9 @@ function parseLowQuotas(raw: unknown): LowQuotas {
   const out: Partial<Record<WatchedGroup, LowQuota>> = {};
   for (const group of WATCHED_GROUPS) {
     const v = raw[group];
-    if (isObject(v) && typeof v.remainingPct === 'number' && v.remainingPct >= 0 && v.remainingPct <= 100 && isTime(v.resetsAtMs)) out[group] = { remainingPct: v.remainingPct, resetsAtMs: v.resetsAtMs };
+    if (isObject(v) && typeof v.remainingPct === 'number' && v.remainingPct >= 0 && v.remainingPct <= 100 && isTime(v.resetsAtMs)) {
+      out[group] = { remainingPct: v.remainingPct, resetsAtMs: v.resetsAtMs, span: v.span === 'month' ? 'month' : 'week' };
+    }
   }
   return out;
 }
@@ -401,8 +411,10 @@ export interface WorkflowQuotaInputs {
 }
 
 export interface GroupQuota {
-  /** 0..100, the weekly window's share left; null when unknown or unmeasured. */
-  weeklyPct: number | null;
+  /** 0..100, the long window's share left; null when unknown or unmeasured. */
+  longPct: number | null;
+  /** How long that window runs: a week, or a month for Codex's free plan. A week when nothing reads. */
+  span: LongSpan;
   /** When an exhausted window of the group resets; null while it is not out. */
   pausedUntilMs: number | null;
 }
@@ -410,26 +422,33 @@ export interface GroupQuota {
 /** A 1970 reset means agy has never used that window: no data. */
 const neverUsed = (ms: number) => new Date(ms).getUTCFullYear() === 1970;
 const clampPct = (n: number) => Math.min(100, Math.max(0, n));
-const AGY_GROUP_MODEL: Readonly<Record<ResetGroup, string>> = { gemini: 'Gemini 4 Neon', 'agy-claude': 'Claude Opus' };
+const AGY_GROUP_MODEL: Readonly<Record<'gemini' | 'agy-claude', string>> = { gemini: 'Gemini 4 Neon', 'agy-claude': 'Claude Opus' };
 
-/** A group's weekly window, whatever its age: a reset is measured against the last reading. Null without one. */
-export function weeklyReading(inputs: Pick<WorkflowQuotaInputs, 'statusline' | 'agyUsage' | 'codexUsage'>, group: WatchedGroup): LowQuota | null {
+/** The only conversion from a Codex window's span to a long one. */
+const longSpanOf = (span: '7d' | 'month'): LongSpan => (span === 'month' ? 'month' : 'week');
+
+/**
+ * A group's long window, whatever its age: a reset is measured against the last reading. Null without one. Weekly for
+ * every group but Codex, whose long window is weekly or monthly by its plan (12/10 第 6 點).
+ */
+export function longReading(inputs: Pick<WorkflowQuotaInputs, 'statusline' | 'agyUsage' | 'codexUsage'>, group: WatchedGroup): LowQuota | null {
   if (group === 'codex') {
-    const week = inputs.codexUsage?.secondary;
-    return week && week.resetsAtMs !== null ? { remainingPct: clampPct(100 - week.usedPercent), resetsAtMs: week.resetsAtMs } : null;
+    const long = codexLongWindow(inputs.codexUsage);
+    if (long === null || long.window.resetsAtMs === null) return null;
+    return { remainingPct: clampPct(100 - long.window.usedPercent), resetsAtMs: long.window.resetsAtMs, span: longSpanOf(long.span) };
   }
   if (group === 'claude-code') {
     const week = inputs.statusline?.rate_limits.seven_day;
-    return week ? { remainingPct: clampPct(100 - week.used_percentage), resetsAtMs: week.resets_at * 1000 } : null;
+    return week ? { remainingPct: clampPct(100 - week.used_percentage), resetsAtMs: week.resets_at * 1000, span: 'week' } : null;
   }
   const usage = inputs.agyUsage?.data;
   const bucket = usage && findAgyGroup(usage, AGY_GROUP_MODEL[group])?.buckets.find((b) => b.window === 'weekly');
   if (!bucket) return null;
   const resetsAtMs = Date.parse(bucket.reset_time);
-  return neverUsed(resetsAtMs) ? null : { remainingPct: clampPct(bucket.remaining_fraction * 100), resetsAtMs };
+  return neverUsed(resetsAtMs) ? null : { remainingPct: clampPct(bucket.remaining_fraction * 100), resetsAtMs, span: 'week' };
 }
 
-/** Each group's weekly share left (fresh readings only) and whether it is out, as the creatures' colors read it. */
+/** Each group's long share left (fresh readings only) and whether it is out, as the creatures' colors read it. */
 export function groupQuotas(inputs: WorkflowQuotaInputs, nowMs: number): Readonly<Record<QuotaGroup, GroupQuota>> {
   const fresh = {
     'claude-code': inputs.statusline !== null && nowMs - Date.parse(inputs.statusline.updated_at) <= STATUSLINE_STALE_MS,
@@ -445,12 +464,14 @@ export function groupQuotas(inputs: WorkflowQuotaInputs, nowMs: number): Readonl
   };
   const of = (group: WatchedGroup): GroupQuota => {
     const q = normalized[group];
+    const long = longReading(inputs, group);
     return {
-      weeklyPct: fresh[group] ? (weeklyReading(inputs, group)?.remainingPct ?? null) : null,
+      longPct: fresh[group] ? (long?.remainingPct ?? null) : null,
+      span: long?.span ?? 'week',
       pausedUntilMs: q.status === 'exhausted' && q.resetsAtEpochMs !== null && q.resetsAtEpochMs > nowMs ? q.resetsAtEpochMs : null,
     };
   };
-  return { 'claude-code': of('claude-code'), gemini: of('gemini'), 'agy-claude': of('agy-claude'), codex: of('codex'), grok: { weeklyPct: null, pausedUntilMs: null } };
+  return { 'claude-code': of('claude-code'), gemini: of('gemini'), 'agy-claude': of('agy-claude'), codex: of('codex'), grok: { longPct: null, span: 'week', pausedUntilMs: null } };
 }
 
 /** The model name a STATE.md 額度 line must hold, as a dash-separated word, to pause a runner; null: none can. */
@@ -462,7 +483,8 @@ function familyOf(r: Runner): string | null {
 
 export interface OptionQuota {
   group: QuotaGroup;
-  weeklyPct: number | null;
+  longPct: number | null;
+  span: LongSpan;
   /** Grayed until then (D7): its group is out, or the current room's STATE.md pauses its model. Still selectable. */
   pausedUntilMs: number | null;
 }
@@ -476,20 +498,22 @@ export function optionQuota(r: Runner, controller: ControllerId, groups: Readonl
     .map((line) => Date.parse(line.resetsAt))
     .filter((ms) => ms > nowMs);
   const until = [groups[group].pausedUntilMs, ...stateResets].filter((ms): ms is number => ms !== null);
-  return { group, weeklyPct: groups[group].weeklyPct, pausedUntilMs: until.length === 0 ? null : Math.max(...until) };
+  return { group, longPct: groups[group].longPct, span: groups[group].span, pausedUntilMs: until.length === 0 ? null : Math.max(...until) };
 }
 
-/** 「Gemini 每週 7%」, 「Grok 未量測」 or 「Claude Code 每週 --」 when unknown. */
-export function quotaText(q: Pick<OptionQuota, 'group' | 'weeklyPct'>): string {
+const SPAN_NAMES: Readonly<Record<LongSpan, string>> = { week: '每週', month: '每月' };
+
+/** 「Gemini 每週 7%」, 「Codex 每月 100%」, 「Grok 未量測」 or 「Claude Code 每週 --」 when unknown. */
+export function quotaText(q: Pick<OptionQuota, 'group' | 'longPct' | 'span'>): string {
   if (q.group === 'grok') return 'Grok 未量測';
-  return `${QUOTA_GROUP_NAMES[q.group]} 每週 ${q.weeklyPct === null ? '--' : `${Math.round(q.weeklyPct)}%`}`;
+  return `${QUOTA_GROUP_NAMES[q.group]} ${SPAN_NAMES[q.span]} ${q.longPct === null ? '--' : `${Math.round(q.longPct)}%`}`;
 }
 
 export const pausedText = (untilMs: number): string => `（額度用完，${shortTime(untilMs)} 恢復）`;
 
-/** When a temporary workflow tied to `group` would end: its weekly reset, if one is ahead. */
+/** When a temporary workflow tied to `group` would end: its long window's reset, if one is ahead. */
 export function resetTimeOf(inputs: Pick<WorkflowQuotaInputs, 'statusline' | 'agyUsage' | 'codexUsage'>, group: ResetGroup, nowMs: number): number | null {
-  const reading = weeklyReading(inputs, group);
+  const reading = longReading(inputs, group);
   return reading !== null && reading.resetsAtMs > nowMs ? reading.resetsAtMs : null;
 }
 
@@ -515,6 +539,8 @@ const RESET_SUMMARY: Readonly<Record<WatchedGroup, string>> = {
   'agy-claude': 'agy 的 Claude 每週額度恢復了',
   codex: 'Codex 每週額度恢復了',
 };
+/** Only Codex has a monthly window (its free plan). */
+const MONTHLY_RESET_SUMMARY = 'Codex 每月額度恢復了';
 export const EXPIRY_SUMMARY = '暫行分工到期，點這裡改回標準分工';
 
 const caller = (model: ModelId, reason: FindMeCall['reason'], id: string, atMs: number, summary: string): FindMeCall => ({
@@ -529,9 +555,9 @@ const caller = (model: ModelId, reason: FindMeCall['reason'], id: string, atMs: 
   summary,
 });
 
-/** Neon brings the news of a Gemini reset, Opus of Claude Code's or agy's Claude group. */
+/** Neon brings the news of a Gemini reset, Opus of Claude Code's, agy's Claude group's or Codex's. */
 export const quotaResetCall = (group: WatchedGroup, low: LowQuota, atMs: number): FindMeCall =>
-  caller(group === 'gemini' ? 'neon' : 'opus', 'quota_reset', `${group}:${low.resetsAtMs}`, atMs, RESET_SUMMARY[group]);
+  caller(group === 'gemini' ? 'neon' : 'opus', 'quota_reset', `${group}:${low.resetsAtMs}`, atMs, low.span === 'month' ? MONTHLY_RESET_SUMMARY : RESET_SUMMARY[group]);
 
 export const workflowExpiredCall = (active: ActiveWorkflow, atMs: number): FindMeCall =>
   caller('opus', 'workflow_expired', `${active.appliedAtMs}:${active.expiry.kind === 'none' ? 0 : active.expiry.atMs}`, atMs, EXPIRY_SUMMARY);
@@ -644,7 +670,7 @@ export function renderWorkflowRules({ active, templateName, utcOffsetMin }: Rule
   const until =
     expiry.kind === 'none'
       ? '期限：一直用，直到使用者在分工板改掉。'
-      : `期限：到 ${stampAt(expiry.atMs, utcOffsetMin)}（${expiry.group === 'gemini' ? 'Gemini 每週額度重置' : 'agy 的 Claude 群組每週額度重置'}）。過了這個時間，在 session 開始時提醒使用者到像素辦公室的分工板改回標準分工；使用者改回之前，仍照這份分工做。`;
+      : `期限：到 ${stampAt(expiry.atMs, utcOffsetMin)}（${EXPIRY_RESET[expiry.group]}）。過了這個時間，在 session 開始時提醒使用者到像素辦公室的分工板改回標準分工；使用者改回之前，仍照這份分工做。`;
   return [
     '# 多模型分工（像素辦公室產生）',
     '',

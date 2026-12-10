@@ -182,10 +182,10 @@ pstack 的席位：
 | 要顯示的東西 | 資料來源 | 辦公室現況 |
 |---|---|---|
 | 誰擔任哪個角色、暫行分工的期限 | 分工板寫出的 `~/.claude/rules/pixel-office-workflow.md`；設定存在 `%APPDATA%\claude-pixel-office\workflow.json` | 分工板可以選、存成模板、寫入；Claude Code 開新 session 時自動載入規則檔。「停用」會刪掉規則檔，回到照 CLAUDE.md 做；解除安裝不會刪它 |
-| 各群組的每週剩餘額度和重置時間 | `agy usage --json` 的 `weekly` bucket、Claude Code 狀態列的 7 天額度 | 分工板每個選項旁邊顯示「Gemini 每週 N%」等 |
+| 各群組的每週剩餘額度和重置時間 | `agy usage --json` 的 `weekly` bucket、Claude Code 狀態列的 7 天額度、Codex 的 `~/.codex/sessions` 紀錄（免費方案只有每月的額度） | 分工板每個選項旁邊顯示「Gemini 每週 N%」等；Codex 寫「Codex 每週 N%」或「Codex 每月 N%」 |
 | 暫停或用完的模型 | 綁定專案 `.ai/STATE.md` 的「## 額度」區塊，以及 agy 群組用完 | 選項變灰，寫出恢復時間，仍然可以選 |
 | 額度重置的提醒 | 同上，每次讀到新的額度就比對 | 每週額度用完或低於 10% 時記住它的重置時間，時間一到，Prizu 或 Koru 就走過來通知（找我紀錄、通知條、Windows 通知）。和原本的 Windows 排程提醒一樣看時間，不等新的讀數，因為 Claude Code 的額度只在它執行時更新 |
-| 暫行分工到期 | 寫入時選的期限（Gemini 或 agy Claude 的每週重置時間） | 到期時 Koru 走過來說「暫行分工到期，點這裡改回標準分工」；點了打開分工板，按 Enter 才改回來 |
+| 暫行分工到期 | 寫入時選的期限（Gemini 或 agy Claude 的每週重置時間，或 Codex 的額度重置（免費方案是每月）） | 到期時 Koru 走過來說「暫行分工到期，點這裡改回標準分工」；點了打開分工板，按 Enter 才改回來 |
 
 各席位的選項（推薦的排第一個，後面寫「（推薦）」）：
 

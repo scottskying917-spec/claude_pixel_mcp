@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AccountAction, AccountId, AccountStatus, LoginState } from '../shared/accounts.ts';
+import { dismiss } from './click-outside.ts';
 import { ACCOUNTS_TEXT, AccountsWindow, RECHECK_MS, accountsKeyAction, accountsLines, opensAccounts, type AccountsState, type Timer } from './accounts-window.ts';
 import type { KeyInput } from './model-switch-menu.ts';
 
@@ -165,6 +166,23 @@ describe('the window', () => {
     expect(t.checks).toHaveLength(2);
   });
 
+  it('asks at once when the office gets the focus back, not again while a check runs, and never while closed (12/10 第 4 點)', async () => {
+    const t = await opened();
+    t.win.recheckNow();
+    expect(t.checks).toHaveLength(2);
+    expect(t.timers[0].cleared).toBe(true);
+    // A check runs: the focus asks nothing more.
+    t.win.recheckNow();
+    expect(t.checks).toHaveLength(2);
+    t.checks[1].resolve([...FIRST.slice(0, 3), status('grok', true, 'logged_in')]);
+    await flush();
+    expect(t.win.dump()).toMatchObject({ checks: 2, notice: ACCOUNTS_TEXT.nowLoggedIn('grok') });
+    expect(t.timers.filter((x) => !x.cleared).map((x) => x.ms)).toEqual([RECHECK_MS]);
+    t.press('Escape');
+    t.win.recheckNow();
+    expect(t.checks).toHaveLength(2);
+  });
+
   it('an answer that comes after the window closed is dropped and starts no new check', async () => {
     const t = await opened();
     t.tick();
@@ -194,5 +212,25 @@ describe('the window', () => {
     t.win.open();
     t.win.open();
     expect(t.checks).toHaveLength(1);
+  });
+});
+
+describe('a click outside the window (12/10 第 8 點)', () => {
+  it('closes it from the confirm step, and leaves it open while a terminal opens', async () => {
+    const t = await opened();
+    t.press('Enter');
+    expect(t.win.dump()).toMatchObject({ step: 'confirm' });
+    expect(dismiss(t.win)).toBe(true);
+    expect(t.win.isOpen).toBe(false);
+
+    const busy = await opened();
+    busy.press('Enter');
+    busy.press('Enter');
+    expect(busy.win.dump()).toMatchObject({ step: 'busy' });
+    expect(dismiss(busy.win)).toBe(false);
+    expect(busy.win.dump()).toMatchObject({ step: 'busy' });
+    busy.runs[0].reply.resolve({ ok: true });
+    await flush();
+    expect(dismiss(busy.win)).toBe(true);
   });
 });

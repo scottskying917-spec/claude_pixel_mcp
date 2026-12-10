@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { AGY_HOOK_EVENTS, HOOK_EVENTS, agyCommandLine, packagedAgyHookSnippet, packagedHookSnippet } from './hook-snippet.ts';
-import { inspectSetup, planInstall, planRemove, promptsSetup, setupSignature, type SetupInput, type SetupItemId } from './setup.ts';
+import { AGY_HOOK_EVENTS, CODEX_HOOK_EVENTS, HOOK_EVENTS, agyCommandLine, codexShimText, packagedAgyHookSnippet, packagedHookSnippet } from './hook-snippet.ts';
+import { codexHooksHold, inspectSetup, planInstall, planRemove, promptsSetup, setupSignature, type SetupInput, type SetupItemId } from './setup.ts';
 import { encodeWrap, statuslineCommand, type StatuslineTarget } from './statusline.ts';
 
 const EXE = 'C:\\Users\\demo\\AppData\\Local\\Programs\\Pixel Office\\Pixel Office.exe';
@@ -15,7 +15,19 @@ const THEIR_LINE = { type: 'command', command: 'python ~/.claude/statusline.py',
 const THEIRS = { model: 'opus', hooks: { Stop: [{ matcher: '', hooks: [THEIR_HOOK] }], UserPromptSubmit: [{ hooks: [THEIR_HOOK] }] }, statusLine: THEIR_LINE, env: { A: '1' } };
 
 const json = (value: unknown, indent: string | number = 2) => `${JSON.stringify(value, null, indent)}\n`;
-const input = (over: Partial<SetupInput> = {}): SetupInput => ({ claudeSettings: null, claudeDir: true, agyHooks: null, agyDir: true, quotaSeen: false, target: TARGET, ...over });
+const SHIM = 'C:\\Users\\demo\\AppData\\Roaming\\claude-pixel-office\\pixel-office-codex-hook.cmd';
+const input = (over: Partial<SetupInput> = {}): SetupInput => ({
+  claudeSettings: null,
+  claudeDir: true,
+  agyHooks: null,
+  agyDir: true,
+  codexHooks: null,
+  codexDir: false,
+  codexShim: { path: SHIM, text: null },
+  quotaSeen: false,
+  target: TARGET,
+  ...over,
+});
 const statusOf = (i: SetupInput) => Object.fromEntries(inspectSetup(i).map((item) => [item.id, item.status]));
 const ALL: SetupItemId[] = ['hooks', 'statusline', 'agy'];
 
@@ -37,11 +49,12 @@ describe('inspectSetup', () => {
       ['hooks', 'missing', true, true, false],
       ['statusline', 'none', true, true, false],
       ['agy', 'missing', true, true, false],
+      ['codex', 'not-installed', false, false, false],
     ]);
   });
 
   it('no ~/.claude or no ~/.gemini: that side is not installed, and nothing is offered there', () => {
-    expect(statusOf(input({ claudeDir: false, agyDir: false }))).toEqual({ hooks: 'not-installed', statusline: 'not-installed', agy: 'not-installed' });
+    expect(statusOf(input({ claudeDir: false, agyDir: false }))).toEqual({ hooks: 'not-installed', statusline: 'not-installed', agy: 'not-installed', codex: 'not-installed' });
     expect(inspectSetup(input({ claudeDir: false, agyDir: false })).some((i) => i.suggested || i.installable)).toBe(false);
   });
 
@@ -54,8 +67,8 @@ describe('inspectSetup', () => {
   it('a file that is not JSON is unreadable for both Claude Code items and never written', () => {
     for (const bad of ['{ "hooks": ', '[]']) {
       const i = input({ claudeSettings: bad, agyHooks: '{' });
-      expect(statusOf(i), bad).toEqual({ hooks: 'unreadable', statusline: 'unreadable', agy: 'unreadable' });
-      expect(inspectSetup(i).every((item) => item.reason), bad).toBe(true);
+      expect(statusOf(i), bad).toEqual({ hooks: 'unreadable', statusline: 'unreadable', agy: 'unreadable', codex: 'not-installed' });
+      expect(inspectSetup(i).filter((item) => item.id !== 'codex').every((item) => item.reason), bad).toBe(true);
       expect(planInstall(i, ALL)).toEqual({});
       expect(planRemove(i)).toEqual({});
     }
@@ -76,7 +89,7 @@ describe('inspectSetup', () => {
 
   it('an install path a shell or cmd cannot carry is unsupported, with the reason', () => {
     const items = inspectSetup(input({ target: { exe: 'C:\\100%\\$x\\Pixel Office.exe', script: SCRIPT, shell: 'bash' } }));
-    expect(items.map((i) => i.status)).toEqual(['missing', 'unsupported', 'unsupported']);
+    expect(items.map((i) => i.status)).toEqual(['missing', 'unsupported', 'unsupported', 'not-installed']);
     expect(items[1].reason).toBe('安裝資料夾的路徑有 " $ ` \\ 這類字元，Git Bash 的狀態列寫不進去');
     expect(items[2].reason).toBe('安裝資料夾的路徑有 " 或 %，agy 的指令列寫不進去');
     expect(inspectSetup(input({ target: { ...TARGET, exe: "C:\\it's\\Pixel Office.exe", shell: 'powershell' } }))[1].reason).toBe("安裝資料夾的路徑有 ' 或彎引號，PowerShell 的狀態列寫不進去");
@@ -113,7 +126,7 @@ describe('planInstall', () => {
     const after = install(input());
     expect(settings(after)).toEqual({ ...packagedHookSnippet(EXE), statusLine: { type: 'command', command: OURS } });
     expect(JSON.parse(after.agyHooks as string)).toEqual(packagedAgyHookSnippet(EXE));
-    expect(statusOf(after)).toEqual({ hooks: 'installed', statusline: 'ours', agy: 'installed' });
+    expect(statusOf(after)).toEqual({ hooks: 'installed', statusline: 'ours', agy: 'installed', codex: 'not-installed' });
     expect(inspectSetup(after).some((i) => i.suggested)).toBe(false);
   });
 
@@ -143,7 +156,7 @@ describe('planInstall', () => {
     const after = install(input({ claudeSettings: json(THEIRS) }), ['hooks']);
     expect(settings(after).statusLine).toEqual(THEIR_LINE);
     expect(after.agyHooks).toBeNull();
-    expect(statusOf(after)).toEqual({ hooks: 'installed', statusline: 'other', agy: 'missing' });
+    expect(statusOf(after)).toEqual({ hooks: 'installed', statusline: 'other', agy: 'missing', codex: 'not-installed' });
   });
 
   it('a moved install: the old path becomes the new one in place, an event never runs the office twice, and an old wrap keeps its command', () => {
@@ -153,7 +166,7 @@ describe('planInstall', () => {
       claudeSettings: json({ hooks: { ...old.hooks, Stop: [...old.hooks.Stop, { hooks: [packagedHookSnippet(EXE).hooks.Stop[0].hooks[0]] }], Retired: old.hooks.Stop }, statusLine: { type: 'command', command: oldLine } }),
       agyHooks: json(packagedAgyHookSnippet(OLD_EXE)),
     });
-    expect(statusOf(start)).toEqual({ hooks: 'stale', statusline: 'stale', agy: 'stale' });
+    expect(statusOf(start)).toEqual({ hooks: 'stale', statusline: 'stale', agy: 'stale', codex: 'not-installed' });
     const after = install(start);
     const s = settings(after);
     for (const event of HOOK_EVENTS) expect(s.hooks[event], event).toEqual([{ hooks: [{ type: 'command', command: EXE, args: ['--hook'], async: true, timeout: 5 }] }]);
@@ -161,7 +174,7 @@ describe('planInstall', () => {
     expect(s.hooks.Retired).toBeUndefined();
     expect(s.statusLine.command).toBe(statuslineCommand(TARGET, THEIR_LINE.command));
     expect(JSON.parse(after.agyHooks as string)).toEqual(packagedAgyHookSnippet(EXE));
-    expect(statusOf(after)).toEqual({ hooks: 'installed', statusline: 'wrapped', agy: 'installed' });
+    expect(statusOf(after)).toEqual({ hooks: 'installed', statusline: 'wrapped', agy: 'installed', codex: 'not-installed' });
   });
 
   it("a status line written for the other shell is stale and moves to this shell's form", () => {
@@ -287,7 +300,7 @@ describe('planRemove', () => {
     for (const target of blocked) {
       const i = { ...installed, target };
       const items = inspectSetup(i);
-      expect(items.every((item) => item.removable), JSON.stringify(target)).toBe(true);
+      expect(items.filter((item) => item.id !== 'codex').every((item) => item.removable), JSON.stringify(target)).toBe(true);
       const back = remove(i);
       expect([back.claudeSettings, back.agyHooks], JSON.stringify(target)).toEqual(['{}\n', '{}\n']);
     }
@@ -307,7 +320,7 @@ describe('promptsSetup', () => {
     const hooked = install(input({ claudeSettings: json(THEIRS) }), ['hooks', 'agy']);
     for (const quotaSeen of [false, true]) {
       const items = inspectSetup({ ...hooked, quotaSeen });
-      expect(items.map((i) => i.status)).toEqual(['installed', quotaSeen ? 'other-has-quota' : 'other', 'installed']);
+      expect(items.map((i) => i.status)).toEqual(['installed', quotaSeen ? 'other-has-quota' : 'other', 'installed', 'not-installed']);
       expect(promptsSetup(items, null)).toBe(false);
     }
     expect(inspectSetup(hooked)[1].suggested).toBe(true);
@@ -318,7 +331,7 @@ describe('promptsSetup', () => {
     const seen = inspectSetup({ ...base, quotaSeen: true });
     const unseen = inspectSetup(base);
     expect(setupSignature(seen)).toBe(setupSignature(unseen));
-    expect(setupSignature(seen)).toBe('hooks:missing,statusline:other,agy:missing');
+    expect(setupSignature(seen)).toBe('hooks:missing,statusline:other,agy:missing,codex:not-installed');
     expect(promptsSetup(unseen, setupSignature(seen))).toBe(false);
     expect(promptsSetup(seen, setupSignature(unseen))).toBe(false);
   });
@@ -326,7 +339,7 @@ describe('promptsSetup', () => {
   it('opens by itself while something is suggested, until closed on that same state; a change opens it again', () => {
     const items = inspectSetup(input());
     expect(promptsSetup(items, null)).toBe(true);
-    expect(setupSignature(items)).toBe('hooks:missing,statusline:none,agy:missing');
+    expect(setupSignature(items)).toBe('hooks:missing,statusline:none,agy:missing,codex:not-installed');
     expect(promptsSetup(items, setupSignature(items))).toBe(false);
     const moved = inspectSetup(input({ claudeSettings: json(packagedHookSnippet(OLD_EXE)) }));
     expect(promptsSetup(moved, setupSignature(items))).toBe(true);
@@ -334,3 +347,159 @@ describe('promptsSetup', () => {
     expect(promptsSetup(inspectSetup(input({ claudeDir: false, agyDir: false })), null)).toBe(false);
   });
 });
+
+describe('Codex hook (12/10 第 6 點)', () => {
+  /** Shaped like a real user's file: Codex's import of a Claude Code PreToolUse hook. */
+  const USERS_TEXT = `${JSON.stringify(
+    { hooks: { PreToolUse: [{ matcher: 'Bash|PowerShell', hooks: [{ type: 'command', command: `"C:/Python/python.exe" -I 'C:\\Users\\demo\\.codex\\hooks\\block.py'`, timeout: 10 }] }] } },
+    null,
+    2,
+  )}\n`;
+  const SHIM_TEXT = codexShimText(EXE);
+  const codex = (over: Partial<SetupInput> = {}) => input({ claudeDir: false, agyDir: false, codexDir: true, codexHooks: USERS_TEXT, ...over });
+  const codexItemOf = (i: SetupInput) => inspectSetup(i).find((item) => item.id === 'codex')!;
+  /** Installs Codex, and returns the next input with what the files hold afterwards. */
+  function installCodex(i: SetupInput): SetupInput {
+    const w = planInstall(i, ['codex']);
+    return { ...i, codexHooks: w.codexHooks ?? i.codexHooks, codexShim: { ...i.codexShim, text: w.codexShim === undefined ? i.codexShim.text : w.codexShim } };
+  }
+  function removeCodex(i: SetupInput): SetupInput {
+    const w = planRemove(i);
+    return { ...i, codexHooks: w.codexHooks ?? i.codexHooks, codexShim: { ...i.codexShim, text: w.codexShim === undefined ? i.codexShim.text : w.codexShim } };
+  }
+  const hooksOf = (i: SetupInput) => JSON.parse(i.codexHooks as string).hooks;
+  const ours = (event: string, command = SHIM) =>
+    event === 'SessionEnd'
+      ? { hooks: [{ type: 'command', command, timeout: 3 }] }
+      : ['PreToolUse', 'PostToolUse', 'PermissionRequest'].includes(event)
+        ? { matcher: '.*', hooks: [{ type: 'command', command, timeout: 5, async: true }] }
+        : { hooks: [{ type: 'command', command, timeout: 5, async: true }] };
+
+  it('no Codex folder: not installed, nothing offered; with one and no office hook: missing and checked', () => {
+    expect(codexItemOf(input())).toMatchObject({ status: 'not-installed', installable: false, suggested: false, removable: false });
+    expect(codexItemOf(codex())).toMatchObject({ status: 'missing', installable: true, suggested: true, removable: false });
+    expect(codexItemOf(codex({ codexHooks: null })).status).toBe('missing');
+  });
+
+  it("install: the shim runs this exe with --hook --codex in CRLF, and every event runs the shim's bare path; the user's entry, its event and the key order stay", () => {
+    expect(SHIM_TEXT).toBe(`@"${EXE}" --hook --codex\r\n`);
+    const after = installCodex(codex());
+    expect(after.codexShim.text).toBe(SHIM_TEXT);
+    const hooks = hooksOf(after);
+    expect(Object.keys(hooks)).toEqual(['PreToolUse', ...CODEX_HOOK_EVENTS.filter((e) => e !== 'PreToolUse')]);
+    expect(hooks.PreToolUse).toEqual([JSON.parse(USERS_TEXT).hooks.PreToolUse[0], ours('PreToolUse')]);
+    for (const event of CODEX_HOOK_EVENTS.filter((e) => e !== 'PreToolUse')) expect(hooks[event], event).toEqual([ours(event)]);
+    expect(codexItemOf(after)).toMatchObject({ status: 'installed', suggested: false, removable: true });
+    // Nothing else is planned for an item that was not asked for.
+    expect(planInstall(codex(), ['hooks', 'agy'])).toEqual({});
+  });
+
+  it('is idempotent, and a remove gives back the user file byte for byte and deletes the shim', () => {
+    const after = installCodex(codex());
+    expect(planInstall(after, ['codex'])).toEqual({});
+    const back = removeCodex(after);
+    expect(back.codexHooks).toBe(USERS_TEXT);
+    expect(back.codexShim.text).toBeNull();
+    expect(codexItemOf(back).status).toBe('missing');
+    // A file the office created ends as {}.
+    expect(removeCodex(installCodex(codex({ codexHooks: null }))).codexHooks).toBe('{}\n');
+  });
+
+  it('some events only: partial, not checked; an install fills in the rest', () => {
+    const some = codex({ codexHooks: json({ hooks: { Stop: [ours('Stop')] } }), codexShim: { path: SHIM, text: SHIM_TEXT } });
+    expect(codexItemOf(some)).toMatchObject({ status: 'partial', suggested: false, installable: true, missingEvents: CODEX_HOOK_EVENTS.filter((e) => e !== 'Stop') });
+    expect(codexItemOf(installCodex(some)).status).toBe('installed');
+  });
+
+  it('stale: a hook that runs another shim, a shim gone, or a shim that runs another exe; an install moves each in place', () => {
+    const installed = installCodex(codex());
+    const otherShim = 'D:\\Other\\pixel-office-codex-hook.cmd';
+    const moved = { ...installed, codexHooks: (installed.codexHooks as string).replaceAll(JSON.stringify(SHIM).slice(1, -1), JSON.stringify(otherShim).slice(1, -1)) };
+    expect(codexItemOf(moved)).toMatchObject({ status: 'stale', suggested: true });
+    expect(hooksOf(installCodex(moved))).toEqual(hooksOf(installed));
+    const gone = { ...installed, codexShim: { path: SHIM, text: null } };
+    expect(codexItemOf(gone).status).toBe('stale');
+    expect(planInstall(gone, ['codex'])).toEqual({ codexShim: SHIM_TEXT });
+    const oldExe = { ...installed, codexShim: { path: SHIM, text: codexShimText(OLD_EXE) } };
+    expect(codexItemOf(oldExe).status).toBe('stale');
+    expect(planInstall(oldExe, ['codex'])).toEqual({ codexShim: SHIM_TEXT });
+  });
+
+  it("knows its own hook by the office shim's name or an office exe run with --hook --codex, and never touches another (F1)", () => {
+    const byHand = codex({ codexHooks: json({ hooks: { Stop: [{ hooks: [{ type: 'command', command: `"${OLD_EXE}" --hook --codex` }] }] } }) });
+    expect(codexItemOf(byHand).status).toBe('stale');
+    expect(removeCodex(byHand).codexHooks).toBe('{}\n');
+    const quoted = codex({ codexHooks: json({ hooks: { Stop: [{ hooks: [{ type: 'command', command: `"${SHIM}"` }] }] } }) });
+    expect(codexItemOf(quoted).status).not.toBe('missing');
+    // A user's own hooks: another codex-hook.cmd, a name that only starts like the office's, --hook --codex from another program.
+    const users = [
+      { type: 'command', command: 'C:\\tools\\codex-hook.cmd' },
+      { type: 'command', command: 'C:\\tools\\pixel-office-codex-hook.cmd.bak' },
+      { type: 'command', command: 'C:\\tools\\my-pixel-office-codex-hook.cmd' },
+      { type: 'command', command: '"C:\\tools\\notify.exe" --hook --codex' },
+      { type: 'command', command: `"${OLD_EXE}" --hook --codex --verbose` },
+      { type: 'command', command: 'notify --hook' },
+    ];
+    const text = json({ hooks: { Stop: [{ hooks: users }] } });
+    const theirs = codex({ codexHooks: text });
+    expect(codexItemOf(theirs).status).toBe('missing');
+    expect(planRemove(theirs)).toEqual({});
+    const after = installCodex(theirs);
+    expect(hooksOf(after).Stop).toEqual([{ hooks: users }, ours('Stop')]);
+    expect(codexItemOf(after).status).toBe('installed');
+    expect(removeCodex(after).codexHooks).toBe(text);
+  });
+
+  it('a remove deletes the shim only once no hook is left to run it (F2)', () => {
+    const shim = { path: SHIM, text: SHIM_TEXT };
+    expect(planRemove(codex({ codexShim: shim })).codexShim).toBeNull();
+    expect(planRemove(codex({ codexDir: false, codexHooks: null, codexShim: shim })).codexShim).toBeNull();
+    for (const bad of ['{ "hooks": ', json({ hooks: { Stop: {} } }), { error: 'EACCES' }]) {
+      expect(planRemove(codex({ codexHooks: bad, codexShim: shim })), JSON.stringify(bad)).toEqual({});
+    }
+    expect(codexHooksHold(null)).toBe('none');
+    expect(codexHooksHold(USERS_TEXT)).toBe('none');
+    expect(codexHooksHold(installCodex(codex()).codexHooks)).toBe('office');
+    expect(codexHooksHold('{ "hooks": ')).toBe('unknown');
+    expect(codexHooksHold({ error: 'EBUSY' })).toBe('unknown');
+  });
+
+  it('unsupported: a shim path outside the allowlist, or an exe path with " or % or a non-ASCII letter; still removable (F3, F4)', () => {
+    const shimIn = (folder: string) => `C:\\Users\\${folder}\\pixel-office-codex-hook.cmd`;
+    for (const folder of ['Demo User', "o'neil", 'a$b', 'a;b', 'a,b', 'a=b', 'a`b', 'a{b}', 'a&b', '(x)', '100%', 'hi!', 'a^b', 'a|b', 'a<b>', 'a"b']) {
+      const path = shimIn(folder);
+      const item = codexItemOf(codex({ codexShim: { path, text: null } }));
+      expect(item, path).toMatchObject({ status: 'unsupported', installable: false, suggested: false, removable: false });
+      expect(item.reason, path).toBe('辦公室資料夾的路徑只能有英文字母、數字、. _ - 和中文這類文字；有空格或其他符號時，Codex 的 hook 指令不能加引號，所以裝不了');
+      expect(planInstall(codex({ codexShim: { path, text: null } }), ['codex']), path).toEqual({});
+    }
+    // A share or a relative path has no drive.
+    for (const path of ['\\\\server\\share\\pixel-office-codex-hook.cmd', 'pixel-office-codex-hook.cmd']) expect(codexItemOf(codex({ codexShim: { path, text: null } })).status, path).toBe('unsupported');
+    // Non-ASCII letters reach cmd and PowerShell as UTF-16: allowed.
+    for (const folder of ['小明', 'José', 'demo.user_1-2']) expect(codexItemOf(codex({ codexShim: { path: shimIn(folder), text: null } })).status, folder).toBe('missing');
+    expect(codexItemOf(codex({ target: { ...TARGET, exe: 'C:\\100%\\Pixel Office.exe' } })).reason).toContain('Codex 的 hook 轉接檔寫不進去');
+    // cmd reads the shim in the OEM code page: the exe's path stays ASCII.
+    for (const exe of ['C:\\Users\\小明\\AppData\\Local\\Programs\\Pixel Office\\Pixel Office.exe', 'C:\\Programs\\José\\Pixel Office.exe']) {
+      const item = codexItemOf(codex({ target: { ...TARGET, exe } }));
+      expect(item, exe).toMatchObject({ status: 'unsupported', installable: false });
+      expect(item.reason).toBe('安裝資料夾的路徑有非英文的字元，Codex 的 hook 轉接檔用 cmd 讀會讀錯：請把 Pixel Office 裝到路徑只有英文字母和數字的資料夾');
+    }
+    expect(/^[\x00-\x7F]*$/.test(installCodex(codex()).codexShim.text as string)).toBe(true);
+    const installed = installCodex(codex());
+    const blocked = { ...installed, codexShim: { path: 'C:\\Demo User\\pixel-office-codex-hook.cmd', text: SHIM_TEXT } };
+    expect(codexItemOf(blocked)).toMatchObject({ status: 'unsupported', removable: true });
+    expect(removeCodex(blocked).codexHooks).toBe(USERS_TEXT);
+  });
+
+  it('unreadable: not JSON, or an event that is not a list; never written', () => {
+    for (const bad of ['{ "hooks": ', '[]', json({ hooks: { Stop: {} } }), json({ hooks: [] })]) {
+      const i = codex({ codexHooks: bad });
+      expect(codexItemOf(i), bad).toMatchObject({ status: 'unreadable', installable: false });
+      expect(codexItemOf(i).reason, bad).not.toBeNull();
+      expect(planInstall(i, ['codex']), bad).toEqual({});
+      expect(planRemove(i).codexHooks, bad).toBeUndefined();
+    }
+    expect(codexItemOf(codex({ codexHooks: { error: 'EACCES' } })).reason).toBe('讀取失敗 EACCES');
+  });
+});
+

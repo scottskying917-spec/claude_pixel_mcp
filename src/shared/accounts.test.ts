@@ -40,11 +40,17 @@ describe('reading a status command (L3)', () => {
     expect(read(run(null, '', true))).toBe('unknown');
   });
 
-  it('Grok: usage answering is logged in; a failure that asks to log in is logged out', () => {
+  it('Grok: models saying 「You are logged in」 is logged in; words saying it is not, or asking to log in, logged out (12/10 第 4 點)', () => {
     const read = ACCOUNTS.grok.read;
-    expect(read(run(0, 'weekly 12%'))).toBe('logged_in');
+    expect(ACCOUNTS.grok.status).toEqual(['models']);
+    expect(read(run(0, 'You are logged in with grok.com.\n\ngrok-4.7\ngrok-4.7-mini\n'))).toBe('logged_in');
+    expect(read(run(0, 'You are not logged in. Run `grok login` to sign in.'))).toBe('logged_out');
+    expect(read(run(0, 'Run grok login first'))).toBe('logged_out');
     expect(read(run(1, 'Unauthorized: please run grok login'))).toBe('logged_out');
+    // A list with no word on the login, or a crash, says nothing.
+    expect(read(run(0, 'grok-4.7\n'))).toBe('unknown');
     expect(read(run(2, 'boom'))).toBe('unknown');
+    expect(read(run(null, 'You are logged in with grok.com.', true))).toBe('unknown');
   });
 
   it('every account has a status command, a login command and fixed text for the window', () => {

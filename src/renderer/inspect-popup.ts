@@ -4,7 +4,7 @@
  */
 import { TILE_SIZE } from '../shared/office.ts';
 import type { PopupDump, Tile } from '../shared/types.ts';
-import { popupLines } from './visuals.ts';
+import { popupLines, type CodexProgress } from './visuals.ts';
 
 const MARGIN = 8;
 
@@ -21,9 +21,10 @@ export class InspectPopup {
   /**
    * Shows `popup` for the creature standing on `at`: two rows below it, under the tile in front of a seat's desk.
    * A visitor near the bottom wall gets it above its head instead, clear of its speech bubble and the player.
+   * `codex`: where Codex's hook stands, for Codex's line.
    */
-  show(popup: PopupDump, name: string, at: Tile): void {
-    const lines = popupLines(popup, name);
+  show(popup: PopupDump, name: string, at: Tile, codex: CodexProgress): void {
+    const lines = popupLines(popup, name, codex);
     const key = [`${at.x},${at.y}`, ...lines].join('\n');
     if (key === this.shown) return;
     this.shown = key;

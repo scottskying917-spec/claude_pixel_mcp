@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BUILT_IN_TEMPLATES, ROLE_OPTIONS, STANDARD_ASSIGNMENT, WORKFLOW_ROLES, optionLabel, type Assignment, type WorkflowBoardData, type WorkflowResult } from '../shared/workflow.ts';
 import type { KeyInput } from './model-switch-menu.ts';
+import { dismiss } from './click-outside.ts';
 import { BOARD_TEXT, WorkflowBoard, boardKeyAction, boardLines, opensBoard, type BoardState, type WorkflowBoardApi } from './workflow-board.ts';
 
 const key = (k: string, extra: Partial<KeyInput> = {}): KeyInput => ({ key: k, code: '', repeat: false, ctrlKey: false, altKey: false, metaKey: false, ...extra });
@@ -18,7 +19,7 @@ function boardData(over: Partial<WorkflowBoardData> = {}): WorkflowBoardData {
         id: o.id,
         label: optionLabel(o),
         available: !o.id.includes('hydrogen'),
-        quota: { group: o.id.startsWith('agy:') ? 'gemini' : o.id === 'grok' ? 'grok' : 'claude-code', weeklyPct: o.id.startsWith('agy:') ? 7 : 85, pausedUntilMs: o.id === 'agy:gemini-4-neon-high' ? PAUSED_UNTIL : null },
+        quota: { group: o.id.startsWith('agy:') ? 'gemini' : o.id === 'grok' ? 'grok' : 'claude-code', longPct: o.id.startsWith('agy:') ? 7 : 85, span: 'week', pausedUntilMs: o.id === 'agy:gemini-4-neon-high' ? PAUSED_UNTIL : null },
         note: null,
       })),
     })),
@@ -295,5 +296,22 @@ describe('loading', () => {
     expect(analysis.text).toContain('Codex（唯讀）');
     expect(analysis.text).toContain('（Codex 沒有安裝）');
     expect(t.text()).toContain(BOARD_TEXT.noteWarning);
+  });
+});
+
+describe('a click outside the board (12/10 第 8 點)', () => {
+  it('closes it, a draft and all, and leaves it open while it writes', async () => {
+    const t = await opened();
+    t.press('ArrowLeft');
+    expect(t.dump()).toMatchObject({ dirty: true });
+    expect(dismiss(t.board)).toBe(true);
+    expect(t.board.isOpen).toBe(false);
+
+    const busy = await opened();
+    busy.press('ArrowLeft');
+    busy.press('Enter');
+    expect(busy.dump()).toMatchObject({ busy: true });
+    expect(dismiss(busy.board)).toBe(false);
+    expect(busy.dump()).toMatchObject({ busy: true });
   });
 });

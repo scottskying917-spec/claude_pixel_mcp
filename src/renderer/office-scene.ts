@@ -9,6 +9,7 @@ import { facingOf, sendHome, type Visits } from '../shared/visits.ts';
 import { STEP_MS } from '../shared/motion.ts';
 import { currentDeskLabels, shownLook, stepTarget, tickCreatures, walkFrame, type World } from '../shared/world.ts';
 import { showFrame, tileToPixel } from './actor.ts';
+import type { Dismissable } from './click-outside.ts';
 import { opensAccounts, type AccountsWindow } from './accounts-window.ts';
 import { CreatureOverlay, drawMonitor } from './creature-overlay.ts';
 import { opensCabinet, type FileCabinet } from './file-cabinet.ts';
@@ -20,6 +21,7 @@ import { parseManifest } from '../shared/manifest.ts';
 import { hasModifier, isConfirm, opensMenu, type KeyInput, type ModelSwitchMenu } from './model-switch-menu.ts';
 import type { SetupWindow } from './setup-window.ts';
 import { opensSubagentList, type SubagentList } from './subagent-list.ts';
+import type { TutorialWindow } from './tutorial-window.ts';
 import { creatureBadge } from './visuals.ts';
 import { opensBoard, type WorkflowBoard } from './workflow-board.ts';
 
@@ -29,13 +31,12 @@ const KEY_FACING: Readonly<Record<string, Facing>> = { ArrowDown: 'down', ArrowL
 const cssColor = (color: number) => `#${color.toString(16).padStart(6, '0')}`;
 
 /**
- * The model switch menu, the log, the subagent list, the file cabinet, the workflow board, the setup window and the
- * accounts window: only one is ever open, and an open one takes every key.
+ * The model switch menu, the log, the subagent list, the file cabinet, the workflow board, the setup window, the
+ * accounts window and the tutorial: only one is ever open, and an open one takes every key.
  */
-interface SceneWindow {
-  readonly isOpen: boolean;
+/** A window of the scene: it opens, and as a `Dismissable` a click outside closes it (審查 F4). */
+interface SceneWindow extends Dismissable {
   open(): void;
-  handleKey(e: KeyInput): void;
 }
 
 /** The model switch terminal, a small computer on the floor: monitor with a cyan screen, stand, keyboard. */
@@ -161,6 +162,8 @@ export interface OfficeSceneParts {
   setup: SetupWindow;
   /** The accounts window (12/9 第 4 點): opened at the control panel, or from the model menu's 「新增模型」. */
   accounts: AccountsWindow;
+  /** The tutorial (12/10 第 7 點): opened from the menu's 「使用說明」, and by itself on the first start. */
+  tutorial: TutorialWindow;
   /** Started by 「AI 找我」 pushes; the scene walks them every frame. */
   visits: Visits;
   /** When idle creatures doze or head for the pantry (M4 D5), and the dice they roll. */
@@ -193,6 +196,7 @@ export class OfficeScene extends Phaser.Scene {
   private readonly board: WorkflowBoard;
   private readonly setup: SetupWindow;
   private readonly accounts: AccountsWindow;
+  private readonly tutorial: TutorialWindow;
   private readonly windows: readonly SceneWindow[];
   private readonly visits: Visits;
   private readonly idle: IdleSettings;
@@ -219,7 +223,7 @@ export class OfficeScene extends Phaser.Scene {
    */
   private readonly seenKeys = new WeakSet<KeyboardEvent>();
 
-  constructor({ office, world, popup, menu, log, subagents, overflowLabel, deskLabels, cabinet, board, setup, accounts, visits, idle, names, speechLayer, onReady, onUpdateBox, onRoomKey }: OfficeSceneParts) {
+  constructor({ office, world, popup, menu, log, subagents, overflowLabel, deskLabels, cabinet, board, setup, accounts, tutorial, visits, idle, names, speechLayer, onReady, onUpdateBox, onRoomKey }: OfficeSceneParts) {
     super('office');
     this.office = office;
     this.world = world;
@@ -233,7 +237,8 @@ export class OfficeScene extends Phaser.Scene {
     this.board = board;
     this.setup = setup;
     this.accounts = accounts;
-    this.windows = [menu, log, subagents, cabinet, board, setup, accounts];
+    this.tutorial = tutorial;
+    this.windows = [menu, log, subagents, cabinet, board, setup, accounts, tutorial];
     this.visits = visits;
     this.idle = idle;
     this.rng = idleRng(idle);
@@ -278,7 +283,7 @@ export class OfficeScene extends Phaser.Scene {
       const open = this.openOne();
       if (open) return open.handleKey(event);
       const player = this.world.player;
-      // Enter or Space at the terminal uses it, which rescans agy's models (12/9 D7); M anywhere answers from main's cache.
+      // Enter or Space at the terminal uses it, which opens the model step (12/9 D7); M anywhere opens the home step (12/10 第 9 點).
       if (opensMenu(event, !player.moving && isAdjacentToTerminal(this.office, player.tile))) return this.openMenu(isConfirm(event));
       if (opensLog(event, !player.moving && isAdjacentToFile(this.office, player.tile))) return this.openWindow(this.log);
       if (opensCabinet(event, !player.moving && isAdjacentToCabinet(this.office, player.tile))) return this.openWindow(this.cabinet);
@@ -391,6 +396,11 @@ export class OfficeScene extends Phaser.Scene {
     }
   }
 
+  /** Every window of the scene: the one list a click outside closes from (審查 F4). */
+  get allWindows(): readonly Dismissable[] {
+    return this.windows;
+  }
+
   /** The window that is open, if any. */
   private openOne(): SceneWindow | undefined {
     return this.windows.find((w) => w.isOpen);
@@ -440,9 +450,9 @@ export class OfficeScene extends Phaser.Scene {
     return this.openOne() !== undefined;
   }
 
-  /** Opens the model switch menu from outside the keyboard (a banner or toast click, M5), unless a window is open. */
+  /** Opens the menu's model step from outside the keyboard (a banner or toast click, M5), unless a window is open. */
   openModelMenu(): void {
-    if (!this.openOne()) this.openMenu(false);
+    if (!this.openOne()) this.openMenu(true);
   }
 
   /** Opens the workflow board with the standard workflow ready to write (the expiry notice's banner or toast, M8 D6), unless a window is open. */
@@ -459,11 +469,20 @@ export class OfficeScene extends Phaser.Scene {
     this.accounts.open();
   }
 
-  /** Opens the setup window (main asked at start), unless a window is open. */
-  openSetup(): void {
-    if (this.openOne()) return;
+  /** Opens the setup window (main asked at start), unless a window is open; returns whether it opened. */
+  openSetup(): boolean {
+    if (this.openOne()) return false;
     this.dropInput();
     this.setup.open();
+    return true;
+  }
+
+  /** Opens the tutorial (the first start), unless a window is open; returns whether it opened. */
+  openTutorial(): boolean {
+    if (this.openOne()) return false;
+    this.dropInput();
+    this.tutorial.open();
+    return true;
   }
 
   /** A held arrow or a click walk must not walk on once the window closes, and the inspect card must not sit under it. */
@@ -472,10 +491,11 @@ export class OfficeScene extends Phaser.Scene {
     modal.open();
   }
 
-  /** `refresh`: the terminal itself was used, so main runs `agy models` again rather than answer from its cache (D7). */
-  private openMenu(refresh: boolean): void {
+  /** `models`: straight to the model step, where Escape closes the menu (the terminal, the Opus banner); else the home step. */
+  private openMenu(models: boolean): void {
     this.dropInput();
-    this.menu.open({ refresh });
+    if (models) this.menu.openModels();
+    else this.menu.open();
   }
 
   /** Forgets every arrow held or tapped and the click walk under way; a step already started still ends on its tile. */
@@ -538,7 +558,7 @@ export class OfficeScene extends Phaser.Scene {
     if (!popup) return this.popup.hide();
     // Anchored where the creature stands now, so a visitor's card opens next to the player.
     const at = this.world.creatures.find((c) => c.instanceId === popup.instanceId)!.tile;
-    this.popup.show(popup, this.names.get(spriteKey(popup.look)) ?? popup.look, at);
+    this.popup.show(popup, this.names.get(spriteKey(popup.look)) ?? popup.look, at, { installed: this.world.codexInstalled, hooked: this.world.codexHooked });
   }
 
   private takeDirection(): Facing | undefined {

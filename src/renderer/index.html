@@ -266,6 +266,31 @@
       #accounts-window .error { color: #ff6b6b; }
       #accounts-window .notice { color: #8ce99a; }
       #accounts-window .hint { margin-top: 2px; }
+      /*
+       * The tutorial (12/10 第 7 點): one picture and at most two lines a page, over the middle of the office, never
+       * focused or clicked. The pictures are pixel art: scaled, they stay sharp.
+       */
+      #tutorial {
+        position: absolute;
+        top: 112px;
+        left: 50%;
+        transform: translateX(-50%);
+        width: 484px;
+        padding: 8px 14px 6px;
+        background: rgba(20, 18, 30, 0.95);
+        border: 3px solid #ffe066;
+        box-shadow: 3px 3px 0 #000;
+        color: #f4ecd8;
+        font: 15px/1.5 "Microsoft JhengHei", Consolas, ui-monospace, monospace;
+        pointer-events: none;
+        user-select: none;
+      }
+      #tutorial[hidden] { display: none; }
+      #tutorial .title { color: #ffe066; font-size: 14px; margin-bottom: 6px; }
+      #tutorial img { display: block; width: 480px; height: 300px; margin-bottom: 6px; image-rendering: pixelated; border: 2px solid #4a4458; }
+      #tutorial .line { white-space: pre-wrap; }
+      #tutorial .missing { display: flex; align-items: center; justify-content: center; width: 480px; height: 300px; margin-bottom: 6px; border: 2px solid #4a4458; color: #b8b8c4; font-size: 13px; text-align: center; }
+      #tutorial .hint { margin-top: 6px; color: #b8b8c4; font-size: 13px; }
       /* Each window's second line says what it is for (12/9 第 5 點). */
       #model-switch-menu .about, #find-me-log .about, #subagent-list .about, #file-cabinet .about, #workflow-board .about, #setup-window .about, #accounts-window .about { color: #a9d6e5; }
       /* The bottom right corner: the update banner over the find-me banner, stacked so they never overlap. */
@@ -374,6 +399,7 @@
     <div id="workflow-board" hidden></div>
     <div id="setup-window" hidden></div>
     <div id="accounts-window" hidden></div>
+    <div id="tutorial" hidden></div>
     <div id="corner-banners">
       <div id="update-banner" hidden><span class="text"></span><span class="close" title="關閉，這次不再提醒">✕</span></div>
       <div id="find-me-banner" hidden></div>

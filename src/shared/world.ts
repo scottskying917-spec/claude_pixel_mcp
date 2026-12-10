@@ -28,6 +28,7 @@ import {
   type SetupWindowDump,
   type SubagentListDump,
   type Tile,
+  type TutorialDump,
   type UpdateDump,
   type VisitState,
 } from './types.ts';
@@ -101,6 +102,13 @@ export interface World {
   popup: PopupDump | null;
   snapshotSeq: number;
   controller: ControllerId;
+  /** The current room has had an event from Codex's own hook: Codex's card no longer asks for it (12/10 第 6 點). */
+  codexHooked: boolean;
+  /**
+   * The one-click setup reads the Codex item as installed, as main last said (on start, and after each read or write
+   * in the setup window). Renderer state, not in the snapshot or the dump.
+   */
+  codexInstalled: boolean;
   modelMenu: ModelMenuDump | null;
   notifications: NotifyCounters;
   banner: BannerDump | null;
@@ -113,6 +121,7 @@ export interface World {
   workflow: WorkflowStatus | null;
   setup: SetupWindowDump | null;
   accounts: AccountsWindowDump | null;
+  tutorial: TutorialDump | null;
 }
 
 /** Everyone at their seat, idle, quota unknown: what an empty office machine reports. */
@@ -131,6 +140,8 @@ export function createWorld(office: Office): World {
     popup: null,
     snapshotSeq: 0,
     controller: empty.controller,
+    codexHooked: empty.codexHooked,
+    codexInstalled: false,
     modelMenu: null,
     notifications: { tier1: 0, tier2: 0, toast: 0, sound: 0, lastSound: null },
     banner: null,
@@ -142,6 +153,7 @@ export function createWorld(office: Office): World {
     workflow: null,
     setup: null,
     accounts: null,
+    tutorial: null,
   };
 }
 
@@ -189,6 +201,7 @@ export function applySnapshot(world: World, office: Office, snapshot: OfficeSnap
   const waiting = new Map(world.offstage.map((o) => [o.snapshot.instanceId, o.walksIn]));
   world.offstage = snapshot.creatures.filter((c) => c.subagent !== null && !drawn.has(c.instanceId)).map((c) => ({ snapshot: c, walksIn: waiting.get(c.instanceId) ?? walksIn }));
   world.controller = snapshot.controller;
+  world.codexHooked = snapshot.codexHooked;
   world.rooms = snapshot.rooms;
   world.room = currentRoomOf(snapshot.rooms)?.id ?? null;
   world.snapshotSeq = snapshot.seq;
@@ -448,5 +461,6 @@ export function dumpState(world: World): OfficeStateDump {
     workflow: world.workflow && structuredClone(world.workflow),
     setup: world.setup && structuredClone(world.setup),
     accounts: world.accounts && structuredClone(world.accounts),
+    tutorial: world.tutorial && { ...world.tutorial },
   };
 }

@@ -82,3 +82,41 @@ export function agyHookSnippet(commandLine: string): AgyHookSnippet {
 
 /** The installed app's agy hook, `"<exe>" --hook`. */
 export const packagedAgyHookSnippet = (execPath: string): AgyHookSnippet => agyHookSnippet(agyCommandLine(execPath, ['--hook']));
+
+// ---- Codex (12/10 第 6 點, https://learn.chatgpt.com/docs/hooks.md) ----
+
+/** The Codex events the office reads. Codex has no Notification; its prompt starts the turn. */
+export const CODEX_HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PermissionRequest', 'Stop', 'SubagentStart', 'SubagentStop', 'SessionEnd'] as const;
+/** The tool events take a `matcher`, a regex on `tool_name`; the others ignore one, so theirs is left out. */
+const CODEX_TOOL_EVENTS: ReadonlySet<string> = new Set(['PreToolUse', 'PostToolUse', 'PermissionRequest']);
+/** Codex runs SessionEnd in the foreground whatever `async` says, for at most 3 seconds. */
+const CODEX_SESSION_END_TIMEOUT_SEC = 3;
+
+/**
+ * The file Codex's hook command runs, in the office's own folder. Codex's documentation does not say which shell runs a
+ * hook on Windows, nor how it quotes, so the command is this file's bare path, which needs no quotes in any shell.
+ */
+export const CODEX_SHIM_NAME = 'pixel-office-codex-hook.cmd';
+
+/** The shim's text, written with CRLF as cmd expects: `<exe> --hook --codex`, the exe quoted. */
+export const codexShimText = (exe: string): string => `@"${exe}" --hook --codex\r\n`;
+
+export interface CodexCommandHook {
+  type: 'command';
+  command: string;
+  timeout: number;
+  /** Codex never waits for an async hook; SessionEnd has none, since Codex runs it in the foreground anyway. */
+  async?: true;
+}
+
+export interface CodexHookGroup {
+  matcher?: '.*';
+  hooks: CodexCommandHook[];
+}
+
+/** The office's group for one Codex event, running `command` (the shim's path). */
+export function codexHookGroup(event: string, command: string): CodexHookGroup {
+  const hook: CodexCommandHook =
+    event === 'SessionEnd' ? { type: 'command', command, timeout: CODEX_SESSION_END_TIMEOUT_SEC } : { type: 'command', command, timeout: HOOK_TIMEOUT_SEC, async: true };
+  return CODEX_TOOL_EVENTS.has(event) ? { matcher: '.*', hooks: [hook] } : { hooks: [hook] };
+}

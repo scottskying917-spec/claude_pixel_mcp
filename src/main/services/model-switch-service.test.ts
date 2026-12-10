@@ -25,7 +25,8 @@ let agyList: ConversationList;
 let claudeList: ConversationList;
 let folders: Set<string>;
 /** The `refresh` of each `agyModels.load()`. */
-let refreshes: boolean[];
+/** How each `agyModels.load()` was asked: `refresh`, or `cached` for the quick answer. */
+let refreshes: ('refresh' | 'cached' | 'plain')[];
 /** What the office knows of Codex (第 4 點), and what a check run now would say (null: the same). */
 let codexAccount: CodexAccount;
 let codexNow: CodexAccount | null;
@@ -50,7 +51,7 @@ beforeEach(() => {
   folders = new Set([START, PROJECT]);
   deps = {
     agyModels: {
-      load: async ({ refresh = false } = {}) => ((loaded = true), refreshes.push(refresh), list),
+      load: async ({ refresh = false, cached = false } = {}) => ((loaded = true), refreshes.push(refresh ? 'refresh' : cached ? 'cached' : 'plain'), list),
       allowedIds: () => new Set(loaded ? list.all.map((m) => m.id) : []),
     },
     agyConversations: { load: (dir) => (effects.push(`list agy in ${dir}`), agyList) },
@@ -85,11 +86,11 @@ describe('list', () => {
     expect(menu).toMatchObject({ projectName: 'demo project', modelsSource: 'fixture', warning: null, rescanned: false });
   });
 
-  it('asks agy for its models again only when told to refresh, and says so (D7)', async () => {
+  it('asks agy for its models again only when told to refresh, and says so; the quick answer only reads what main has (D7, 12/10 第 9 點, 審查 F1)', async () => {
     const service = createModelSwitch(deps);
     expect((await service.list()).rescanned).toBe(false);
     expect((await service.list({ refresh: true })).rescanned).toBe(true);
-    expect(refreshes).toEqual([false, true]);
+    expect(refreshes).toEqual(['cached', 'refresh']);
   });
 
   it('starts the Claude Code rows on the saved launch while Claude Code is the controller, and keeps it through a switch to agy (D4, D5)', async () => {
@@ -375,7 +376,7 @@ describe('Codex as the controller (12/9 第 4 點 L5)', () => {
     codexAccount = { installed: true, login: 'logged_out' };
     const rows = (await createModelSwitch(deps).list()).rows;
     expect(rows.map((r) => r.key).slice(3, 6)).toEqual(['claude:fable', 'codex', 'agy:claude-opus-5-5']);
-    expect(rows[4]).toMatchObject({ label: 'ChatGPT · Codex（預設模型）（未登入）', blocked: CODEX_LOGIN_FIRST });
+    expect(rows[4]).toMatchObject({ label: 'ChatGPT · Codex', note: '（預設模型）（未登入）', blocked: CODEX_LOGIN_FIRST });
   });
 
   it('opens Codex at the effort chosen, then saves it beside Claude Code\'s launch', async () => {
@@ -395,49 +396,58 @@ describe('Codex as the controller (12/9 第 4 點 L5)', () => {
     expect(opened()).toEqual([]);
   });
 
-  it('checks Codex again when the last check said logged out, so a login made since counts (審查第 8 點)', async () => {
+  it('checks Codex again on a switch when the last check said logged out, so a login made since counts (審查第 8 點)', async () => {
     codexAccount = { installed: true, login: 'logged_out' };
     codexNow = { installed: true, login: 'logged_in' };
     const service = createModelSwitch(deps);
-    expect(await service.list()).toMatchObject({ codexChecking: true });
-    expect((await service.list({ waitCodex: true })).rows.find((r) => r.key === 'codex')).toMatchObject({ label: 'ChatGPT · Codex（預設模型）', blocked: null });
-    expect(codexChecks).toBe(1);
-    codexAccount = { installed: true, login: 'logged_out' };
     expect(await service.select('codex', { kind: 'new' }, undefined, { effort: 'high' })).toEqual({ ok: true, controller: 'codex' });
-    expect(codexChecks).toBe(2);
+    expect(codexChecks).toBe(1);
     // Logged in, or unread, is not checked again: Codex asks for itself.
     for (const login of ['logged_in', 'unknown'] as const) {
       codexAccount = { installed: true, login };
-      expect(await service.list()).toMatchObject({ codexChecking: false });
       await service.select('codex', { kind: 'new' });
     }
+    expect(codexChecks).toBe(1);
+  });
+
+  it('answers at once from the last check, and checks Codex again only on a refresh (12/10 第 9 點)', async () => {
+    codexAccount = { installed: true, login: 'logged_out' };
+    codexNow = { installed: true, login: 'logged_in' };
+    const service = createModelSwitch(deps);
+    expect((await service.list()).rows.find((r) => r.key === 'codex')).toMatchObject({ blocked: CODEX_LOGIN_FIRST });
+    expect(codexChecks).toBe(0);
+    expect((await service.list({ refresh: true })).rows.find((r) => r.key === 'codex')).toMatchObject({ label: 'ChatGPT · Codex', note: '（預設模型）', blocked: null });
+    expect(codexChecks).toBe(1);
+    // A login that ended since shows too: a refresh checks whatever the last check said.
+    codexNow = { installed: true, login: 'logged_out' };
+    expect((await service.list({ refresh: true })).rows.find((r) => r.key === 'codex')).toMatchObject({ blocked: CODEX_LOGIN_FIRST });
     expect(codexChecks).toBe(2);
   });
 
-  it('shows the menu at once while a slow check runs, and has its answer once it is done (第 2 輪第 3 點)', async () => {
+  it('a refresh with Codex not installed runs no check, and a failed check keeps the last answer', async () => {
+    const service = createModelSwitch(deps);
+    expect((await service.list({ refresh: true })).rows.some((r) => r.key === 'codex')).toBe(false);
+    expect(codexChecks).toBe(0);
+    codexAccount = { installed: true, login: 'logged_in' };
+    deps.checkCodex = () => (codexChecks++, Promise.reject(new Error('status failed')));
+    expect((await createModelSwitch(deps).list({ refresh: true })).rows.find((r) => r.key === 'codex')).toMatchObject({ blocked: null });
+    expect(codexChecks).toBe(1);
+  });
+
+  it('a refresh and a switch while a slow check runs share it: one run (第 2 輪第 3 點)', async () => {
     codexAccount = { installed: true, login: 'logged_out' };
     let finish!: () => void;
     deps.checkCodex = () => (codexChecks++, new Promise((done) => (finish = () => done((codexAccount = { installed: true, login: 'logged_in' })))));
     const service = createModelSwitch(deps);
-    const first = await service.list();
-    expect(first.codexChecking).toBe(true);
-    expect(first.rows.find((r) => r.key === 'codex')).toMatchObject({ blocked: CODEX_LOGIN_FIRST });
-    const later = service.list({ waitCodex: true });
-    // A second open and a switch while the check runs share it: still one run.
-    await service.list();
+    const refreshed = service.list({ refresh: true });
     const switched = service.select('codex', { kind: 'new' });
+    // The last answers still come at once meanwhile.
+    expect((await service.list()).rows.find((r) => r.key === 'codex')).toMatchObject({ blocked: CODEX_LOGIN_FIRST });
     expect(codexChecks).toBe(1);
     finish();
-    expect((await later).rows.find((r) => r.key === 'codex')).toMatchObject({ blocked: null });
-    expect(await later).toMatchObject({ codexChecking: false });
+    expect((await refreshed).rows.find((r) => r.key === 'codex')).toMatchObject({ blocked: null });
     expect(await switched).toEqual({ ok: true, controller: 'codex' });
     expect(codexChecks).toBe(1);
-  });
-
-  it('a list that waits on no check answers from the last one, starting none', async () => {
-    codexAccount = { installed: true, login: 'logged_out' };
-    expect((await createModelSwitch(deps).list({ waitCodex: true })).rows.find((r) => r.key === 'codex')).toMatchObject({ blocked: CODEX_LOGIN_FIRST });
-    expect(codexChecks).toBe(0);
   });
 
   it('refuses a Codex effort with another controller, a bad effort, and a resume by id', async () => {

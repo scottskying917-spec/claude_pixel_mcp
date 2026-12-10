@@ -35,7 +35,7 @@ import {
   statusOf,
   templateLabel,
   trackQuotaResets,
-  weeklyReading,
+  longReading,
   workflowExpiredCall,
   type ActiveWorkflow,
   type Expiry,
@@ -312,7 +312,7 @@ export function createWorkflowService({
   function check(nowMs: number): void {
     if (!notify) return;
     const inputs = quotaInputs();
-    const readings = Object.fromEntries(WATCHED_GROUPS.map((g) => [g, weeklyReading(inputs, g)]));
+    const readings = Object.fromEntries(WATCHED_GROUPS.map((g) => [g, longReading(inputs, g)]));
     const { low, resets } = trackQuotaResets(file.lowQuotas, readings, nowMs);
     const calls = resets.map((g) => quotaResetCall(g, file.lowQuotas[g]!, nowMs));
     const expired = expiryDue(file, nowMs);

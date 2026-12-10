@@ -3,6 +3,7 @@ import { MANUAL_CHAPTER_IDS, manualChapters } from '../shared/manual.ts';
 import type { CabinetItem, CabinetListData, CabinetReadResult } from '../shared/types.ts';
 import { FileCabinet, LIST_ROWS, READ_COLS, READ_ROWS, cabinetKeyAction, cabinetLines, opensCabinet, wrapText, type CabinetApi, type CabinetState } from './file-cabinet.ts';
 import type { KeyInput } from './model-switch-menu.ts';
+import { dismiss } from './click-outside.ts';
 
 const key = (k: string, extra: Partial<KeyInput> = {}): KeyInput => ({ key: k, code: '', repeat: false, ctrlKey: false, altKey: false, metaKey: false, ...extra });
 
@@ -543,5 +544,15 @@ describe('wrapText', () => {
   it('turns a tab into spaces, and every line fits READ_COLS', () => {
     expect(wrapText('\tx', 10)).toEqual(['    x']);
     for (const line of wrapText('字'.repeat(200) + 'x'.repeat(200), READ_COLS)) expect([...line].reduce((n, ch) => n + (ch === 'x' ? 1 : 2), 0)).toBeLessThanOrEqual(READ_COLS);
+  });
+});
+
+describe('a click outside the cabinet (12/10 第 8 點)', () => {
+  it('closes it from a file being read, and from the list', async () => {
+    const t = await reading(lines(3));
+    expect(dismiss(t.cabinet)).toBe(true);
+    expect(t.cabinet.isOpen).toBe(false);
+    const list = await opened();
+    expect(dismiss(list.cabinet)).toBe(true);
   });
 });

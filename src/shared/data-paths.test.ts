@@ -176,6 +176,13 @@ describe('workflow board files (M8)', () => {
   });
 });
 
+describe('the office settings (12/10 第 7 點)', () => {
+  it('isolated: settings.json in the data dir; default: in userData', () => {
+    expect(resolveDataPaths({ dataDir, homeDir: home, userDataDir: userData, projectDir: project }).settingsFile).toBe(join(dataDir, 'settings.json'));
+    expect(resolveDataPaths({ homeDir: home, userDataDir: userData, projectDir: project }).settingsFile).toBe(join(userData, 'settings.json'));
+  });
+});
+
 describe('one-click setup files (12/9 第 1 點)', () => {
   it("isolated: the settings it changes live under the data dir's home, never the real ~/.claude or ~/.gemini", () => {
     const paths = resolveDataPaths({ dataDir, homeDir: home, userDataDir: userData, projectDir: project });
@@ -183,7 +190,11 @@ describe('one-click setup files (12/9 第 1 點)', () => {
     expect(paths.claudeSettings).toBe(join(dataDir, 'home', '.claude', 'settings.json'));
     expect(paths.agyHooks).toBe(join(dataDir, 'home', '.gemini', 'config', 'hooks.json'));
     expect(paths.setupFile).toBe(join(dataDir, 'setup.json'));
-    for (const file of [paths.claudeSettings, paths.agyHooks, paths.setupFile]) {
+    expect(paths.codexHooks).toBe(join(dataDir, 'home', '.codex', 'hooks.json'));
+    expect(paths.codexShim).toBe(join(dataDir, 'pixel-office-codex-hook.cmd'));
+    // CODEX_HOME may point at the real Codex folder: an isolated run never reads it.
+    expect(resolveDataPaths({ dataDir, homeDir: home, userDataDir: userData, codexHome: join(home, 'codex-elsewhere') }).codexHooks).toBe(paths.codexHooks);
+    for (const file of [paths.claudeSettings, paths.agyHooks, paths.codexHooks, paths.codexShim, paths.setupFile]) {
       expect(file.startsWith(dataDir + sep)).toBe(true);
       expect(file.startsWith(home + sep)).toBe(false);
     }
@@ -192,5 +203,10 @@ describe('one-click setup files (12/9 第 1 點)', () => {
   it("default: the user's own settings, and setup.json in userData", () => {
     const paths = resolveDataPaths({ homeDir: home, userDataDir: userData });
     expect(paths).toMatchObject({ setupHome: home, claudeSettings: join(home, '.claude', 'settings.json'), agyHooks: join(home, '.gemini', 'config', 'hooks.json'), setupFile: join(userData, 'setup.json') });
+  });
+
+  it("default: Codex's hooks.json under CODEX_HOME when it is set, else ~/.codex; the shim in userData (12/10 第 6 點)", () => {
+    expect(resolveDataPaths({ homeDir: home, userDataDir: userData })).toMatchObject({ codexHooks: join(home, '.codex', 'hooks.json'), codexShim: join(userData, 'pixel-office-codex-hook.cmd') });
+    expect(resolveDataPaths({ homeDir: home, userDataDir: userData, codexHome: join(home, 'codex-elsewhere') }).codexHooks).toBe(join(home, 'codex-elsewhere', 'hooks.json'));
   });
 });

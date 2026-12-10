@@ -2,7 +2,8 @@
  * The accounts window (12/9 第 4 點): opened from the control panel or the menu's 「新增模型」, one row per account with
  * whether its CLI is installed and logged in. Enter on a row opens a new terminal running the official command (log in,
  * log out, or install Codex), only after a confirm step; the office never sees a password or a token. While the window
- * is open main checks every account again five seconds after each answer, one command at a time. Like the other
+ * is open main checks every account again five seconds after each answer, one command at a time, and at once when the
+ * player comes back to the office from the terminal or the browser (12/10 第 4 點). Like the other
  * windows it never takes focus or the mouse: the scene feeds it every key while it is open.
  */
 import { ACCOUNTS, ACCOUNT_IDS, DEFAULT_CONTROLLER_ORDER, actionFor, type AccountAction, type AccountId, type AccountStatus } from '../shared/accounts.ts';
@@ -175,6 +176,7 @@ export class AccountsWindow {
   private requests = 0;
   /** Numbers each opening, so a check answered after a close (or for an earlier opening) is dropped. */
   private opening = 0;
+  /** The timer of the next check; null while a check runs (or the window is closed). */
   private pending: unknown = null;
 
   constructor(api: AccountsApi, show: (state: AccountsState) => void, timer: Timer = windowTimer) {
@@ -215,8 +217,19 @@ export class AccountsWindow {
     );
   }
 
+  /**
+   * The office window got the focus back (the player is done in the terminal or the browser): while open, asks now
+   * instead of at the next timer. A check already under way is enough.
+   */
+  recheckNow(): void {
+    if (!this.isOpen || this.pending === null) return;
+    this.timer.clear(this.pending);
+    this.check(this.opening);
+  }
+
   /** Asks main, then again `RECHECK_MS` after the answer while this opening lasts. */
   private check(opening: number): void {
+    this.pending = null;
     const again = () => {
       if (opening === this.opening && this.isOpen) this.pending = this.timer.set(() => this.check(opening), RECHECK_MS);
     };

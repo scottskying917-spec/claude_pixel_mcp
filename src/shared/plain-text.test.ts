@@ -89,7 +89,12 @@ describe('plainPhrase', () => {
     expect(plainPhrase(fields({ event: 'Activity', state }))).toBe(phrase);
   });
 
-  it.each(['PreCompact', 'UserPromptSubmit', 'constructor', 'hasOwnProperty'])('calls the unknown event %s only 處理中', (event) => {
+  it.each(['PreCompact', 'Interrupt', 'constructor', 'hasOwnProperty'])('calls the unknown event %s only 處理中', (event) => {
     expect(plainPhrase(fields({ event, tool_name: 'Bash', notification_type: 'idle_prompt' }))).toBe('處理中');
+  });
+
+  it("calls Codex's UserPromptSubmit 思考中, never its prompt, and its apply_patch 修改檔案 (12/10 第 6 點)", () => {
+    expect(plainPhrase(fields({ event: 'UserPromptSubmit' }))).toBe('思考中');
+    expect(plainPhrase(fields({ event: 'PreToolUse', tool_name: 'apply_patch' }))).toBe('修改檔案');
   });
 });

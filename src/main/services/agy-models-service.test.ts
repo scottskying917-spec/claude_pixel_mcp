@@ -45,6 +45,19 @@ describe('isolated mode', () => {
     expect(calls).toBe(0);
   });
 
+  it('reads the file again only on a rescan: a list changed since shows then (12/10 第 9 點)', async () => {
+    cachePath = join(dir, 'agy-models.txt');
+    writeFileSync(cachePath, FIXTURE);
+    const models = service('isolated', runner(async () => FIXTURE));
+    await models.load();
+    writeFileSync(cachePath, `${FIXTURE.trimEnd()}\ngemini-9-new\tGemini 9 New\n`);
+    expect((await models.load()).all.map((m) => m.id)).toEqual(FIXTURE_IDS);
+    expect((await models.load({ refresh: true })).all.map((m) => m.id)).toEqual([...FIXTURE_IDS, 'gemini-9-new']);
+    expect(await models.load()).toMatchObject({ source: 'fixture', warning: null });
+    expect([...models.allowedIds()]).toContain('gemini-9-new');
+    expect(calls).toBe(0);
+  });
+
   it('a missing file means no agy model and a short warning, still without running agy', async () => {
     const models = service('isolated', runner(async () => FIXTURE));
     const list = await models.load();
@@ -81,6 +94,35 @@ describe('default mode', () => {
     expect(models.allowedIds().has('gemini-5-iron-high')).toBe(true);
     expect((await models.load()).all).toHaveLength(21);
     expect(calls).toBe(2);
+  });
+
+  it('a cached load answers at once with the last answer, never waiting for a run or starting one (審查 F1)', async () => {
+    let answer: () => Promise<string> = async () => FIXTURE;
+    const models = service('default', runner(() => answer()));
+    await models.load();
+    // Past the five minutes a plain load would run agy; the cached one answers with what it has.
+    clock += 10 * MINUTE;
+    let finish!: (text: string) => void;
+    answer = () => new Promise((done) => (finish = done));
+    const refresh = models.load({ refresh: true });
+    expect((await models.load({ cached: true })).all.map((m) => m.id)).toEqual(FIXTURE_IDS);
+    expect(calls).toBe(2);
+    finish(`${FIXTURE}\ngemini-9-new\tGemini 9 New`);
+    expect((await refresh).all.map((m) => m.id)).toContain('gemini-9-new');
+    expect((await models.load({ cached: true })).all.map((m) => m.id)).toContain('gemini-9-new');
+    expect(calls).toBe(2);
+  });
+
+  it('a cached load before any answer reads the disk cache and leaves the next plain load to run agy', async () => {
+    const first = service('default', runner(async () => FIXTURE));
+    await first.load();
+    calls = 0;
+    const models = service('default', runner(async () => FIXTURE));
+    expect(await models.load({ cached: true })).toMatchObject({ source: 'cache', warning: null });
+    expect(models.allowedIds().size).toBe(FIXTURE_IDS.length);
+    expect(calls).toBe(0);
+    expect(await models.load()).toMatchObject({ source: 'live' });
+    expect(calls).toBe(1);
   });
 
   it('a refresh during a run shares that run', async () => {

@@ -78,9 +78,10 @@ test('M12 a first start opens the setup by itself; it asks twice, writes only th
       ['hooks', 'missing', true],
       ['statusline', 'other', true],
       ['agy', 'missing', true],
+      ['codex', 'not-installed', false],
     ]);
     const text = await lines();
-    expect(text.slice(0, 2)).toEqual(['一鍵設定', '讓辦公室看得到 Claude Code 和 agy 在做什麼。寫入前會先備份，只加辦公室自己的設定。']);
+    expect(text.slice(0, 2)).toEqual(['一鍵設定', '讓辦公室看得到 Claude Code、agy 和 Codex 在做什麼。寫入前會先備份，只加辦公室自己的設定。']);
     expect(text[2]).toBe('▶ [x] Claude Code hook：未設定 → 加入 9 個事件到 ~/.claude/settings.json');
     expect(text[3]).toBe('  [x] Claude Code 狀態列：你的狀態列沒有記錄額度 → 包起來：照樣顯示原本的內容，並記錄額度');
     expect(text.at(-1)).toBe('↑↓ 選擇 · 空白鍵 勾選 · Enter 執行 · Esc 關閉');
@@ -97,7 +98,7 @@ test('M12 a first start opens the setup by itself; it asks twice, writes only th
     await key('ArrowDown');
     await key('ArrowDown');
     await key('Space');
-    expect((await setup())!.items.map((i) => i.checked)).toEqual([true, true, false]);
+    expect((await setup())!.items.map((i) => i.checked)).toEqual([true, true, false, false]);
     await key('Enter');
     expect(await setup()).toMatchObject({ step: 'confirm', op: 'install', files: ['~/.claude/settings.json（Claude Code hook、Claude Code 狀態列）'] });
     expect(readFileSync(settingsFile(), 'utf8')).toBe(THEIRS_TEXT);
@@ -123,15 +124,15 @@ test('M12 a first start opens the setup by itself; it asks twice, writes only th
     const text = await lines();
     expect(text).toContain('已寫入：Claude Code hook、Claude Code 狀態列');
     expect(text).toContain(`備份：~/.claude/${backup}`);
-    expect(text).toContain('重新開 Claude Code／agy 之後生效');
-    expect((await setup())!.items.map((i) => [i.status, i.checked])).toEqual([['installed', false], ['wrapped', false], ['missing', true]]);
+    expect(text).toContain('重新開 Claude Code／agy／Codex 之後生效');
+    expect((await setup())!.items.map((i) => [i.status, i.checked])).toEqual([['installed', false], ['wrapped', false], ['missing', true], ['not-installed', false]]);
     await shot('03-written');
   });
 
   await test.step('Esc closes it, and the next start does not open it again', async () => {
     await key('Escape');
     expect(await setup()).toBeNull();
-    expect(readJson(join(dataDir, 'setup.json'))).toEqual({ dismissed: 'hooks:installed,statusline:wrapped,agy:missing' });
+    expect(readJson(join(dataDir, 'setup.json'))).toEqual({ dismissed: 'hooks:installed,statusline:wrapped,agy:missing,codex:not-installed' });
     await close();
     await open();
     await page.waitForTimeout(1_000);
@@ -142,11 +143,11 @@ test('M12 a first start opens the setup by itself; it asks twice, writes only th
     await close();
     const moved = join(dir, 'Moved', 'Pixel Office', 'Pixel Office.exe');
     await open(moved);
-    await expect.poll(async () => (await setup())?.items.map((i) => i.status)).toEqual(['stale', 'stale', 'missing']);
+    await expect.poll(async () => (await setup())?.items.map((i) => i.status)).toEqual(['stale', 'stale', 'missing', 'not-installed']);
     expect((await lines())[2]).toBe('▶ [x] Claude Code hook：和現在的安裝不一致 → 改成現在的寫法');
     await key('Enter');
     await key('Enter');
-    await expect.poll(async () => (await setup())?.items.map((i) => i.status)).toEqual(['installed', 'wrapped', 'installed']);
+    await expect.poll(async () => (await setup())?.items.map((i) => i.status)).toEqual(['installed', 'wrapped', 'installed', 'not-installed']);
     const settings = readJson(settingsFile());
     for (const event of HOOK_EVENTS) expect(settings.hooks[event].filter((g: { hooks: { command: string }[] }) => g.hooks[0].command.endsWith('Pixel Office.exe')), event).toEqual([{ hooks: [{ type: 'command', command: moved, args: ['--hook'], async: true, timeout: 5 }] }]);
     expect(readJson(agyFile())).toEqual(packagedAgyHookSnippet(moved));
@@ -155,17 +156,17 @@ test('M12 a first start opens the setup by itself; it asks twice, writes only th
 });
 
 test('M12 the menu opens the setup; 全部拿掉 asks, then puts back the settings exactly as they were', async () => {
-  writeFileSync(join(dataDir, 'setup.json'), JSON.stringify({ dismissed: 'hooks:missing,statusline:other,agy:missing' }));
+  writeFileSync(join(dataDir, 'setup.json'), JSON.stringify({ dismissed: 'hooks:missing,statusline:other,agy:missing,codex:not-installed' }));
   await open();
   await page.waitForTimeout(1_000);
   expect(await setup()).toBeNull();
 
-  await test.step('M, then 一鍵設定 below the models', async () => {
+  await test.step('M, then 一鍵設定 on the home step', async () => {
     await key('m');
-    await expect.poll(async () => (await state()).modelMenu?.selectedController).toBe('claude');
+    await expect.poll(async () => (await state()).modelMenu?.step).toBe('home');
     await key('ArrowUp');
     await key('ArrowUp');
-    expect((await state()).modelMenu).toMatchObject({ setupSelected: true });
+    expect((await state()).modelMenu).toMatchObject({ homeItem: 'setup' });
     await key('Enter');
     await expect.poll(async () => (await setup())?.step).toBe('items');
     expect((await state()).modelMenu?.open).toBe(false);
@@ -174,14 +175,14 @@ test('M12 the menu opens the setup; 全部拿掉 asks, then puts back the settin
   await test.step('install everything, then 全部拿掉: the confirm step lists both files; afterwards both are as before', async () => {
     await key('Enter');
     await key('Enter');
-    await expect.poll(async () => (await setup())?.items.map((i) => i.status)).toEqual(['installed', 'wrapped', 'installed']);
-    for (let i = 0; i < 4; i++) await key('ArrowDown');
+    await expect.poll(async () => (await setup())?.items.map((i) => i.status)).toEqual(['installed', 'wrapped', 'installed', 'not-installed']);
+    for (let i = 0; i < 5; i++) await key('ArrowDown');
     expect((await setup())!.row).toBe('remove');
     await key('Enter');
     expect(await setup()).toMatchObject({ step: 'confirm', op: 'remove', files: ['~/.claude/settings.json（Claude Code hook、Claude Code 狀態列）', '~/.gemini/config/hooks.json（agy hook）'] });
     await shot('05-remove-confirm');
     await key('Enter');
-    await expect.poll(async () => (await setup())?.items.map((i) => i.status)).toEqual(['missing', 'other', 'missing']);
+    await expect.poll(async () => (await setup())?.items.map((i) => i.status)).toEqual(['missing', 'other', 'missing', 'not-installed']);
     expect(readFileSync(settingsFile(), 'utf8')).toBe(THEIRS_TEXT);
     expect(readJson(agyFile())).toEqual({});
     expect((await lines())).toContain('已拿掉：Claude Code hook、Claude Code 狀態列、agy hook');
@@ -207,7 +208,7 @@ test('M12 --unsetup takes the office out with a backup and prints what it did; -
   await open();
   await key('Enter');
   await key('Enter');
-  await expect.poll(async () => (await setup())?.items.map((i) => i.status)).toEqual(['installed', 'wrapped', 'installed']);
+  await expect.poll(async () => (await setup())?.items.map((i) => i.status)).toEqual(['installed', 'wrapped', 'installed', 'not-installed']);
   await close();
 
   const dump = spawnSync(ELECTRON, ['.', '--dump-state'], { cwd: ROOT, env: { ...process.env, PIXEL_OFFICE_DATA_DIR: dataDir, PIXEL_OFFICE_FAKE_EXE: join(dir, 'Elsewhere', 'Pixel Office.exe') }, encoding: 'utf8', timeout: 60_000 });

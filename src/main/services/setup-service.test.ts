@@ -1,9 +1,9 @@
-import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runStatusline, writeTextAtomicSync } from '../../hook/statusline-run.ts';
-import { packagedAgyHookSnippet, packagedHookSnippet } from '../../shared/hook-snippet.ts';
+import { codexShimText, packagedAgyHookSnippet, packagedHookSnippet } from '../../shared/hook-snippet.ts';
 import { encodeWrap, statuslineCommand, type StatuslineTarget } from '../../shared/statusline.ts';
 import { backupPath, createSetupService, SETUP_TEXT, type SetupPaths, type SetupServiceDeps, type SetupTarget } from './setup-service.ts';
 
@@ -24,6 +24,8 @@ beforeEach(() => {
     setupHome: home,
     claudeSettings: join(home, '.claude', 'settings.json'),
     agyHooks: join(home, '.gemini', 'config', 'hooks.json'),
+    codexHooks: join(home, '.codex', 'hooks.json'),
+    codexShim: join(dir, 'office', 'pixel-office-codex-hook.cmd'),
     setupFile: join(dir, 'setup.json'),
     statusline: join(dir, 'statusline-state.json'),
   };
@@ -40,8 +42,8 @@ const backups = () => readdirSync(join(paths.setupHome, '.claude')).filter((f) =
 
 describe('createSetupService', () => {
   it('shows each file as ~/… under the home it changes, and what each item needs', () => {
-    expect(service().get()).toMatchObject({ available: true, shell: 'bash', prompt: true, files: { claudeSettings: '~/.claude/settings.json', agyHooks: '~/.gemini/config/hooks.json' } });
-    expect(statuses()).toEqual(['missing', 'none', 'missing']);
+    expect(service().get()).toMatchObject({ available: true, shell: 'bash', prompt: true, files: { claudeSettings: '~/.claude/settings.json', agyHooks: '~/.gemini/config/hooks.json', codexHooks: '~/.codex/hooks.json' } });
+    expect(statuses()).toEqual(['missing', 'none', 'missing', 'not-installed']);
   });
 
   it('install: writes both files, creating agy config/, backs up only a file that was there, and reports what changed', () => {
@@ -54,7 +56,7 @@ describe('createSetupService', () => {
     expect(readJson(paths.claudeSettings).hooks).toEqual(packagedHookSnippet(EXE).hooks);
     expect(readJson(paths.claudeSettings).statusLine.command).toBe(statuslineCommand(TARGET, THEIRS.statusLine.command));
     expect(readJson(paths.agyHooks)).toEqual(packagedAgyHookSnippet(EXE));
-    expect(r.data.items.map((i) => i.status)).toEqual(['installed', 'wrapped', 'installed']);
+    expect(r.data.items.map((i) => i.status)).toEqual(['installed', 'wrapped', 'installed', 'not-installed']);
     expect(r.data.prompt).toBe(false);
   });
 
@@ -78,7 +80,7 @@ describe('createSetupService', () => {
     expect(readFileSync(paths.claudeSettings, 'utf8')).toBe(before);
     expect(readJson(paths.agyHooks)).toEqual({});
     expect(r.backups).toHaveLength(2);
-    expect(statuses()).toEqual(['missing', 'other', 'missing']);
+    expect(statuses()).toEqual(['missing', 'other', 'missing', 'not-installed']);
   });
 
   it('a second backup in the same second gets its own name', () => {
@@ -131,7 +133,7 @@ describe('createSetupService', () => {
       expect(r.errors[0]).toMatch(/^寫不進 ~\/\.gemini\/config\/hooks\.json（E[A-Z]+），沒有寫入$/);
       expect(r.changed).toEqual(['hooks']);
       expect(readFileSync(paths.agyHooks, 'utf8')).toBe('{}');
-      expect(statuses()).toEqual(['installed', 'none', 'missing']);
+      expect(statuses()).toEqual(['installed', 'none', 'missing', 'not-installed']);
     } finally {
       chmodSync(paths.agyHooks, 0o666);
     }
@@ -140,7 +142,7 @@ describe('createSetupService', () => {
   it('opens by itself until closed, then only once the state changes', () => {
     expect(service().get().prompt).toBe(true);
     service().dismiss();
-    expect(readJson(paths.setupFile)).toEqual({ dismissed: 'hooks:missing,statusline:none,agy:missing' });
+    expect(readJson(paths.setupFile)).toEqual({ dismissed: 'hooks:missing,statusline:none,agy:missing,codex:not-installed' });
     expect(service().get().prompt).toBe(false);
     write(paths.claudeSettings, packagedHookSnippet('D:\\old\\Pixel Office.exe'));
     expect(service().get().prompt).toBe(true);
@@ -160,12 +162,12 @@ describe('createSetupService', () => {
     expect(service().get().items[1]).toMatchObject({ status: 'other-has-quota', suggested: false });
     // Closing the window keeps the flag.
     service().dismiss();
-    expect(readJson(paths.setupFile)).toEqual({ quotaSeen: true, dismissed: 'hooks:missing,statusline:other,agy:missing' });
+    expect(readJson(paths.setupFile)).toEqual({ quotaSeen: true, dismissed: 'hooks:missing,statusline:other,agy:missing,codex:not-installed' });
   });
 
   it('the quota is remembered only for another status line, and never by a read-only run', () => {
     quotaAt(60_000);
-    expect(statuses()).toEqual(['missing', 'none', 'missing']);
+    expect(statuses()).toEqual(['missing', 'none', 'missing', 'not-installed']);
     write(paths.claudeSettings, THEIRS);
     expect(service(INSTALL, { readOnly: true }).get().items[1].status).toBe('other-has-quota');
     expect(readdirSync(dir)).not.toContain('setup.json');
@@ -217,7 +219,7 @@ describe('createSetupService', () => {
     // Taken out of the settings: Claude Code falls back to PowerShell, so the office's line is stale until rewritten.
     write(paths.claudeSettings, { statusLine: readJson(paths.claudeSettings).statusLine });
     const s = service(INSTALL, { exists: only });
-    expect(s.get()).toMatchObject({ shell: 'powershell', items: [{ status: 'missing' }, { status: 'stale' }, { status: 'missing' }] });
+    expect(s.get()).toMatchObject({ shell: 'powershell', items: [{ status: 'missing' }, { status: 'stale' }, { status: 'missing' }, { status: 'not-installed' }] });
     s.install(['statusline']);
     expect(readJson(paths.claudeSettings).statusLine.command).toBe(statuslineCommand({ ...TARGET, shell: 'powershell' }, null));
   });
@@ -265,7 +267,7 @@ describe('createSetupService', () => {
     write(paths.agyHooks, packagedAgyHookSnippet(EXE));
     const s = service();
     // The window says why, and offers nothing for that file.
-    expect(s.get().items.map((i) => [i.status, i.reason, i.installable])).toEqual([['unreadable', '讀取失敗 EISDIR', false], ['unreadable', '讀取失敗 EISDIR', false], ['installed', null, false]]);
+    expect(s.get().items.map((i) => [i.status, i.reason, i.installable])).toEqual([['unreadable', '讀取失敗 EISDIR', false], ['unreadable', '讀取失敗 EISDIR', false], ['installed', null, false], ['not-installed', null, false]]);
     // An install leaves it alone: the window already says why.
     expect(s.install(['hooks', 'statusline'])).toMatchObject({ changed: [], errors: [] });
     const r = s.remove();
@@ -278,7 +280,7 @@ describe('createSetupService', () => {
     const denied = (): string => {
       throw Object.assign(new Error('denied'), { code: 'EACCES' });
     };
-    expect(service(INSTALL, { readFile: denied }).remove().errors).toEqual([SETUP_TEXT.readFailed('~/.claude/settings.json', 'EACCES'), SETUP_TEXT.readFailed('~/.gemini/config/hooks.json', 'EACCES')]);
+    expect(service(INSTALL, { readFile: denied }).remove().errors).toEqual([SETUP_TEXT.readFailed('~/.claude/settings.json', 'EACCES'), SETUP_TEXT.readFailed('~/.gemini/config/hooks.json', 'EACCES'), SETUP_TEXT.readFailed('~/.codex/hooks.json', 'EACCES')]);
   });
 
   it('not offered without a target: nothing read, nothing written, and the window says why', () => {
@@ -289,5 +291,91 @@ describe('createSetupService', () => {
     s.dismiss();
     expect(readdirSync(join(paths.setupHome, '.claude'))).toEqual([]);
     expect(readdirSync(dir).sort()).toEqual(['home']);
+  });
+
+  describe('Codex (12/10 第 6 點)', () => {
+    const USERS = { hooks: { PreToolUse: [{ matcher: 'Bash|PowerShell', hooks: [{ type: 'command', command: `"C:/Python/python.exe" -I 'C:\\Users\\demo\\.codex\\hooks\\block.py'`, timeout: 10 }] }] } };
+    const codexItem = (s = service()) => s.get().items.find((i) => i.id === 'codex')!;
+    beforeEach(() => {
+      mkdirSync(join(paths.setupHome, '.codex'));
+      write(paths.codexHooks, USERS);
+    });
+
+    it("install writes the shim in CRLF first, then hooks.json with a backup; the user's entry stays; remove puts the file back and deletes the shim", () => {
+      const before = readFileSync(paths.codexHooks, 'utf8');
+      expect(codexItem()).toMatchObject({ status: 'missing', suggested: true });
+      expect(service().get().files.codexHooks).toBe('~/.codex/hooks.json');
+      const r = service().install(['codex']);
+      expect(r).toMatchObject({ changed: ['codex'], errors: [], backups: ['~/.codex/hooks.json.pixel-office-backup-20261210-093005'] });
+      expect(readFileSync(paths.codexShim, 'utf8')).toBe(`@"${EXE}" --hook --codex\r\n`);
+      const hooks = readJson(paths.codexHooks).hooks;
+      expect(hooks.PreToolUse[0]).toEqual(USERS.hooks.PreToolUse[0]);
+      expect(hooks.Stop).toEqual([{ hooks: [{ type: 'command', command: paths.codexShim, timeout: 5, async: true }] }]);
+      expect(codexItem()).toMatchObject({ status: 'installed', removable: true });
+      const back = service().remove();
+      expect(back).toMatchObject({ changed: ['codex'], errors: [] });
+      expect(readFileSync(paths.codexHooks, 'utf8')).toBe(before);
+      expect(existsSync(paths.codexShim)).toBe(false);
+    });
+
+    it('a shim that cannot be written leaves hooks.json alone, so no hook runs a missing file', () => {
+      // A folder where the shim's folder should be: the write fails.
+      writeFileSync(join(dir, 'office'), 'not a folder');
+      const r = service().install(['codex']);
+      expect(r.changed).toEqual([]);
+      expect(r.errors).toHaveLength(1);
+      expect(r.errors[0]).toMatch(/^寫不進 Codex 的 hook 轉接檔 pixel-office-codex-hook\.cmd（E[A-Z]+），沒有改 Codex 的設定$/);
+      expect(readJson(paths.codexHooks)).toEqual(USERS);
+    });
+
+    it('CODEX_HOME moves the file: the item reads and writes there, shown as the user knows it', () => {
+      const codexHome = join(dir, 'codex-home');
+      mkdirSync(codexHome);
+      const moved = { ...paths, codexHooks: join(codexHome, 'hooks.json') };
+      const s = createSetupService({ paths: moved, target: INSTALL, env: {}, exists: () => false, now: () => NOW });
+      expect(s.get().items.find((i) => i.id === 'codex')!.status).toBe('missing');
+      s.install(['codex']);
+      expect(Object.keys(readJson(moved.codexHooks).hooks)).toHaveLength(9);
+      expect(readJson(paths.codexHooks)).toEqual(USERS);
+      expect(codexShimText(EXE)).toBe(readFileSync(paths.codexShim, 'utf8'));
+    });
+
+    it('a CODEX_HOME outside the home is shown by its name, never as a full path: files, backups, errors (F5)', () => {
+      const codexHome = join(dir, 'codex-home');
+      mkdirSync(codexHome);
+      const moved = { ...paths, codexHooks: join(codexHome, 'hooks.json') };
+      write(moved.codexHooks, USERS);
+      const s = createSetupService({ paths: moved, target: INSTALL, env: {}, exists: () => false, now: () => NOW });
+      expect(s.get().files.codexHooks).toBe('$CODEX_HOME\\hooks.json');
+      expect(s.install(['codex']).backups).toEqual(['$CODEX_HOME\\hooks.json.pixel-office-backup-20261210-093005']);
+      rmSync(moved.codexHooks);
+      mkdirSync(moved.codexHooks);
+      expect(s.remove().errors).toContain('讀不到 $CODEX_HOME\\hooks.json（EISDIR），沒有改它');
+      // Inside the home it stays ~-folded.
+      expect(service().get().files.codexHooks).toBe('~/.codex/hooks.json');
+    });
+
+    it('remove keeps the shim while a hook may still run it: hooks.json not written, or not understood (F2)', () => {
+      service().install(['codex']);
+      // A second name for hooks.json: the office will not write it, so the hooks stay and so does the shim.
+      linkSync(paths.codexHooks, join(dir, 'hooks-link.json'));
+      const linked = service().remove();
+      expect(linked.errors).toEqual([
+        '~/.codex/hooks.json 有別的硬連結，改寫會讓它們分開，沒有寫入：請照使用說明手動設定',
+        '留著 Codex 的 hook 轉接檔 pixel-office-codex-hook.cmd：~/.codex/hooks.json 裡還有辦公室的 hook 會執行它',
+      ]);
+      expect(existsSync(paths.codexShim)).toBe(true);
+      rmSync(join(dir, 'hooks-link.json'));
+      // Not JSON any more: the office cannot tell what runs the shim.
+      writeFileSync(paths.codexHooks, `${readFileSync(paths.codexHooks, 'utf8')},`);
+      const broken = service().remove();
+      expect(broken.errors).toEqual(['留著 Codex 的 hook 轉接檔 pixel-office-codex-hook.cmd：讀不懂 ~/.codex/hooks.json，不知道還有沒有 hook 會執行它']);
+      expect(existsSync(paths.codexShim)).toBe(true);
+      // Fixed by hand: the next remove takes both out.
+      writeFileSync(paths.codexHooks, readFileSync(paths.codexHooks, 'utf8').slice(0, -1));
+      expect(service().remove().errors).toEqual([]);
+      expect(existsSync(paths.codexShim)).toBe(false);
+      expect(readJson(paths.codexHooks)).toEqual(USERS);
+    });
   });
 });

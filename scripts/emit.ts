@@ -188,6 +188,7 @@ function pixelEvent(now: Date, fields: Pick<PixelEvent, 'event' | 'detected_mode
     rate_limited: null,
     is_verify: null,
     antigravity: null,
+    codex: null,
     ...fields,
   };
 }

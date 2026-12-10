@@ -113,16 +113,15 @@ test('M15 the tabs: 「＋」 adds a room and opens its terminal, a tab or 1–9
     expect(launched()).toEqual([]);
   });
 
-  await test.step('with a window open, a tab or 「＋」 does nothing', async () => {
+  await test.step('with a window open, a click on 「＋」 only closes the window (12/10 第 8 點): no room, no launch', async () => {
     pickNext(gamma);
     await page.keyboard.press('m');
     await expect(page.locator('#model-switch-menu')).toBeVisible();
     await plus().click({ force: true });
+    await expect(page.locator('#model-switch-menu')).toBeHidden();
     await settled();
     expect(await tabTexts()).toEqual(['1alpha*', '＋']);
     expect(launched()).toEqual([]);
-    await page.keyboard.press('Escape');
-    await expect(page.locator('#model-switch-menu')).toBeHidden();
   });
 
   await test.step('「＋」 on a new project with no controller of its own: its room is pinned and shown, and plain Claude Code opens there, with no prompt', async () => {
@@ -208,7 +207,9 @@ test('M15 another room calls: the banner names the project, its tab shows 「!�
     await expect.poll(current).toBe('beta');
     await expect(page.locator('#find-me-banner')).toBeHidden();
     await expect.poll(async () => (await state()).creatures.find((c) => c.id === 'opus')!.visit, { timeout: 10_000 }).not.toBe('seated');
-    expect((await state()).rooms.find((r) => r.name === 'beta')!.findMe).toBe(0);
+    // Going there clears beta's 「!」, though Koru still waits on the player's reply.
+    expect((await state()).rooms.find((r) => r.name === 'beta')).toMatchObject({ findMe: 0, attention: false });
+    await expect(tab('beta').locator('.mark')).toHaveCount(0);
     // A room that only showed up by its work is not the one a double-click opens: the last project stays as it was,
     // none here, since `--project` records none.
     expect(launcher()).toEqual({ projects: [alpha] });
@@ -218,6 +219,8 @@ test('M15 another room calls: the banner names the project, its tab shows 「!�
   await test.step("a click on a toast from another room asks the office to go there, which it does", async () => {
     await tab('alpha').click();
     await expect.poll(current).toBe('alpha');
+    // The player has seen beta's Koru waiting: leaving marks nothing.
+    await expect(tab('beta').locator('.mark')).toHaveCount(0);
     // What main sends on that click (onToastClick, unit-tested), the room's id: isolated runs show no toast to click.
     const betaId = (await state()).rooms.find((r) => r.name === 'beta')!.id;
     await app!.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send('office:open-room', id), betaId);

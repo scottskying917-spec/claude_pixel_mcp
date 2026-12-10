@@ -98,5 +98,6 @@ export function agyPayloadToPixelEvent(raw: unknown, now: Date, homeDir: string,
     rate_limited: null,
     is_verify: isVerify,
     antigravity: { model: isPlainModelId(model) ? model : null, from_claude: fromClaude, controller, outcome: event === 'Stop' ? stopOutcome(raw) : null },
+    codex: null,
   };
 }

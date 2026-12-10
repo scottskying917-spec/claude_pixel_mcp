@@ -26,10 +26,10 @@ contextBridge.exposeInMainWorld('pixelApi', {
     return () => ipcRenderer.removeListener('office:snapshot', relay);
   },
   /**
-   * The model switch menu's rows; `refresh` asks main to run `agy models` again, past its cache (12/9 D7), and
-   * `waitCodex` answers once the Codex check behind the last list is done (第 4 點).
+   * The model switch menu's rows: main's last answers, or with `refresh` detected again, `agy models` past its cache
+   * (12/9 D7) and Codex's login (12/10 第 9 點).
    */
-  listModelOptions: (options?: { refresh?: boolean; waitCodex?: boolean }): Promise<ModelSwitchMenuData> => ipcRenderer.invoke('model-switch:list', options),
+  listModelOptions: (options?: { refresh?: boolean }): Promise<ModelSwitchMenuData> => ipcRenderer.invoke('model-switch:list', options),
   /** The menu's second step for `controller`: which conversation to open (12/8). */
   listConversations: (controller: ControllerId): Promise<ConversationMenuData> => ipcRenderer.invoke('model-switch:conversations', controller),
   /** Opens a new terminal for `controller` in the bound project, as `choice` asks, Claude Code as `claude` says, Codex as `codex` says; main checks all four and ignores anything else. */
@@ -104,6 +104,10 @@ contextBridge.exposeInMainWorld('pixelApi', {
   removeSetup: (): Promise<SetupResult> => ipcRenderer.invoke('setup:remove'),
   /** The setup window closed: main remembers the state it closed on. */
   dismissSetup: (): Promise<void> => ipcRenderer.invoke('setup:dismiss'),
+  /** Whether the tutorial has been seen (12/10 第 7 點): a start that has not opens it once. */
+  getTutorialSeen: (): Promise<boolean> => ipcRenderer.invoke('tutorial:seen'),
+  /** The tutorial opened by itself: main remembers it, so the next start does not. */
+  markTutorialSeen: (): Promise<void> => ipcRenderer.invoke('tutorial:mark-seen'),
   /** A toast click for a workflow that ran out: open the workflow board (M8 D6). Returns the unsubscribe function. */
   onOpenWorkflowBoard(listener: () => void): () => void {
     const relay = () => listener();

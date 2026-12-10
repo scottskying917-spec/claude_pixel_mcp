@@ -86,8 +86,23 @@ export type CreatureBadge = 'agy' | 'codex' | null;
 
 export const creatureBadge = (id: ModelId, controller: ControllerId): CreatureBadge => (id !== 'opus' || controller === 'claude' ? null : controller === 'codex' ? 'codex' : 'agy');
 
-/** The card's line for Codex at the controller's desk: the office has no Codex hook yet (第 4 點). */
-export const CODEX_NO_HOOK = 'Codex 的進度要等之後接上 hook';
+/**
+ * The card's line for Codex at the controller's desk until the room has had an event from Codex's hook (12/10 第 6 點):
+ * how to get its work shown. With the hook installed, only the trust in Codex's `/hooks` is left.
+ */
+export const CODEX_NO_HOOK = '看進度：一鍵設定裝 Codex hook，再 /hooks 信任';
+export const CODEX_UNTRUSTED = '看進度：到 Codex 輸入 /hooks 信任辦公室的 hook';
+
+/** Where Codex's hook stands for the card: the setup item and the events seen in the room. */
+export interface CodexProgress {
+  /** The one-click setup reads the Codex item as `installed`. */
+  installed: boolean;
+  /** The room has had an event from Codex's hook. */
+  hooked: boolean;
+}
+
+/** The card's Codex line: how to install the hook, how to trust it, or nothing once its events come. */
+export const codexProgressLine = ({ installed, hooked }: CodexProgress): string | null => (hooked ? null : installed ? CODEX_UNTRUSTED : CODEX_NO_HOOK);
 
 const DAY_SEC = 86_400;
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -120,14 +135,14 @@ const result = (entry: TaskHistoryEntry) => `${OUTCOME_LABEL[entry.outcome]} · 
  * The inspect card, one line each; the task stays on `lines[2]`. Plain text: the DOM sets it with `textContent`, so
  * nothing is escaped here.
  */
-export function popupLines(popup: PopupDump, name: string): string[] {
+export function popupLines(popup: PopupDump, name: string, codex: CodexProgress = { installed: false, hooked: false }): string[] {
   const who = popup.subagent ? [popup.subagent.actualModel ?? 'model pending', popup.subagent.agentType ?? 'subagent'] : [popup.look];
   const [newest, ...older] = popup.history;
   const earlier = older.slice(0, EARLIER_SHOWN);
   const lines = [
     [name, ...who].join(' · '),
     STATE_LABEL[popup.state],
-    popup.look === 'codex' && popup.subagent === null ? CODEX_NO_HOOK : null,
+    popup.look === 'codex' && popup.subagent === null ? codexProgressLine(codex) : null,
     popup.task,
     popup.project === null ? null : `專案：${popup.project}`,
     popup.elapsedSec === null ? null : `已跑 ${formatDuration(popup.elapsedSec)}`,

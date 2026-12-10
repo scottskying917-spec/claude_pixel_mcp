@@ -1,5 +1,5 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { OFFICE_ROWS, parseOffice, tileAt } from '../src/shared/office.ts';
@@ -50,6 +50,8 @@ async function walkTo(key: Key, axis: 'x' | 'y', goal: number): Promise<void> {
 
 test.beforeAll(async () => {
   dataDir = mkdtempSync(join(tmpdir(), 'pixel-office-e2e-'));
+  // Not a first start: the tutorial (12/10 第 7 點) would take the arrow keys.
+  writeFileSync(join(dataDir, 'settings.json'), '{"tutorialSeen":true}');
   app = await electron.launch({ args: ['.'], cwd: ROOT, env: { ...process.env, PIXEL_OFFICE_DATA_DIR: dataDir } });
   page = await app.firstWindow();
   await page.waitForFunction(() => window.__pixelOffice !== undefined);
