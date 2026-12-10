@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -18,7 +18,8 @@ const THEIRS = { model: 'opus', statusLine: { type: 'command', command: 'python 
 let dir: string;
 let paths: SetupPaths;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'pixel-office-setup-'));
+  // In full: GitHub's runners name the temp folder C:\Users\RUNNER~1\..., and a Codex shim path may not hold a ~.
+  dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'pixel-office-setup-')));
   const home = join(dir, 'home');
   paths = {
     setupHome: home,

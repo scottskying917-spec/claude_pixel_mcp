@@ -126,7 +126,8 @@ const control = spawnSync('cmd.exe', ['/d', '/c', 'echo real-cmd'], { encoding: 
 const bare = { stdout: control.stdout.trim(), status: control.status };
 const accounts = createAccountsService({ env: { PATH: ${JSON.stringify(npm)}, PATHEXT: '.CMD', SystemRoot: process.env.SystemRoot }, cwd: process.cwd(), exists: (await import('node:fs')).existsSync, execPath: process.execPath });
 const status = await accounts.checkOne('claude');
-const shell = (await runShell('powershell', "Write-Output 'real-powershell'", '', process.env))?.stdout.toString('utf8').trim();
+// Which PowerShell runs, not how fast: a cold start on a slow machine takes longer than a status line's limit.
+const shell = (await runShell('powershell', "Write-Output 'real-powershell'", '', process.env, { timeoutMs: 40_000 }))?.stdout.toString('utf8').trim();
 const sleeper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
 await new Promise((done) => sleeper.once('spawn', done));
 killTree(sleeper.pid);

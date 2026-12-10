@@ -24,6 +24,16 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+/**
+ * A time limit for runs of `shell` here: three times what one start and exit took, and never under 1.5 s. Measured
+ * by a run first, which also pays a cold start (seconds on GitHub's runners), so the timed runs test the same anywhere.
+ */
+async function limitFor(shell: 'powershell' | 'bash'): Promise<number> {
+  const start = Date.now();
+  await runShell(shell, 'exit 0', '', process.env, { timeoutMs: 60_000 });
+  return Math.max(1_500, 3 * (Date.now() - start));
+}
+
 /** A run on the isolated data dir; the shell only records what it was asked. */
 async function run(args: string[], over: Partial<StatuslineContext> = {}) {
   const calls: { shell: string; command: string; input: string; env: NodeJS.ProcessEnv }[] = [];
@@ -81,32 +91,35 @@ describe('runStatusline', () => {
 
 describe('runShell', () => {
   it('a wrapped status line past its time ends with everything it started, and the run returns what it printed', async () => {
+    const limit = await limitFor('powershell');
     const killed: number[] = [];
     const start = Date.now();
-    // PowerShell starts node, which holds the run's stdout: ending PowerShell alone would leave the run waiting 30 s.
-    const command = `Write-Output 'started'; & '${process.execPath}' -e 'setTimeout(() => {}, 30000)'`;
+    // PowerShell starts node, which holds the run's stdout: ending PowerShell alone would leave the run waiting 5 minutes.
+    const command = `Write-Output 'started'; & '${process.execPath}' -e 'setTimeout(() => {}, 300000)'`;
     const r = await runShell('powershell', command, '', process.env, {
-      timeoutMs: 1_500,
+      timeoutMs: limit,
       kill: (pid) => {
         killed.push(pid);
         killTree(pid);
       },
     });
     expect(killed).toHaveLength(1);
-    expect(Date.now() - start).toBeLessThan(10_000);
+    expect(Date.now() - start).toBeLessThan(limit + 8_500);
     expect(r?.status).not.toBe(0);
     expect(r?.stdout.toString('utf8')).toContain('started');
-  }, 20_000);
+  }, 240_000);
 
   it.skipIf(findGitBash(process.env, existsSync) === null)('a shell that exited, leaving a program in the background that holds stdout, is never killed: its PID may be another program by then', async () => {
+    const limit = await limitFor('bash');
+    const hold = Math.ceil(limit / 1_000) + 6;
     const killed: number[] = [];
     const start = Date.now();
-    // Bash exits at once with 5; the sleep it left in the background holds its stdout for 8 s.
-    const r = await runShell('bash', 'echo early; sleep 8 & exit 5', '', process.env, { timeoutMs: 1_500, kill: (pid) => killed.push(pid) });
+    // Bash exits at once with 5; the sleep it left in the background holds its stdout for 6 s past the limit.
+    const r = await runShell('bash', `echo early; sleep ${hold} & exit 5`, '', process.env, { timeoutMs: limit, kill: (pid) => killed.push(pid) });
     expect(killed).toEqual([]);
-    expect(Date.now() - start).toBeLessThan(6_000);
+    expect(Date.now() - start).toBeLessThan(limit + 4_500);
     expect([r?.status, r?.stdout.toString('utf8').trim()]).toEqual([5, 'early']);
-  }, 20_000);
+  }, 240_000);
 
   it('a status line that ends in time is never killed', async () => {
     const killed: number[] = [];
