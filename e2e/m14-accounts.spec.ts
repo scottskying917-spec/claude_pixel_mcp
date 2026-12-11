@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { AccountId } from '../src/shared/accounts.ts';
 import { findWindowsTerminal, switchTerminalCommand } from '../src/shared/launcher.ts';
+import { firstRoomTab } from '../fixtures/terminal-tab.ts';
 import { linkExists, terminalPrograms } from '../src/shared/system-exe.ts';
 import { OFFICE_ROWS, TILE_SIZE, parseOffice } from '../src/shared/office.ts';
 import type { OfficeStateDump, Tile } from '../src/shared/types.ts';
@@ -223,16 +224,16 @@ test('12/9-4 the control panel opens 模型帳號; Codex logs in through a confi
   });
 });
 
-test('12/9-4 M menu: 新增模型 opens the window; Codex switches in at its effort, with its look and quota', async () => {
+test('12/9-4 M menu: 串接模型 opens the window; Codex switches in at its effort, with its look and quota', async () => {
   setLogins({ claude: 'in', agy: 'out', codex: 'in', grok: 'out' });
   writeCodexRollout();
   await open(['claude', 'codex']);
 
-  await test.step('新增模型, second on the home step, opens the accounts window', async () => {
+  await test.step('串接模型, second on the home step, opens the accounts window', async () => {
     await openMenu();
     await page.keyboard.press('ArrowDown');
     await expect.poll(async () => (await menu())?.homeItem).toBe('accounts');
-    await expect(page.locator('#model-switch-menu .selected')).toHaveText('▶ 新增模型（登入 Claude、Gemini、ChatGPT、Grok）');
+    await expect(page.locator('#model-switch-menu .selected')).toHaveText('▶ 串接模型（登入 Claude、Gemini、ChatGPT、Grok）');
     await shot('04-menu-accounts-row');
     await page.keyboard.press('Enter');
     await expect.poll(async () => (await menu())?.open).toBe(false);
@@ -260,7 +261,7 @@ test('12/9-4 M menu: 新增模型 opens the window; Codex switches in at its eff
     await expect.poll(() => terminals().length).toBe(1);
     const { plan, cwd } = terminals()[0];
     const cli = `& '${join(bin, 'codex.cmd')}'`;
-    const real = switchTerminalCommand({ system: terminalPrograms(), projectDir: project, wtPath: findWindowsTerminal(process.env, linkExists), controller: 'codex', cli, codex: { effort: 'high' } });
+    const real = switchTerminalCommand({ system: terminalPrograms(), projectDir: project, wtPath: findWindowsTerminal(process.env, linkExists), controller: 'codex', cli, codex: { effort: 'high' }, tab: firstRoomTab(project) });
     expect(plan).toEqual({ ...real, cwd: project });
     expect(cwd).toBe(project);
     expect(plan.args.at(-1)!.startsWith(`${cli} -c model_reasoning_effort=high '`)).toBe(true);

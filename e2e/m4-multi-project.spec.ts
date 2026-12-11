@@ -152,7 +152,7 @@ test('M4-U5 two projects, two rooms: one tab each, every room its own Koru, suba
   await test.step('the project it was opened on is the only tab before any session, and Grok is not out', async () => {
     await expect.poll(tabTexts).toEqual(['1alpha*', '＋']);
     const s = await state();
-    expect(s.rooms).toEqual([{ id: expect.any(Number), name: 'alpha', current: true, pinned: true, sessions: 0, busy: 0, findMe: 0, attention: false }]);
+    expect(s.rooms).toEqual([{ id: expect.any(Number), name: 'alpha', color: expect.stringMatching(/^#[0-9a-f]{6}$/), current: true, pinned: true, sessions: 0, busy: 0, findMe: 0, attention: false }]);
     expect(s.currentRoom).toBe('alpha');
     expect(s.creatures.find((c) => c.id === 'grok')!.quotaColor).toBe('normal');
     expect(await title()).toBe('Pixel Office: alpha');

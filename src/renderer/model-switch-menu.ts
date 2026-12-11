@@ -1,8 +1,9 @@
 /**
  * The model switch menu: which keys open and drive it, its states, and a thin DOM view. The menu never takes
- * focus or the mouse, so the scene's single keydown handler feeds it every key while it is open.
+ * focus, so the scene's single keydown handler feeds it every key while it is open. A left click on one of its rows
+ * (12/11 第 3 點) comes from the click-outside listener, which swallows every click while a window is open.
  * All text goes in with `textContent`: labels, warnings and errors come from the main process.
- * Three steps since 12/10 (第 9 點): M opens the home step, which picks 「切換模型」, 「新增模型」 (the accounts window),
+ * Three steps since 12/10 (第 9 點): M, or Escape since 12/11 (第 4 點), opens the home step, which picks 「切換模型」, 「串接模型」 (the accounts window),
  * 「模型 hook 設定」 or 「使用說明」. The model step shows main's last list at once and asks main to detect again, then takes
  * the new list in place. Enter on a model asks for its conversations (12/8); Enter on one of those opens the terminal.
  * The terminal, the Opus banner and its toast open the model step directly, where Escape closes the menu.
@@ -22,7 +23,7 @@ export const MENU_TEXT = {
   homeHint: '↑↓ 選擇 · Enter 進入 · Esc 關閉',
   home: {
     model: '切換模型',
-    accounts: '新增模型（登入 Claude、Gemini、ChatGPT、Grok）',
+    accounts: '串接模型（登入 Claude、Gemini、ChatGPT、Grok）',
     setup: '模型 hook 設定',
     help: '使用說明',
   } satisfies Record<MenuHomeItem, string>,
@@ -95,14 +96,18 @@ type StepState = Extract<MenuState, ModelStep>;
 
 // `code` catches the key with a Chinese IME on, where `key` reads `Process`.
 const isHotkey = (e: KeyInput) => e.key === 'm' || e.key === 'M' || e.code === 'KeyM';
+const isEscape = (e: KeyInput) => e.key === 'Escape' || e.code === 'Escape';
 export const isConfirm = (e: KeyInput) => e.key === 'Enter' || e.key === ' ' || e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter';
 // Ctrl/Alt/Win combinations belong to the OS.
 export const hasModifier = (e: KeyInput) => e.ctrlKey || e.altKey || e.metaKey;
 
-/** With the menu closed: `M` opens it anywhere, Enter or Space only when `atTerminal` (next to it, standing still). */
+/**
+ * With the menu closed: `M` or Escape (12/11 第 4 點) opens it anywhere, Enter or Space only when `atTerminal` (next to
+ * it, standing still).
+ */
 export function opensMenu(e: KeyInput, atTerminal: boolean): boolean {
   if (e.repeat || hasModifier(e)) return false;
-  return isHotkey(e) || (atTerminal && isConfirm(e));
+  return isHotkey(e) || isEscape(e) || (atTerminal && isConfirm(e));
 }
 
 const ARROWS: Readonly<Record<string, MenuAction>> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
@@ -114,7 +119,7 @@ export function menuKeyAction(e: KeyInput): MenuAction | null {
   if (arrow) return arrow;
   if (e.repeat) return null;
   if (isConfirm(e)) return 'confirm';
-  if (e.key === 'Escape') return 'back';
+  if (isEscape(e)) return 'back';
   if (isHotkey(e)) return 'close';
   return null;
 }
@@ -126,6 +131,7 @@ type MenuEvent =
   | { type: 'conversations-loaded'; request: number; conv: ConversationMenuData }
   | { type: 'conversations-failed'; request: number; error: string }
   | { type: 'key'; action: MenuAction; request: number; scan: number }
+  | { type: 'point'; row: number }
   | { type: 'switched'; result: ModelSwitchResult };
 
 const modelStep = ({ scan, viaHome, data, index, efforts, detect, later }: ModelStep): ModelStep => ({ scan, viaHome, data, index, efforts, detect, ...(later === undefined ? {} : { later }) });
@@ -164,7 +170,18 @@ function reduce(state: MenuState, event: MenuEvent): MenuState {
       return event.result.ok ? { kind: 'closed' } : { ...state, kind: 'conversations', error: event.result.error };
     case 'key':
       return onKey(state, event.action, event.request, event.scan);
+    case 'point':
+      return pointAt(state, event.row);
   }
+}
+
+/** The cursor on row `row` of the step on screen (a click, 12/11 第 3 點); the same state with no such row or no cursor. */
+function pointAt(state: MenuState, row: number): MenuState {
+  const within = (count: number) => Number.isInteger(row) && row >= 0 && row < count;
+  if (state.kind === 'home') return within(MENU_HOME_ITEMS.length) && row !== state.item ? { ...state, item: row } : state;
+  if (state.kind === 'ready') return within(state.data.rows.length) && row !== state.index ? { ...state, index: row } : state;
+  if (state.kind === 'conversations') return within(state.conv.rows.length) && row !== state.row ? { ...state, row } : state;
+  return state;
 }
 
 /**
@@ -243,7 +260,7 @@ function onKey(state: MenuState, action: MenuAction, request: number, scan: numb
     if (action === 'back') return { kind: 'closed' };
     if (action === 'up' || action === 'down') return { ...state, item: step(state.item, action, MENU_HOME_ITEMS.length) };
     if (action !== 'confirm') return state;
-    // 「新增模型」, 「模型 hook 設定」 and 「使用說明」 close the menu and hand over to their window.
+    // 「串接模型」, 「模型 hook 設定」 and 「使用說明」 close the menu and hand over to their window.
     return MENU_HOME_ITEMS[state.item] === 'model' ? { kind: 'loading', scan, viaHome: true, failed: null } : { kind: 'closed' };
   }
   if (state.kind === 'loading-conversations' || state.kind === 'conversations') {
@@ -287,9 +304,21 @@ function dumpMenu(state: MenuState): ModelMenuDump {
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/** Enter, as a click on a row presses it. */
+const ENTER: KeyInput = { key: 'Enter', code: 'Enter', repeat: false, ctrlKey: false, altKey: false, metaKey: false };
+
+/**
+ * A row click this soon after the last one taken is the rest of a double-click (審查第 1 點, 12/11): the step the first
+ * click opened may have drawn another row under the pointer, one the player never chose. Windows' own default.
+ */
+export const DOUBLE_CLICK_MS = 500;
+
+/** The row the cursor is on in the step on screen; null on a step with no cursor. */
+const cursorOf = (state: MenuState): number | null => (state.kind === 'home' ? state.item : state.kind === 'ready' ? state.index : state.kind === 'conversations' ? state.row : null);
+
 /**
  * Runs the menu over the IPC; `show` gets every new state, and `openAccounts`, `openSetup` or `openHelp` runs once Enter
- * on 「新增模型」, 「模型 hook 設定」 or 「使用說明」 closed the menu.
+ * on 「串接模型」, 「模型 hook 設定」 or 「使用說明」 closed the menu.
  */
 export class ModelSwitchMenu {
   private readonly api: MenuApi;
@@ -297,19 +326,23 @@ export class ModelSwitchMenu {
   private readonly openSetup: () => void;
   private readonly openHelp: () => void;
   private readonly openAccounts: () => void;
+  private readonly now: () => number;
   private state: MenuState = { kind: 'closed' };
+  /** When the last row click was taken, to drop a double-click's second one. */
+  private chosenAt = -Infinity;
   private opened = false;
   /** Numbers each model step entered, so only the lists asked for by the step on screen land. */
   private scans = 0;
   /** Numbers each conversation list asked for, so only the latest reply lands. */
   private requests = 0;
 
-  constructor(api: MenuApi, show: (state: MenuState) => void, openHelp: () => void, openSetup: () => void, openAccounts: () => void = () => undefined) {
+  constructor(api: MenuApi, show: (state: MenuState) => void, openHelp: () => void, openSetup: () => void, openAccounts: () => void = () => undefined, now: () => number = () => Date.now()) {
     this.api = api;
     this.show = show;
     this.openHelp = openHelp;
     this.openSetup = openSetup;
     this.openAccounts = openAccounts;
+    this.now = now;
   }
 
   get isOpen(): boolean {
@@ -348,6 +381,19 @@ export class ModelSwitchMenu {
         (error: unknown) => this.dispatch({ type: 'list-failed', scan, fresh: refresh, error: `could not read the model list: ${errorText(error)}` }),
       );
     }
+  }
+
+  /**
+   * A left click on a line that stands for a row (12/11 第 3 點): the cursor goes there, then Enter when `enter` (a
+   * home item, a model at the effort its row shows, a conversation), and only once the cursor is on that row.
+   * 「▲／▼ 還有」 only move the cursor. A click within DOUBLE_CLICK_MS of the last one taken does nothing.
+   */
+  choose(row: number, enter: boolean): void {
+    const now = this.now();
+    if (now - this.chosenAt < DOUBLE_CLICK_MS) return;
+    this.chosenAt = now;
+    this.dispatch({ type: 'point', row });
+    if (enter && cursorOf(this.state) === row) this.handleKey(ENTER);
   }
 
   handleKey(e: KeyInput): void {
@@ -394,6 +440,14 @@ export class ModelSwitchMenu {
 export interface MenuLine {
   role: 'title' | 'about' | 'info' | 'option' | 'selected' | 'warning' | 'error' | 'hint';
   text: string;
+  /** What a left click on the line does (12/11 第 3 點): the cursor to row `row`, then Enter when `enter`. */
+  pick?: LinePick;
+}
+
+/** A clickable line's row in its step, and whether the click also presses Enter. */
+export interface LinePick {
+  row: number;
+  enter: boolean;
 }
 
 /** The widest effort name, so every row's effort starts in one column. */
@@ -418,12 +472,12 @@ function modelRowText(data: ModelSwitchMenuData, i: number, effort: number, sele
 /** The menu's text, one entry per line. Plain text: the view sets it with `textContent`. */
 export function menuLines(state: MenuState): MenuLine[] {
   if (state.kind === 'closed') return [];
-  const option = (selected: boolean, label: string): MenuLine => ({ role: selected ? 'selected' : 'option', text: `${selected ? '▶' : ' '} ${label}` });
+  const option = (selected: boolean, label: string, row: number): MenuLine => ({ role: selected ? 'selected' : 'option', text: `${selected ? '▶' : ' '} ${label}`, pick: { row, enter: true } });
   if (state.kind === 'home') {
     return [
       { role: 'title', text: MENU_TEXT.homeTitle },
       { role: 'about', text: MENU_TEXT.homeAbout },
-      ...MENU_HOME_ITEMS.map((item, i) => option(i === state.item, MENU_TEXT.home[item])),
+      ...MENU_HOME_ITEMS.map((item, i) => option(i === state.item, MENU_TEXT.home[item], i)),
       { role: 'hint', text: MENU_TEXT.homeHint },
     ];
   }
@@ -441,15 +495,16 @@ export function menuLines(state: MenuState): MenuLine[] {
   const projectLine: MenuLine = { role: 'info', text: `${project}${detect}` };
   if (state.kind !== 'ready') return [...heading, projectLine, ...conversationLines(state)];
   const error = state.error;
-  const rows = data.rows.map((_, i) => option(i === index, modelRowText(data, i, state.efforts[i], i === index)));
+  const rows = data.rows.map((_, i) => option(i === index, modelRowText(data, i, state.efforts[i], i === index), i));
   const { from, to } = rowWindow(index, rows.length);
-  const more = (n: number, text: (n: number) => string): MenuLine[] => (n > 0 ? [{ role: 'info', text: text(n) }] : []);
+  // A click on 「還有」 moves the cursor to the nearest row out of sight, which scrolls it in.
+  const more = (n: number, text: (n: number) => string, row: number): MenuLine[] => (n > 0 ? [{ role: 'info', text: text(n), pick: { row, enter: false } }] : []);
   return [
     ...heading,
     projectLine,
-    ...more(from, MENU_TEXT.above),
+    ...more(from, MENU_TEXT.above, from - 1),
     ...rows.slice(from, to),
-    ...more(rows.length - to, MENU_TEXT.below),
+    ...more(rows.length - to, MENU_TEXT.below, to),
     ...(data.warning === null ? [] : [{ role: 'warning', text: data.warning } as const]),
     ...(error === null ? [] : [{ role: 'error', text: error } as const]),
     { role: 'hint', text: MENU_TEXT.modelHint(back) },
@@ -464,7 +519,7 @@ function conversationLines(state: Extract<MenuState, { kind: 'loading-conversati
   const error = state.kind === 'conversations' ? state.error : null;
   return [
     picked,
-    ...state.conv.rows.map((r, i): MenuLine => ({ role: i === state.row ? 'selected' : 'option', text: `${i === state.row ? '▶' : ' '} ${r.label}` })),
+    ...state.conv.rows.map((r, i): MenuLine => ({ role: i === state.row ? 'selected' : 'option', text: `${i === state.row ? '▶' : ' '} ${r.label}`, ...(state.kind === 'busy' ? {} : { pick: { row: i, enter: true } }) })),
     ...(state.conv.warning === null ? [] : [{ role: 'warning', text: state.conv.warning } as const]),
     ...(error === null ? [] : [{ role: 'error', text: error } as const]),
     { role: 'hint', text: state.kind === 'busy' ? '切換中…' : '↑↓ 選擇 · Enter 開啟 · Esc 返回' },
@@ -477,14 +532,21 @@ export function renderMenu(el: HTMLElement, state: MenuState): void {
   renderLines(el, menuLines(state));
 }
 
-/** Hidden with no lines, else one `div` per line with its role as its class, set with `textContent` only. */
-export function renderLines(el: HTMLElement, lines: readonly { role: string; text: string }[]): void {
+/**
+ * Hidden with no lines, else one `div` per line with its role as its class, set with `textContent` only. A line with a
+ * `pick` carries it as `data-row` and `data-enter`, which the click-outside listener reads.
+ */
+export function renderLines(el: HTMLElement, lines: readonly { role: string; text: string; pick?: LinePick }[]): void {
   el.hidden = lines.length === 0;
   el.replaceChildren(
     ...lines.map((line) => {
       const div = document.createElement('div');
       div.className = line.role;
       div.textContent = line.text;
+      if (line.pick) {
+        div.dataset.row = String(line.pick.row);
+        div.dataset.enter = String(line.pick.enter);
+      }
       return div;
     }),
   );

@@ -73,6 +73,8 @@ export interface OfficeStore {
   quotaInputs(): WorkflowQuotaInputs;
   /** The current room: its id, its project's name, key and shown name (`roomLabel`), and its folder when known (main only). */
   currentRoom(): ProjectOf & { id: number; label: string | null; dir: string | null; pinned: boolean };
+  /** The name and colour of `dir`'s room, when one is open (12/10 分頁): what a terminal opened for it shows on its tab. */
+  roomTab(dir: string): { label: string; color: string } | null;
   /** The pinned rooms' folders, in tab order: what `launcher.json` keeps. */
   pinnedDirs(): string[];
   /** Makes room `id` current. Returns the calls that waited there for the player; null when there is no such room. */
@@ -124,7 +126,7 @@ const isFolder = (path: string) => {
 };
 
 /** One key for every spelling of a folder: resolved, and on Windows without regard to case. A room's key (優化第 4 點). */
-const folderKey = (p: string) => (process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p));
+export const folderKey = (p: string) => (process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p));
 
 /** Whether `child` is `parent` or lies under it; Windows paths compare without regard to case. */
 function isWithin(parent: string, child: string): boolean {
@@ -393,6 +395,12 @@ export function startOfficeStore({
     currentRoom: () => {
       const { id, name, key, dir, pinned } = rooms.current;
       return { id, name, key, label: roomLabel(rooms, rooms.current), dir, pinned };
+    },
+    roomTab(dir) {
+      const key = rooms.keyOf(dir);
+      const room = rooms.list.find((r) => r.key === key);
+      const label = room === undefined ? null : roomLabel(rooms, room);
+      return room === undefined || room.color === null || label === null ? null : { label, color: room.color };
     },
     pinnedDirs: () => rooms.list.flatMap((r) => (r.pinned && r.dir !== null ? [r.dir] : [])),
     switchRoom(id) {

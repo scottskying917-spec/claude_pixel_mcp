@@ -4,7 +4,7 @@ import { DEMO_HOME, FAKE_KEY, GROK_COMMAND, KEYED_DESCRIPTION_SHOWN } from '../.
 import { formatFindMeLine } from '../../../../src/shared/find-me-log.ts';
 import { hookPayloadToPixelEvent } from '../../../../src/shared/model-detector.ts';
 import { OFFICE_ROWS, parseOffice } from '../../../../src/shared/office.ts';
-import { applyPixelEvent, createOfficeMachine, drainCalls } from '../../../../src/shared/state-machine.ts';
+import { applyPixelEvent, createOfficeMachine, drainCalls, releaseHeldStops } from '../../../../src/shared/state-machine.ts';
 import type { OfficeStateDump } from '../../../../src/shared/types.ts';
 import { createWorld, dumpState } from '../../../../src/shared/world.ts';
 import { AGY_DESCRIPTION, GROK_DESCRIPTION, HOOK_PAYLOADS, UsageError, WAIT_STATE_MS, completeJsonLines, describe, facingTo, holds, idleEnv, nextTo, onePixelRgb, parseAction, parseActions, parseCondition, splitArgs, valueAt } from './actions.ts';
@@ -167,6 +167,8 @@ group('emit-hook payloads', () => {
   const logLines = (...names: (keyof typeof HOOK_PAYLOADS)[]) => {
     const m = createOfficeMachine();
     names.forEach((name, i) => applyPixelEvent(m, hookPayloadToPixelEvent(HOOK_PAYLOADS[name], new Date(Date.UTC(2026, 11, 5, 0, 0, i)), DEMO_HOME)!));
+    // The log as it stands once every Stop's wait (STOP_GRACE_MS, 12/11) is over.
+    releaseHeldStops(m, Number.POSITIVE_INFINITY);
     return drainCalls(m).map((c) => formatFindMeLine(c, DEMO_HOME));
   };
 

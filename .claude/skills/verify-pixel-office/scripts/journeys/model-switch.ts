@@ -1,7 +1,7 @@
 /** Journey: the model switch menu, its steps, and the terminal it opens. */
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
-import { DEMO_AGY, DEMO_CLAUDE, DEMO_SNIPPETS, seedDemoConversations } from '../../../../../fixtures/conversation-fixtures.ts';
+import { DEMO_AGY, DEMO_CLAUDE, DEMO_ROWS, seedDemoConversations } from '../../../../../fixtures/conversation-fixtures.ts';
 import { MANUAL_CHAPTER_IDS } from '../../../../../src/shared/manual.ts';
 import { HANDOFF_PROMPT } from '../../../../../src/shared/model-switch.ts';
 import { OFFICE_ROWS, parseOffice } from '../../../../../src/shared/office.ts';
@@ -142,7 +142,7 @@ export async function modelSwitch(s: Session): Promise<void> {
     step2.modelMenu?.step === 'conversation' &&
       show(step2.modelMenu.rows) === show(AGY_ROWS) &&
       launches().length === 0 &&
-      step2Text.includes(`▶ ${DEMO_SNIPPETS[DEMO_AGY.recent]}（`) &&
+      step2Text.includes(`▶ ${DEMO_ROWS[DEMO_AGY.recent]}（`) &&
       step2Text.includes(' · 進行中）') &&
       step2Text.includes('開新對話（讀 STATE.md）') &&
       step2Text.includes('接手未完成的工作（') &&
@@ -186,18 +186,26 @@ export async function modelSwitch(s: Session): Promise<void> {
   const homeLines = await s.page.locator('#model-switch-menu > div').allTextContents();
   check(
     s,
-    'M opens the home step away from the terminal (12/10 第 9 點): 切換模型, 新增模型, 模型 hook 設定 and 使用說明, the cursor on 切換模型, no list asked for yet',
-    home.modelMenu?.homeItem === 'model' && home.modelMenu.models.length === 0 && show(homeLines) === show(['選單', '選一項，Enter 進入', '▶ 切換模型', '  新增模型（登入 Claude、Gemini、ChatGPT、Grok）', '  模型 hook 設定', '  使用說明', '↑↓ 選擇 · Enter 進入 · Esc 關閉']),
+    'M opens the home step away from the terminal (12/10 第 9 點): 切換模型, 串接模型, 模型 hook 設定 and 使用說明, the cursor on 切換模型, no list asked for yet',
+    home.modelMenu?.homeItem === 'model' && home.modelMenu.models.length === 0 && show(homeLines) === show(['選單', '選一項，Enter 進入', '▶ 切換模型', '  串接模型（登入 Claude、Gemini、ChatGPT、Grok）', '  模型 hook 設定', '  使用說明', '↑↓ 選擇 · Enter 進入 · Esc 關閉']),
     { menu: home.modelMenu, lines: homeLines },
   );
   await shot('menu-home');
-  await press('Enter');
+  // Escape closes it, and Escape with nothing open opens its home step again (12/11 第 4 點).
+  await press('Escape');
+  const shut = await readState(s);
+  await press('Escape');
+  const again = await readState(s);
+  check(s, 'Escape closes the menu, and Escape with nothing open opens its home step again (12/11 第 4 點)', shut.modelMenu?.open === false && again.modelMenu?.open === true && again.modelMenu.step === 'home' && again.modelMenu.homeItem === 'model', { shut: shut.modelMenu?.open, again: again.modelMenu });
+  // A left click on 切換模型 enters it, as Enter does (12/11 第 3 點).
+  const modelRow = (await s.page.locator('#model-switch-menu > div', { hasText: '切換模型' }).first().boundingBox())!;
+  await s.page.mouse.click(modelRow.x + modelRow.width / 2, modelRow.y + modelRow.height / 2);
   await waitState('modelMenu.detect=done');
   await waitState(`modelMenu.selectedController=${AGY_OPUS}`);
   const reopened = await readState(s);
   const reopenedLine = await selectedLine();
   const reopenedHint = (await s.page.locator('#model-switch-menu > div').allTextContents()).at(-1);
-  check(s, 'Enter on 切換模型 opens the model step, detects again, with the cursor on agy Opus 5.5 High, now current, and Esc goes back home', reopened.modelMenu?.selectedIndex === AGY_OPUS_ROW && !sameTile(reopened.player.tile, beside) && /^▶ agy · Claude Opus 5\.5 +◀ High +（目前）$/.test(reopenedLine) && reopenedHint === '↑↓ 選擇 · ←→ 強度 · Enter 下一步 · Esc 返回', { menu: reopened.modelMenu, player: reopened.player, line: reopenedLine, hint: reopenedHint });
+  check(s, 'a left click on 切換模型 opens the model step as Enter does (12/11 第 3 點), detects again, with the cursor on agy Opus 5.5 High, now current, and Esc goes back home', reopened.modelMenu?.selectedIndex === AGY_OPUS_ROW && !sameTile(reopened.player.tile, beside) && /^▶ agy · Claude Opus 5\.5 +◀ High +（目前）$/.test(reopenedLine) && reopenedHint === '↑↓ 選擇 · ←→ 強度 · Enter 下一步 · Esc 返回', { menu: reopened.modelMenu, player: reopened.player, line: reopenedLine, hint: reopenedHint });
   for (let i = 0; i < AGY_OPUS_ROW; i++) await press('ArrowUp');
   await waitState('modelMenu.selectedController=claude');
   await press('ArrowRight');
@@ -210,7 +218,7 @@ export async function modelSwitch(s: Session): Promise<void> {
   check(
     s,
     "Claude Code Opus at High: its step lists the conversation in use first (it started outside the project), a new one, the project's older one and Claude's own list, the cursor on the one in use",
-    show(claudeRows.modelMenu?.rows) === show(CLAUDE_ROWS) && claudeText.includes('Claude Code · Opus · High · 選擇對話') && claudeText.includes(`▶ ${DEMO_SNIPPETS[DEMO_CLAUDE.current]}（`) && claudeText.includes(DEMO_SNIPPETS[DEMO_CLAUDE.older]) && claudeText.includes('從 Claude 的對話清單挑…'),
+    show(claudeRows.modelMenu?.rows) === show(CLAUDE_ROWS) && claudeText.includes('Claude Code · Opus · High · 選擇對話') && claudeText.includes(`▶ ${DEMO_ROWS[DEMO_CLAUDE.current]}（`) && claudeText.includes(DEMO_ROWS[DEMO_CLAUDE.older]) && claudeText.includes('從 Claude 的對話清單挑…'),
     { menu: claudeRows.modelMenu, text: claudeText },
   );
   await shot('menu-claude-conversations');

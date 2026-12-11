@@ -1,8 +1,8 @@
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { DEMO_CLAUDE, DEMO_SNIPPETS, seedClaudeConversations, seedDemoConversations } from '../../../fixtures/conversation-fixtures.ts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEMO_CLAUDE, DEMO_CLAUDE_TITLE, DEMO_SNIPPETS, seedClaudeConversations, seedDemoConversations } from '../../../fixtures/conversation-fixtures.ts';
 import { claudeProjectKey, claudeUserText, createClaudeConversationsService, readClaudeRecord } from './claude-conversations-service.ts';
 
 const HOME = 'C:\\Users\\demo-user';
@@ -32,8 +32,21 @@ describe('createClaudeConversationsService', () => {
     expect(warning).toBeNull();
     expect(conversations.map((c) => c.id)).toEqual([DEMO_CLAUDE.current, DEMO_CLAUDE.older]);
     expect(conversations.map((c) => c.snippet)).toEqual([DEMO_SNIPPETS[DEMO_CLAUDE.current], DEMO_SNIPPETS[DEMO_CLAUDE.older]]);
+    expect(conversations.map((c) => c.title)).toEqual([DEMO_CLAUDE_TITLE, null]);
     expect(conversations.map((c) => c.launchCwd)).toEqual([start, project]);
     expect(conversations.map((c) => c.active)).toEqual([true, false]);
+  });
+
+  it("takes the conversation's name as Claude Code shows it: the one given with /rename over the generated one, cleaned (12/10 對話標題)", () => {
+    seedClaudeConversations(projectsDir, [
+      { id: id(1), startDir: project, prompts: ['一', '二'], aiTitle: '自動產生的標題', customTitle: '自己取的名字', modified: ago(1) },
+      { id: id(2), startDir: project, prompts: ['三'], aiTitle: `看 ${HOME}\\secret 的設定`, modified: ago(2) },
+      { id: id(3), startDir: project, prompts: ['沒有標題的對話'], modified: ago(3) },
+      { id: id(4), startDir: project, prompts: ['空白標題'], aiTitle: '   ', modified: ago(4) },
+    ]);
+    const { conversations } = load();
+    expect(conversations.map((c) => c.title)).toEqual(['自己取的名字', '看 ~\\secret 的設定', null, null]);
+    expect(conversations.map((c) => c.snippet)).toEqual(['二', '三', '沒有標題的對話', '空白標題']);
   });
 
   it('keeps the five newest of this project', () => {
@@ -150,7 +163,39 @@ describe('readClaudeRecord', () => {
   it('reads the start folder from the head and the current one from the tail', () => {
     seedClaudeConversations(projectsDir, [{ id: id(1), startDir: start, lastCwd: project, prompts: ['a', 'b'], modified: ago(1) }]);
     const record = readClaudeRecord(join(projectsDir, claudeProjectKey(start), `${id(1)}.jsonl`), HOME);
-    expect(record).toEqual({ startCwd: start, lastCwd: project, snippet: 'b', readWhole: true });
+    expect(record).toEqual({ startCwd: start, lastCwd: project, snippet: 'b', title: null, readWhole: true });
+  });
+
+  it('takes a title only from the lines it reads for the rest: one before a huge tool result costs no read of its own', () => {
+    seedClaudeConversations(projectsDir, [{ id: id(1), startDir: project, prompts: ['a'], aiTitle: '前面的標題', tailNoiseBytes: 80 * 1024, modified: ago(1) }]);
+    const file = join(projectsDir, claudeProjectKey(project), `${id(1)}.jsonl`);
+    // The tool result pushes the prompt and the title past the first 64 KB: the next span finds both.
+    expect(readClaudeRecord(file, HOME)).toMatchObject({ snippet: 'a', title: '前面的標題', readWhole: true });
+  });
+
+  it('past the prompt and the folder, parses only the lines that may name the conversation (審查第 1 點)', () => {
+    const dir = join(projectsDir, claudeProjectKey(project));
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `${id(1)}.jsonl`);
+    const sessionId = id(1);
+    const filler = { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'FILLER-MARK '.repeat(12) }] }, cwd: project, sessionId };
+    const lines = [
+      { type: 'system', subtype: 'init', cwd: project, sessionId },
+      // Keeps the head's read away from the end's.
+      { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_pad', content: 'x'.repeat(100 * 1024) }] }, cwd: project, sessionId },
+      { type: 'ai-title', aiTitle: '最後的標題', sessionId },
+      ...Array.from({ length: 150 }, () => filler),
+      { type: 'user', message: { role: 'user', content: 'a' }, cwd: project, sessionId, origin: { kind: 'human' } },
+      { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Done.' }] }, cwd: project, sessionId },
+    ];
+    writeFileSync(file, `${lines.map((line) => JSON.stringify(line)).join('\n')}\n`);
+    const parse = vi.spyOn(JSON, 'parse');
+    try {
+      expect(readClaudeRecord(file, HOME)).toMatchObject({ lastCwd: project, snippet: 'a', title: '最後的標題', readWhole: false });
+      expect(parse.mock.calls.filter(([text]) => String(text).includes('FILLER-MARK'))).toEqual([]);
+    } finally {
+      parse.mockRestore();
+    }
   });
 });
 

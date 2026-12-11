@@ -10,12 +10,12 @@ import { STEP_MS } from './motion.ts';
 import { MODEL_IDS, type ModelId, type ModelMenuDump, type OfficeSnapshot, type PopupDump, type RoomSnapshot, type Tile } from './types.ts';
 import { callVisitor, type Visits } from './visits.ts';
 import { BUILT_IN_TEMPLATES } from './workflow.ts';
-import { answerFindMe, applySnapshot, assignSpots, changesRoom, createWorld, dumpState, enterRoom, isWalkable, stepTarget, tickCreatures, walkFrame, type World } from './world.ts';
+import { answerFindMe, applySnapshot, assignSpots, changesRoom, createWorld, dumpState, enterRoom, isWalkable, stepTarget, tickCreatures, walkFrame, type RoomLayouts, type World } from './world.ts';
 
 const office = parseOffice(OFFICE_ROWS);
 const NO_QUOTA_INPUTS: QuotaInputs = { statusline: null, agyUsage: null, stateQuota: null, codexUsage: null };
 /** A room's tab as main lists it, quiet unless told otherwise. */
-const room = (id: number, name: string | null, fields: Partial<RoomSnapshot> = {}): RoomSnapshot => ({ id, name, current: false, pinned: false, sessions: 0, busy: 0, findMe: 0, attention: false, ...fields });
+const room = (id: number, name: string | null, fields: Partial<RoomSnapshot> = {}): RoomSnapshot => ({ id, name, color: null, current: false, pinned: false, sessions: 0, busy: 0, findMe: 0, attention: false, ...fields });
 /** The machine's snapshot in an office of one room, or of `rooms` when given, as main sends it. */
 const snapshotOf = (machine: Parameters<typeof buildOfficeSnapshot>[0], nowMs: number, rooms: RoomSnapshot[] = [room(1, 'demo-office', { current: true })]): OfficeSnapshot => ({ ...buildOfficeSnapshot(machine, nowMs), rooms });
 const find = (ch: string): Tile => {
@@ -213,7 +213,7 @@ describe('entering another room (12/10 第 11 點)', () => {
     const other = createOfficeMachine();
     applyPixelEvent(other, hook(1, subagentStart('agent-b1', 'Explore')));
     const next = snapshotOf(other, T0 + 2_000, beta);
-    enterRoom(world, office, visits, next, T0 + 2_000);
+    enterRoom(world, office, visits, next, T0 + 2_000, new Map());
     applySnapshot(world, office, next);
     tickCreatures(world, office, visits, T0 + 2_000, () => 0.9);
     expect(visits.size).toBe(0);
@@ -231,11 +231,11 @@ describe('entering another room (12/10 第 11 點)', () => {
     applySnapshot(world, office, snapshotOf(machine, T0, alpha));
     const floor = find('.');
     world.player.tile = { ...floor };
-    enterRoom(world, office, new Map(), snapshotOf(machine, T0, beta), T0);
+    enterRoom(world, office, new Map(), snapshotOf(machine, T0, beta), T0, new Map());
     expect(world.player.tile).toEqual(floor);
     // Koru was out visiting in the old room, and the player stepped onto its seat; here Koru sits on it.
     world.player.tile = { ...office.seats.opus };
-    enterRoom(world, office, new Map(), snapshotOf(machine, T0, alpha), T0);
+    enterRoom(world, office, new Map(), snapshotOf(machine, T0, alpha), T0, new Map());
     const { x, y } = world.player.tile;
     expect(Math.abs(x - office.seats.opus.x) + Math.abs(y - office.seats.opus.y)).toBe(1);
     expect(isWalkable(office, world.player.tile, world.creatures.map((c) => c.tile))).toBe(true);
@@ -249,11 +249,105 @@ describe('entering another room (12/10 第 11 點)', () => {
     const other = createOfficeMachine();
     applyPixelEvent(other, hook(1, subagentStart('agent-b1', 'Explore')));
     const next = snapshotOf(other, T0 + 2_000, beta);
-    enterRoom(world, office, visits, next, T0 + 2_000);
+    enterRoom(world, office, visits, next, T0 + 2_000, new Map());
     applySnapshot(world, office, next);
     tickCreatures(world, office, visits, T0 + 2_000, () => 0.9);
     expect(world.player.tile).toEqual(office.guestSeats[0]);
     expect(world.creatures.find((c) => c.key === 'subagent:agent-b1')!.tile).toEqual(office.guestSeats[1]);
+  });
+});
+
+describe('going back to a room shows it as it was (12/11 第 5 點)', () => {
+  const T0 = Date.parse('2026-12-11T01:00:00Z');
+  const hook = (sec: number, payload: Record<string, unknown>) => hookPayloadToPixelEvent(payload, new Date(T0 + sec * 1000), DEMO_HOME)!;
+  const alpha = [room(1, 'alpha', { current: true }), room(2, 'beta')];
+  const beta = [room(1, 'alpha'), room(2, 'beta', { current: true })];
+  const tiles = (world: World) => world.creatures.map((c) => [c.key, c.tile.x, c.tile.y, c.idle, c.visit].join(' '));
+
+  /** A world in alpha whose idle creatures, ready at T0, have walked off for `ms`, with Koru out visiting the player. */
+  function wandered(ms: number) {
+    const world = createWorld(office);
+    const visits: Visits = new Map();
+    const layouts: RoomLayouts = new Map();
+    applySnapshot(world, office, snapshotOf(createOfficeMachine(), T0, alpha));
+    world.idle = createIdle(office, T0, 1_000);
+    for (let t = T0; t <= T0 + ms; t += STEP_MS) tickCreatures(world, office, visits, t, () => 0.9);
+    answerFindMe(world, office, visits, { instanceId: 'model:opus', tier: 1, reason: 'opus_stop', look: 'opus' }, T0 + ms);
+    for (let t = T0 + ms; t <= T0 + ms + 4 * STEP_MS; t += STEP_MS) tickCreatures(world, office, visits, t, () => 0.9);
+    return { world, visits, layouts };
+  }
+
+  it('keeps each creature where it stood, its visit and its idle walk, while a room seen for the first time sits everyone down', () => {
+    const { world, visits, layouts } = wandered(10_000);
+    const before = tiles(world);
+    expect(before.some((t) => / (to_pantry|at_pantry|dozing) /.test(t))).toBe(true);
+    expect(visits.has('model:opus')).toBe(true);
+    const machine = createOfficeMachine();
+    enterRoom(world, office, visits, snapshotOf(machine, T0 + 20_000, beta), T0 + 20_000, layouts);
+    applySnapshot(world, office, snapshotOf(machine, T0 + 20_000, beta));
+    expect(world.creatures.every((c) => c.tile.x === c.seat!.x && c.tile.y === c.seat!.y && c.idle === 'none')).toBe(true);
+    expect(visits.size).toBe(0);
+    enterRoom(world, office, visits, snapshotOf(machine, T0 + 21_000, alpha), T0 + 21_000, layouts);
+    applySnapshot(world, office, snapshotOf(machine, T0 + 21_000, alpha));
+    expect(tiles(world)).toEqual(before);
+    expect(visits.has('model:opus')).toBe(true);
+    // Its walks go on from there.
+    tickCreatures(world, office, visits, T0 + 21_000, () => 0.9);
+    expect(world.creatures.find((c) => c.key === 'model:opus')!.visit).not.toBe('seated');
+  });
+
+  it('back and forth fast, each room keeps its own: alpha as it was, beta as it was', () => {
+    const { world, visits, layouts } = wandered(10_000);
+    const inAlpha = tiles(world);
+    const machine = createOfficeMachine();
+    let t = T0 + 20_000;
+    enterRoom(world, office, visits, snapshotOf(machine, t, beta), t, layouts);
+    applySnapshot(world, office, snapshotOf(machine, t, beta));
+    // In beta, Melo gets up for the pantry before the player goes back.
+    for (const end = t + 30_000; t <= end; t += STEP_MS) tickCreatures(world, office, visits, t, () => 0.9);
+    const inBeta = tiles(world);
+    expect(inBeta).not.toEqual(inAlpha);
+    for (let i = 0; i < 4; i++) {
+      const rooms = i % 2 === 0 ? alpha : beta;
+      enterRoom(world, office, visits, snapshotOf(machine, t, rooms), t, layouts);
+      applySnapshot(world, office, snapshotOf(machine, t, rooms));
+      expect(tiles(world)).toEqual(i % 2 === 0 ? inAlpha : inBeta);
+    }
+  });
+
+  it('a subagent that finished while the player was away is gone, and one that came meanwhile is on its spot with no walk', () => {
+    const world = createWorld(office);
+    const visits: Visits = new Map();
+    const layouts: RoomLayouts = new Map();
+    const machine = createOfficeMachine();
+    applyPixelEvent(machine, hook(1, subagentStart('agent-a1', 'Explore')));
+    applySnapshot(world, office, snapshotOf(machine, T0 + 1_000, alpha));
+    tickCreatures(world, office, visits, T0 + 1_000, () => 0.9);
+    expect(world.creatures.find((c) => c.key === 'subagent:agent-a1')).toBeDefined();
+    const other = createOfficeMachine();
+    enterRoom(world, office, visits, snapshotOf(other, T0 + 2_000, beta), T0 + 2_000, layouts);
+    applySnapshot(world, office, snapshotOf(other, T0 + 2_000, beta));
+    applyPixelEvent(machine, hook(3, subagentStop('agent-a1', 'Explore')));
+    applyPixelEvent(machine, hook(4, subagentStart('agent-a2', 'Plan')));
+    const back = snapshotOf(machine, T0 + 5_000, alpha);
+    enterRoom(world, office, visits, back, T0 + 5_000, layouts);
+    applySnapshot(world, office, back);
+    tickCreatures(world, office, visits, T0 + 5_000, () => 0.9);
+    expect(world.creatures.find((c) => c.key === 'subagent:agent-a1')).toBeUndefined();
+    const a2 = world.creatures.find((c) => c.key === 'subagent:agent-a2')!;
+    expect(office.guestSeats).toContainEqual(a2.tile);
+    expect(visits.has('subagent:agent-a2')).toBe(false);
+  });
+
+  it('forgets a room that closed, and keeps none for the room the player is in', () => {
+    const { world, visits, layouts } = wandered(5_000);
+    const machine = createOfficeMachine();
+    enterRoom(world, office, visits, snapshotOf(machine, T0 + 6_000, beta), T0 + 6_000, layouts);
+    applySnapshot(world, office, snapshotOf(machine, T0 + 6_000, beta));
+    expect([...layouts.keys()]).toEqual([1]);
+    // alpha closed: only beta is listed now.
+    enterRoom(world, office, visits, snapshotOf(machine, T0 + 7_000, [room(2, 'beta'), room(3, 'gamma', { current: true })]), T0 + 7_000, layouts);
+    expect([...layouts.keys()]).toEqual([2]);
   });
 });
 

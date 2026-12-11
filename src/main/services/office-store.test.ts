@@ -1,13 +1,14 @@
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resolveDataPaths, type DataPaths } from '../../shared/data-paths.ts';
 import type { PixelEvent } from '../../shared/formats.ts';
 import type { ControllerId, ModelId, OfficeSnapshot, RoomCall } from '../../shared/types.ts';
+import { STOP_GRACE_MS } from '../../shared/state-machine.ts';
 import { startOfficeStore, type OfficeStore, type OfficeStoreOptions } from './office-store.ts';
 
 const FIXTURES = resolve(import.meta.dirname, '..', '..', '..', 'fixtures', 'demo-data');
@@ -61,6 +62,10 @@ function start(paths = isolated(), options: Partial<OfficeStoreOptions> = {}): O
 const savedAs = (controller: ControllerId): Partial<OfficeStoreOptions> => ({ controllerOf: () => ({ controller, claude: null }) });
 
 const iso = (ms: number) => new Date(ms).toISOString();
+/** A Stop's call comes once its wait is over (STOP_GRACE_MS, 12/11) and the next tick has run. */
+const CALLED = { timeout: STOP_GRACE_MS + 2_000 };
+// Those waits are real time, so a test here that waits for a call takes over 3 s: the 5 s default leaves too little.
+vi.setConfig({ testTimeout: 30_000 });
 const event = (fields: Partial<PixelEvent> & Pick<PixelEvent, 'event'>): string =>
   `${JSON.stringify({ v: 2, ts: iso(Date.now()), source: 'emit', ...fields })}\n`;
 const activity = (model: ModelId, state: string, atMs: number) => event({ event: 'Activity', detected_model: model, state: state as PixelEvent['state'], summary: `${model} task`, ts: iso(atMs) });
@@ -160,6 +165,12 @@ describe('rooms (12/10 第 11 點)', () => {
     // Beta's STATE.md is read on the tick after its first event: alpha's may have been read on an earlier one.
     await expect.poll(() => creature(latest(), 'grok').quota.status).toBe('exhausted');
     expect(store!.currentRoom()).toMatchObject({ name: 'beta', dir: beta, pinned: false });
+    // A terminal's tab (12/10 分頁): any room's, by its folder however spelt, not only the current one's.
+    const colorOf = (name: string) => latest().rooms.find((r) => r.name === name)!.color;
+    expect(store!.roomTab(alpha + sep)).toEqual({ label: 'alpha', color: colorOf('alpha') });
+    expect(store!.roomTab(beta)).toEqual({ label: 'beta', color: colorOf('beta') });
+    expect(colorOf('alpha')).not.toBe(colorOf('beta'));
+    expect(store!.roomTab(join(data, 'gamma'))).toBeNull();
     const text = JSON.stringify(pushed.at(-1));
     expect(text).not.toContain('FREE-TEXT-MARKER');
     expect(text).not.toContain(JSON.stringify(dir).slice(1, -1));
@@ -206,7 +217,7 @@ describe('rooms (12/10 第 11 點)', () => {
     const beta = projectDir('beta', '');
     await start(isolated(), { projectDir: alpha }).initialLoad();
     appendFileSync(join(data, 'events.jsonl'), work('s-beta', beta) + stop('s-beta', beta));
-    await expect.poll(() => calls.map((c) => [c.reason, c.project])).toEqual([['opus_stop', 'beta']]);
+    await expect.poll(() => calls.map((c) => [c.reason, c.project]), CALLED).toEqual([['opus_stop', 'beta']]);
     await expect.poll(() => latest().rooms.find((r) => r.name === 'beta')).toMatchObject({ findMe: 1, attention: true, busy: 1 });
     expect(latest().rooms.find((r) => r.name === 'alpha')).toMatchObject({ findMe: 0, attention: false });
     const waiting = store!.switchRoom(idOf('beta'));
@@ -221,7 +232,7 @@ describe('rooms (12/10 第 11 點)', () => {
     const beta = projectDir('beta', '');
     await start(isolated(), { projectDir: alpha }).initialLoad();
     appendFileSync(join(data, 'events.jsonl'), work('s-beta', beta) + stop('s-beta', beta));
-    await expect.poll(() => latest().rooms.find((r) => r.name === 'beta')?.findMe).toBe(1);
+    await expect.poll(() => latest().rooms.find((r) => r.name === 'beta')?.findMe, CALLED).toBe(1);
     appendFileSync(join(data, 'events.jsonl'), event({ event: 'PreToolUse', tool_name: 'Edit', detected_model: 'opus', session_id: 's-beta', cwd: beta, project: beta, ts: iso(Date.now() + 1_000) }));
     await expect.poll(() => latest().rooms.find((r) => r.name === 'beta')).toMatchObject({ findMe: 0, attention: false });
     expect(store!.switchRoom(idOf('beta'))).toEqual([]);
@@ -286,7 +297,7 @@ describe('rooms (12/10 第 11 點)', () => {
     appendFileSync(join(data, 'events.jsonl'), work('s-beta', beta) + stop('s-beta', beta));
     await expect.poll(() => rooms(latest())).toEqual([{ name: 'beta', current: true, pinned: false, sessions: 1 }]);
     expect(latest().controller).toBe('agy:gemini-4-neon-high');
-    await expect.poll(() => calls.map((c) => [c.reason, c.project, c.room])).toEqual([['opus_stop', 'beta', idOf('beta')]]);
+    await expect.poll(() => calls.map((c) => [c.reason, c.project, c.room]), CALLED).toEqual([['opus_stop', 'beta', idOf('beta')]]);
   });
 
   it("opened on no project with pinned rooms, the first one's own STATE.md is read", async () => {
@@ -304,7 +315,7 @@ describe('rooms (12/10 第 11 點)', () => {
     mkdirSync(src);
     await start().initialLoad();
     appendFileSync(join(data, 'events.jsonl'), work('s-1', proj) + work('s-1', src) + stop('s-1', src));
-    await expect.poll(() => calls.map((c) => c.project)).toEqual(['proj']);
+    await expect.poll(() => calls.map((c) => c.project), CALLED).toEqual(['proj']);
     expect(rooms(latest())).toEqual([{ name: 'proj', current: true, pinned: false, sessions: 1 }]);
     expect(store!.currentRoom().dir).toBe(proj);
   });
@@ -482,14 +493,15 @@ describe('find-me calls', () => {
     await start().initialLoad();
     appendFileSync(join(data, 'events.jsonl'), activity('grok', 'working', Date.now()));
     await expect.poll(() => creature(latest(), 'grok').state).toBe('working');
-    await sleep(200); // several ticks
+    // Several ticks, past the wait of the Stop it replayed (STOP_GRACE_MS, 12/11): still nobody comes.
+    await sleep(STOP_GRACE_MS + 500);
     expect(calls).toEqual([]);
   });
 
   it('a live Stop after load raises one Tier 1 opus_stop for its session', async () => {
     await start().initialLoad();
     appendFileSync(join(data, 'events.jsonl'), opusStop('s-live'));
-    await expect.poll(() => calls.length).toBe(1);
+    await expect.poll(() => calls.length, CALLED).toBe(1);
     expect(calls[0]).toMatchObject({ model: 'opus', tier: 1, reason: 'opus_stop', summary: '這輪做完了' });
     expect(calls[0].id).toContain('s-live');
   });

@@ -126,7 +126,7 @@ test('M11 the menu’s 「使用說明」 item opens the tutorial, whose last pa
       '  AI 找我 · 角色什麼時候會走過來找你',
       '  分工板 · 決定多模型分工裡每個席位由誰做',
       '  第一次設定 · 模型 hook 設定：接上 Claude Code、agy 和 Codex',
-      '  登入模型 · 控制台和「新增模型」：登入 Claude、Gemini、ChatGPT、Grok',
+      '  登入模型 · 控制台和「串接模型」：登入 Claude、Gemini、ChatGPT、Grok',
       '  常見問題 · 角色不動、變灰、按鍵沒反應…',
     ]);
     expect(existsSync(record())).toBe(false);

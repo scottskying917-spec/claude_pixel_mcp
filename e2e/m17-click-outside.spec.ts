@@ -1,6 +1,7 @@
 /**
  * 12/10 第 8 點: with a window open, a left click outside its box closes it, as Escape pressed until it closes would,
- * and does nothing else: no walk, no tab, no banner. A click inside does nothing. A busy window stays.
+ * and does nothing else: no walk, no tab, no banner. A click inside does nothing, but for one on a row of the menu
+ * (12/11 第 3 點, m2.5-model-switch). A busy window stays.
  */
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { spawnSync } from 'node:child_process';
@@ -75,7 +76,7 @@ const player = async () => (await state()).player;
 const shot = (name: string) => page.screenshot({ path: join(SHOTS, `${name}.png`) });
 const center = (tile: Tile) => ({ x: (tile.x + 0.5) * TILE_SIZE * ZOOM, y: (tile.y + 0.5) * TILE_SIZE * ZOOM });
 const clickTile = (tile: Tile) => page.mouse.click(center(tile).x, center(tile).y);
-const box = (id: string) => page.locator(`#${id}`).evaluate((el) => {
+const box = (selector: string) => page.locator(`#${selector}`).evaluate((el) => {
   const r = el.getBoundingClientRect();
   return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
 });
@@ -95,10 +96,13 @@ async function floorOutside(id: string): Promise<Tile> {
   throw new Error(`no floor outside #${id}`);
 }
 
-/** A click in the middle of `#id`'s box leaves it open and the player where it was. */
+/**
+ * A click in the middle of `#id`'s box, or of its title line for the menu, whose rows take a click (12/11 第 3 點),
+ * leaves it open and the player where it was.
+ */
 async function clickInside(id: string, open: () => Promise<boolean>): Promise<void> {
   const at = (await player()).tile;
-  const r = await box(id);
+  const r = await box(id === 'model-switch-menu' ? `${id} > .title` : id);
   await page.mouse.click((r.left + r.right) / 2, (r.top + r.bottom) / 2);
   await page.waitForTimeout(SETTLE_MS);
   expect(await open()).toBe(true);
@@ -163,7 +167,7 @@ test('M17 a click outside each window closes it and walks nowhere; a click insid
     await clickOutside('workflow-board', boardOpen);
   });
 
-  await test.step('the accounts window, from the menu\'s 新增模型', async () => {
+  await test.step('the accounts window, from the menu\'s 串接模型', async () => {
     const accountsOpen = async () => (await state()).accounts !== null;
     await page.keyboard.press('m');
     await page.keyboard.press('ArrowDown');

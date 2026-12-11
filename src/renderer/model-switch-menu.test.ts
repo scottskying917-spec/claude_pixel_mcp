@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CODEX_LOGIN_FIRST, buildModelRows, type CurrentModel } from '../shared/model-switch.ts';
 import type { AgyModelEntry, ClaudeLaunch, CodexLaunch, ControllerId, ConversationMenuData, ModelSwitchMenuData, ModelSwitchResult, SwitchLaunchChoice } from '../shared/types.ts';
 import { dismiss } from './click-outside.ts';
-import { MENU_VISIBLE_ROWS, ModelSwitchMenu, menuKeyAction, menuLines, opensMenu, rowWindow, type KeyInput, type MenuApi, type MenuState } from './model-switch-menu.ts';
+import { DOUBLE_CLICK_MS, MENU_VISIBLE_ROWS, ModelSwitchMenu, menuKeyAction, menuLines, opensMenu, rowWindow, type KeyInput, type MenuApi, type MenuState } from './model-switch-menu.ts';
 
 const key = (k: string, extra: Partial<KeyInput> = {}): KeyInput => ({ key: k, code: '', repeat: false, ctrlKey: false, altKey: false, metaKey: false, ...extra });
 
@@ -60,8 +60,12 @@ function deferred<T>() {
 
 const flush = () => new Promise<void>((done) => setTimeout(done, 0));
 
-/** A menu over a fake IPC that records every list and switch it is asked for. */
-function setup() {
+/**
+ * A menu over a fake IPC that records every list and switch it is asked for. Its clock moves on a second each time the
+ * menu reads it, so no two row clicks are one double-click, unless `now` says otherwise.
+ */
+function setup(now?: () => number) {
+  let clock = 0;
   const lists: (ReturnType<typeof deferred<ModelSwitchMenuData>> & { refresh: boolean })[] = [];
   const conversations: { controller: ControllerId; reply: ReturnType<typeof deferred<ConversationMenuData>> }[] = [];
   const switches: { controller: ControllerId; choice: SwitchLaunchChoice | undefined; claude: ClaudeLaunch | undefined; codex?: CodexLaunch; reply: ReturnType<typeof deferred<ModelSwitchResult>> }[] = [];
@@ -86,7 +90,7 @@ function setup() {
   const helps: number[] = [];
   const setups: number[] = [];
   const accounts: number[] = [];
-  const menu = new ModelSwitchMenu(api, (state) => shown.push(state), () => helps.push(shown.length), () => setups.push(shown.length), () => accounts.push(shown.length));
+  const menu = new ModelSwitchMenu(api, (state) => shown.push(state), () => helps.push(shown.length), () => setups.push(shown.length), () => accounts.push(shown.length), now ?? (() => (clock += 1_000)));
   const press = (k: string, extra?: Partial<KeyInput>) => menu.handleKey(key(k, extra));
   const dump = () => menu.dump();
   const lines = () => menuLines(shown.at(-1)!);
@@ -94,8 +98,8 @@ function setup() {
 }
 
 /** Opens the model step directly, as the terminal does, and lets main's last list arrive; the new one still runs. */
-async function opened(data = DATA) {
-  const t = setup();
+async function opened(data = DATA, now?: () => number) {
+  const t = setup(now);
   t.menu.openModels();
   t.lists[0].resolve(data);
   await flush();
@@ -135,7 +139,13 @@ describe('opensMenu (the menu is closed)', () => {
       expect(opensMenu(key('m', { [mod]: true }), true)).toBe(false);
       expect(opensMenu(key('Enter', { [mod]: true }), true)).toBe(false);
     }
-    for (const k of ['ArrowUp', 'Escape', 'n', 'Tab']) expect(opensMenu(key(k), true)).toBe(false);
+    expect(opensMenu(key('Escape', { repeat: true }), false)).toBe(false);
+    expect(opensMenu(key('Escape', { ctrlKey: true }), false)).toBe(false);
+    for (const k of ['ArrowUp', 'n', 'Tab']) expect(opensMenu(key(k), true)).toBe(false);
+  });
+
+  it('Escape opens it anywhere too (12/11 第 4 點), by key or by physical key', () => {
+    for (const k of [key('Escape'), key('Process', { code: 'Escape' })]) expect(opensMenu(k, false)).toBe(true);
   });
 });
 
@@ -191,10 +201,10 @@ describe('ModelSwitchMenu: the home step (12/10 第 9 點)', () => {
     expect(t.lines()).toEqual([
       { role: 'title', text: '選單' },
       { role: 'about', text: '選一項，Enter 進入' },
-      { role: 'selected', text: '▶ 切換模型' },
-      { role: 'option', text: '  新增模型（登入 Claude、Gemini、ChatGPT、Grok）' },
-      { role: 'option', text: '  模型 hook 設定' },
-      { role: 'option', text: '  使用說明' },
+      { role: 'selected', text: '▶ 切換模型', pick: { row: 0, enter: true } },
+      { role: 'option', text: '  串接模型（登入 Claude、Gemini、ChatGPT、Grok）', pick: { row: 1, enter: true } },
+      { role: 'option', text: '  模型 hook 設定', pick: { row: 2, enter: true } },
+      { role: 'option', text: '  使用說明', pick: { row: 3, enter: true } },
       { role: 'hint', text: '↑↓ 選擇 · Enter 進入 · Esc 關閉' },
     ]);
     expect(t.lists).toEqual([]);
@@ -230,7 +240,7 @@ describe('ModelSwitchMenu: the home step (12/10 第 9 點)', () => {
     }
   });
 
-  it('Enter on 「新增模型」, 「模型 hook 設定」 or 「使用說明」 closes the menu, then hands over to its window once; no list is asked for', () => {
+  it('Enter on 「串接模型」, 「模型 hook 設定」 or 「使用說明」 closes the menu, then hands over to its window once; no list is asked for', () => {
     for (const [down, handed] of [
       [1, 'accounts'],
       [2, 'setups'],
@@ -419,7 +429,7 @@ describe('ModelSwitchMenu: detecting again on the model step (12/10 第 9 點)',
     expect(t.dump()).toMatchObject({ detect: 'done', selectedModel: 'agy:claude-opus-5-5', selectedEffort: 'high' });
     expect(t.dump()?.models.map((m) => m.key)).toEqual(['claude:opus', 'claude:sonnet', 'claude:haiku', 'claude:fable', 'agy:claude-opus-5-5', 'agy:gemini-5-flash', 'agy:gemini-pro-orchestrator']);
     expect(t.lines()).toContainEqual({ role: 'info', text: '專案 demo project · 已更新' });
-    expect(t.lines()).toContainEqual({ role: 'option', text: expect.stringContaining('agy · Gemini 5 Flash') });
+    expect(t.lines()).toContainEqual({ role: 'option', text: expect.stringContaining('agy · Gemini 5 Flash'), pick: { row: 5, enter: true } });
   });
 
   it('keeps the cursor on its row and every row\'s effort; a new row starts on main\'s effort, a row gone is gone', async () => {
@@ -743,6 +753,81 @@ describe('ModelSwitchMenu: the conversation step (12/8)', () => {
   });
 });
 
+describe('ModelSwitchMenu: a left click on a row (12/11 第 3 點)', () => {
+  it('on the home step: the cursor goes to the item, then Enter, which hands over to its window or enters the model step', () => {
+    const t = setup();
+    t.menu.open();
+    t.menu.choose(1, true);
+    expect(t.menu.isOpen).toBe(false);
+    expect(t.accounts).toHaveLength(1);
+    t.menu.open();
+    t.menu.choose(0, true);
+    expect(t.dump()).toMatchObject({ open: true, step: 'model' });
+    expect(t.lists.map((l) => l.refresh)).toEqual([false, true]);
+  });
+
+  it('on the model step: the model at the effort its row shows, then its conversations; a row out of range does nothing', async () => {
+    const t = await opened();
+    t.press('ArrowRight');
+    t.menu.choose(0, true);
+    expect(t.dump()).toMatchObject({ step: 'conversation', selectedModel: 'claude:opus', selectedEffort: 'medium' });
+    expect(t.conversations.map((c) => c.controller)).toEqual(['claude']);
+    const u = await opened();
+    for (const row of [-1, 6, 1.5]) u.menu.choose(row, false);
+    expect(u.dump()).toMatchObject({ step: 'model', selectedIndex: 4 });
+    u.menu.choose(1, false);
+    expect(u.dump()).toMatchObject({ step: 'model', selectedModel: 'claude:sonnet' });
+    expect(u.conversations).toEqual([]);
+  });
+
+  it('on the conversation step: that conversation opens, and the menu is busy until the reply', async () => {
+    const t = await atConversations();
+    t.menu.choose(1, true);
+    expect(t.switches.map((s) => s.choice)).toEqual([{ kind: 'new' }]);
+    expect(t.dump()).toMatchObject({ busy: true, selectedRow: 'new' });
+    // Busy: another click moves nothing and starts nothing.
+    t.menu.choose(0, true);
+    expect(t.switches).toHaveLength(1);
+    expect(t.dump()?.selectedRow).toBe('new');
+  });
+
+  it('a row out of range never presses Enter on the row the cursor was on (審查第 4 點)', async () => {
+    const t = await opened();
+    for (const row of [-1, 6, 1.5]) t.menu.choose(row, true);
+    expect(t.dump()).toMatchObject({ step: 'model', selectedIndex: 4 });
+    expect(t.conversations).toEqual([]);
+  });
+
+  it('a double-click picks once: its second click, on the row the next step drew there, does nothing (審查第 1 點)', async () => {
+    let clock = 10_000;
+    const t = await opened(DATA, () => clock);
+    t.menu.choose(1, true);
+    expect(t.dump()).toMatchObject({ step: 'conversation', selectedModel: 'claude:sonnet' });
+    t.conversations[0].reply.resolve(CLAUDE_ROWS);
+    await flush();
+    clock += DOUBLE_CLICK_MS - 1;
+    t.menu.choose(0, true);
+    expect(t.switches).toEqual([]);
+    expect(t.dump()?.selectedRow).toBe(`resume:${CLAUDE_ID}`);
+    clock += 1;
+    t.menu.choose(1, true);
+    expect(t.switches.map((s) => s.choice)).toEqual([{ kind: 'new' }]);
+  });
+
+  it('while either list loads, a click does nothing', async () => {
+    const t = setup();
+    t.menu.openModels();
+    t.menu.choose(0, true);
+    expect(t.dump()).toMatchObject({ step: 'model', detect: 'running', models: [] });
+    t.lists[0].resolve(DATA);
+    await flush();
+    t.press('Enter');
+    t.menu.choose(1, true);
+    expect(t.conversations).toHaveLength(1);
+    expect(t.switches).toEqual([]);
+  });
+});
+
 describe('menuLines', () => {
   const efforts = DATA.rows.map((r) => r.start);
   const entry = { scan: 1, viaHome: false, detect: 'done' } as const;
@@ -756,12 +841,12 @@ describe('menuLines', () => {
       { role: 'title', text: '切換主控' },
       { role: 'about', text: '選一個模型，開新的終端機接手目前的工作' },
       { role: 'info', text: '專案 demo project · 已更新' },
-      { role: 'selected', text: `▶ ${name('Claude Code · Opus')}  ◀ Medium ▶` },
-      { role: 'option', text: `  ${name('Claude Code · Sonnet')}    Medium` },
-      { role: 'option', text: `  ${name('Claude Code · Haiku')}    Medium` },
-      { role: 'option', text: `  ${name('Claude Code · Fable')}    Medium` },
-      { role: 'option', text: `  ${name('agy · Claude Opus 5.5')}    High    （目前）` },
-      { role: 'option', text: '  agy · Orchestrator (Carbon)' },
+      { role: 'selected', text: `▶ ${name('Claude Code · Opus')}  ◀ Medium ▶`, pick: { row: 0, enter: true } },
+      { role: 'option', text: `  ${name('Claude Code · Sonnet')}    Medium`, pick: { row: 1, enter: true } },
+      { role: 'option', text: `  ${name('Claude Code · Haiku')}    Medium`, pick: { row: 2, enter: true } },
+      { role: 'option', text: `  ${name('Claude Code · Fable')}    Medium`, pick: { row: 3, enter: true } },
+      { role: 'option', text: `  ${name('agy · Claude Opus 5.5')}    High    （目前）`, pick: { row: 4, enter: true } },
+      { role: 'option', text: '  agy · Orchestrator (Carbon)', pick: { row: 5, enter: true } },
       { role: 'hint', text: '↑↓ 選擇 · ←→ 強度 · Enter 下一步 · Esc 關閉' },
     ]);
     expect(menuLines(ready({ viaHome: true })).at(-1)).toEqual({ role: 'hint', text: '↑↓ 選擇 · ←→ 強度 · Enter 下一步 · Esc 返回' });
@@ -799,10 +884,12 @@ describe('menuLines', () => {
       { role: 'about', text: '選一個模型，開新的終端機接手目前的工作' },
       { role: 'info', text: '專案 demo project · 已更新' },
       { role: 'info', text: 'agy · Claude Opus 5.5 · High · 選擇對話' },
-      { role: 'selected', text: '▶ 測試失敗的那三個先修好（12/04 08:15）' },
-      { role: 'option', text: '  開新對話（讀 STATE.md）' },
+      { role: 'selected', text: '▶ 測試失敗的那三個先修好（12/04 08:15）', pick: { row: 0, enter: true } },
+      { role: 'option', text: '  開新對話（讀 STATE.md）', pick: { row: 1, enter: true } },
       { role: 'hint', text: '↑↓ 選擇 · Enter 開啟 · Esc 返回' },
     ]);
+    // While the switch runs, no row takes a click.
+    expect(menuLines({ kind: 'busy', ...entry, data: DATA, index: 4, efforts, conv: AGY_ROWS, row: 1 }).some((l) => l.pick !== undefined)).toBe(false);
     expect(menuLines(step2({ index: 2, efforts: [1, 1, 3, 1, 1, 0], conv: CLAUDE_ROWS }))[3]).toEqual({ role: 'info', text: 'Claude Code · Haiku · XHigh · 選擇對話' });
     expect(menuLines(step2({ index: 5 }))[3]).toEqual({ role: 'info', text: 'agy · Orchestrator (Carbon) · 選擇對話' });
     const lines = menuLines(step2({ conv: { ...AGY_ROWS, warning: '讀不到 agy 的對話清單，只能開新對話' }, error: 'could not open the terminal' }));
@@ -865,6 +952,12 @@ describe('the model step scrolls when its rows do not fit (12/9 第 2 點 review
     expect(shown(0)[0]).toMatch(/Claude Code · Opus/);
     expect(more(count - 1)).toEqual(['▲ 上面還有 4 個']);
     expect(shown(count - 1).at(-1)).toBe('▶ agy · Orchestrator (Carbon)');
+  });
+
+  it('a click on 「還有」 moves the cursor to the nearest row out of sight, which scrolls it in, and enters nothing (12/11 第 3 點)', () => {
+    const lines = (index: number) => menuLines(at(index)).filter((l) => /還有/.test(l.text));
+    expect(lines(0)).toEqual([{ role: 'info', text: '▼ 下面還有 4 個', pick: { row: MENU_VISIBLE_ROWS, enter: false } }]);
+    expect(lines(count - 1)).toEqual([{ role: 'info', text: '▲ 上面還有 4 個', pick: { row: 3, enter: false } }]);
   });
 
   it('a list that fits shows no 還有 line', () => {

@@ -9,5 +9,7 @@ export default defineConfig({
   outputDir: 'test-results/playwright',
   workers: 2,
   timeout: 90_000,
+  // A Stop's call now waits STOP_GRACE_MS (3 s, 12/11) before it comes: 5 s left too little room beside it.
+  expect: { timeout: 10_000 },
   reporter: 'list',
 });

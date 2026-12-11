@@ -32,7 +32,7 @@ import {
   type UpdateDump,
   type VisitState,
 } from './types.ts';
-import { callVisitor, tickVisits, walkTo, type Visits } from './visits.ts';
+import { callVisitor, tickVisits, walkTo, type Visit, type Visits } from './visits.ts';
 import { STANDARD_ASSIGNMENT, deskLabels, type WorkflowBoardDump, type WorkflowStatus } from './workflow.ts';
 
 export const WALK_SEQUENCE = [0, 1, 0, 2] as const;
@@ -230,15 +230,40 @@ const currentRoomOf = (rooms: readonly RoomSnapshot[]) => rooms.find((r) => r.cu
 export const changesRoom = (world: Pick<World, 'room'>, snapshot: Pick<OfficeSnapshot, 'rooms'>): boolean => world.room !== null && currentRoomOf(snapshot.rooms)?.id !== world.room;
 
 /**
- * The player walks into another room (12/10 第 11 點): its creatures as the window would first show them, everyone at
- * their seat and its subagents straight on their spots, no visit under way, the idle clocks started again. The player
- * stays on the same tile, or moves to the nearest free one when a creature sits there in this room.
+ * How a room looked when the player left it (12/11 第 5 點): its creatures where they stood, the visits under way and
+ * the idle walks. The room's own work goes on in main; only where its creatures are is kept here.
  */
-export function enterRoom(world: World, office: Office, visits: Visits, snapshot: OfficeSnapshot, nowMs: number): void {
-  world.creatures = createWorld(office).creatures;
-  world.offstage = snapshot.creatures.filter((c) => c.subagent !== null).map((c) => ({ snapshot: c, walksIn: false }));
+export interface RoomLayout {
+  creatures: Creature[];
+  visits: [string, Visit][];
+  idle: Idle | null;
+}
+
+/** Each room the player has left, by id, as it looked then. */
+export type RoomLayouts = Map<number, RoomLayout>;
+
+/**
+ * The player walks into another room (12/10 第 11 點). The room left is kept in `layouts`, and one the player has been
+ * in shows as it was then (12/11 第 5 點): each creature where it stood, its visit and idle walk going on from there,
+ * their clocks being times. A subagent that finished meanwhile is gone, and one that came meanwhile is on its spot with
+ * no walk. A room shown for the first time shows as the window would first show it: everyone at their seat, its
+ * subagents on their spots, no visit, the idle clocks started now. A room that closed is forgotten. The player stays on
+ * the same tile, or moves to the nearest free one when a creature sits there in this room.
+ */
+export function enterRoom(world: World, office: Office, visits: Visits, snapshot: OfficeSnapshot, nowMs: number, layouts: RoomLayouts): void {
+  if (world.room !== null) layouts.set(world.room, { creatures: world.creatures, visits: [...visits], idle: world.idle });
+  const open = new Set(snapshot.rooms.map((r) => r.id));
+  for (const id of layouts.keys()) if (!open.has(id)) layouts.delete(id);
+  const id = currentRoomOf(snapshot.rooms)?.id;
+  const saved = id === undefined ? undefined : layouts.get(id);
+  if (id !== undefined) layouts.delete(id);
+  const live = new Set(snapshot.creatures.map((c) => c.instanceId));
+  world.creatures = saved ? saved.creatures.filter((c) => !isSubagent(c) || live.has(c.key)) : createWorld(office).creatures;
+  const drawn = new Set<string>(world.creatures.map((c) => c.key));
+  world.offstage = snapshot.creatures.filter((c) => c.subagent !== null && !drawn.has(c.instanceId)).map((c) => ({ snapshot: c, walksIn: false }));
   visits.clear();
-  world.idle = world.idle && createIdle(office, nowMs, world.idle.thresholdMs);
+  for (const [key, visit] of saved?.visits ?? []) if (drawn.has(key)) visits.set(key, visit);
+  world.idle = world.idle && (saved?.idle ?? createIdle(office, nowMs, world.idle.thresholdMs));
   world.popup = null;
   world.player.route = null;
   world.player.tile = nearestFree(office, world.player.tile, playerBlockers(office, world));

@@ -9,7 +9,7 @@ import type { SetupData } from '../shared/setup.ts';
 import { MODEL_IDS, type FindMeEvent, type Look, type OfficeSnapshot, type RoomSwitch, type UpdateState } from '../shared/types.ts';
 import { bannerShown, updateBannerText, updateStartable } from '../shared/update.ts';
 import type { Visits } from '../shared/visits.ts';
-import { answerFindMe, applySnapshot, changesRoom, createWorld, dumpState, enterRoom } from '../shared/world.ts';
+import { answerFindMe, applySnapshot, changesRoom, createWorld, dumpState, enterRoom, type RoomLayouts } from '../shared/world.ts';
 import { AccountsWindow, accountsLines } from './accounts-window.ts';
 import { listenForClickOutside, windowBoxes, type Dismissable } from './click-outside.ts';
 import { FileCabinet, cabinetLines } from './file-cabinet.ts';
@@ -30,6 +30,8 @@ const FIND_ME_SOUND = './sfx/find-me.wav';
 const office = parseOffice(OFFICE_ROWS);
 const world = createWorld(office);
 const visits: Visits = new Map();
+/** Each room left, as it looked then: going back shows its creatures where they were (12/11 第 5 點). */
+const layouts: RoomLayouts = new Map();
 const names = new Map<string, string>();
 const nameOf = (look: Look) => names.get(spriteKey(look)) ?? look;
 
@@ -43,12 +45,15 @@ let tabsShown = '';
  */
 function show(snapshot: OfficeSnapshot): void {
   if (snapshot.seq < world.snapshotSeq) return;
-  if (changesRoom(world, snapshot)) enterRoom(world, office, visits, snapshot, Date.now());
+  if (changesRoom(world, snapshot)) enterRoom(world, office, visits, snapshot, Date.now(), layouts);
   applySnapshot(world, office, snapshot);
   drawTabs(roomTabs(world.rooms));
 }
 
-/** One tab per room: its number key, its folder's name, 「!」 and 「✕」 when they apply, then 「＋」. Plain text only. */
+/**
+ * One tab per room: a swatch of its colour (12/10 分頁顏色, the one its terminals' tabs show), its number key, its
+ * folder's name, 「!」 and 「✕」 when they apply, then 「＋」. Plain text only.
+ */
 function drawTabs(tabs: RoomTab[]): void {
   const key = JSON.stringify(tabs);
   if (key === tabsShown) return;
@@ -65,6 +70,11 @@ function drawTabs(tabs: RoomTab[]): void {
       const el = document.createElement('div');
       el.className = `tab${tab.current ? ' current' : ''}`;
       el.dataset.room = String(tab.id);
+      if (tab.color !== null) {
+        const swatch = span('swatch', '');
+        swatch.style.backgroundColor = tab.color;
+        el.append(swatch);
+      }
       if (tab.key !== null) el.append(span('num', String(tab.key)));
       el.append(span('name', tab.label));
       if (tab.attention) el.append(span('mark', '!'));
@@ -100,7 +110,7 @@ async function goToRoom(id: number | undefined): Promise<void> {
 
 const menuEl = document.getElementById('model-switch-menu')!;
 // 「使用說明」 on the menu's home step closes it and opens the tutorial (12/10 第 7 點); 「模型 hook 設定」 the setup window;
-// 「新增模型」 the accounts window (12/9 第 4 點).
+// 「串接模型」 the accounts window (12/9 第 4 點).
 const menu: ModelSwitchMenu = new ModelSwitchMenu(
   window.pixelApi,
   (state) => {

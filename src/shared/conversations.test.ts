@@ -17,7 +17,7 @@ import type { ConversationEntry } from './types.ts';
 const HOME = 'C:\\Users\\demo-user';
 const id = (n: number) => `a0000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
 const at = (month: number, day: number, hour: number, minute: number) => new Date(2026, month - 1, day, hour, minute).getTime();
-const entry = (n: number, snippet: string, modifiedMs: number, active = false): ConversationEntry => ({ id: id(n), modifiedMs, active, snippet, launchCwd: null });
+const entry = (n: number, snippet: string, modifiedMs: number, active = false, title: string | null = null): ConversationEntry => ({ id: id(n), modifiedMs, active, snippet, title, launchCwd: null });
 const keys = (...ns: number[]) => ns.map((n) => `resume:${id(n)}`);
 /** Eight conversations, newest first, the second one active. */
 const LIST = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => entry(n, `訊息${n}`, at(12, 8, 20 - n, 5), n === 2));
@@ -107,6 +107,11 @@ describe('claudeConversationRows', () => {
 
   it('offers a new one and the picker when no conversation is known', () => {
     expect(claudeConversationRows([]).map((r) => r.key)).toEqual(['new', 'resume-picker']);
+  });
+
+  it("names a conversation by its title, as Claude Code's picker does, else by what the user last said (12/10 對話標題)", () => {
+    const rows = claudeConversationRows([entry(1, '最後說的話', at(12, 10, 9, 5), true, '整理多專案分頁'), entry(2, '沒有標題的', at(12, 9, 18, 0))]);
+    expect(rows.map((r) => r.label)).toEqual(['整理多專案分頁（12/10 09:05 · 進行中）', '開新對話', '沒有標題的（12/09 18:00）', '從 Claude 的對話清單挑…']);
   });
 });
 

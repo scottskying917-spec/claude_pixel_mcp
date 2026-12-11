@@ -146,7 +146,7 @@ export function createAgyConversationsService({ agyDir, homeDir }: { agyDir: str
       const conversations: ConversationEntry[] = [];
       for (const c of found.sort((a, b) => b.modifiedMs - a.modifiedMs).slice(0, FILES_READ)) {
         const snippet = lastSnippet(file(c.id), homeDir);
-        if (snippet !== null) conversations.push({ ...c, snippet, launchCwd: null });
+        if (snippet !== null) conversations.push({ ...c, snippet, title: null, launchCwd: null });
         if (conversations.length >= ROWS) break;
       }
       return { conversations, warning: null };

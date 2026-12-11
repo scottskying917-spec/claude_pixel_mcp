@@ -14,7 +14,7 @@ const START = 'C:\\Users\\demo\\launched here';
 const AGY_OPUS = 'agy:claude-opus-5-5-high';
 const AGY_SONNET = 'agy:claude-sonnet-5-5-high';
 const id = (n: number) => `a0000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
-const entry = (n: number, launchCwd: string | null = null): ConversationEntry => ({ id: id(n), modifiedMs: 1_800_000_000_000 - n * 60_000, active: false, snippet: `訊息${n}`, launchCwd });
+const entry = (n: number, launchCwd: string | null = null): ConversationEntry => ({ id: id(n), modifiedMs: 1_800_000_000_000 - n * 60_000, active: false, snippet: `訊息${n}`, title: null, launchCwd });
 
 /** What the switch did to the outside world, in order. */
 let effects: string[];
@@ -59,7 +59,8 @@ beforeEach(() => {
     isDirectory: (path) => folders.has(path),
     knownProject: () => PROJECT,
     projectLabel: () => null,
-    openTerminal: async (next, dir, launch, claude, codex) => (effects.push(`open ${next}${claudeText(claude)}${codex === null ? '' : ` -c ${codex.effort}`} in ${dir}${launchText(launch)}`), true),
+    openTerminal: async (next, dir, launch, claude, codex, projectDir) =>
+      (effects.push(`open ${next}${claudeText(claude)}${codex === null ? '' : ` -c ${codex.effort}`} in ${dir}${projectDir === dir ? '' : ` for ${projectDir}`}${launchText(launch)}`), true),
     saved: () => launches,
     codexAccount: () => codexAccount,
     checkCodex: async () => (codexChecks++, (codexAccount = codexNow ?? codexAccount)),
@@ -281,11 +282,11 @@ describe('select with a launch choice (12/8 v2)', () => {
     expect(effects).toEqual([`open ${AGY_OPUS} in ${PROJECT} (resume ${id(3)})`, `persist ${AGY_OPUS}`, `set ${AGY_OPUS}`]);
   });
 
-  it('resumes a Claude Code conversation in the folder it started in, outside the project', async () => {
+  it("resumes a Claude Code conversation in the folder it started in, outside the project, still as the project's (its tab)", async () => {
     const modelSwitch = createModelSwitch(deps);
     await modelSwitch.conversations('claude');
     expect(await modelSwitch.select('claude', resume(21))).toEqual({ ok: true, controller: 'claude' });
-    expect(opened()).toEqual([`open claude in ${START} (resume ${id(21)})`]);
+    expect(opened()).toEqual([`open claude in ${START} for ${PROJECT} (resume ${id(21)})`]);
   });
 
   it.each([

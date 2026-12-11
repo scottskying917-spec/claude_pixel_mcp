@@ -1,5 +1,6 @@
 /**
- * Resuming a conversation on a switch (12/8, v2 the same evening): each row shows what the user last said in it,
+ * Resuming a conversation on a switch (12/8, v2 the same evening): each row shows the conversation's title (12/10),
+ * else what the user last said in it,
  * the second step's rows, and checking the choice the renderer sends back. Pure: no Node, no DOM.
  */
 import { HANDOFF_PROMPT, OLD_HANDOFF_PROMPT } from './model-switch.ts';
@@ -43,7 +44,8 @@ export function conversationTime(ms: number): string {
 const resumeRow = (c: ConversationEntry): ConversationRow => ({
   key: `resume:${c.id}`,
   choice: { kind: 'resume', id: c.id },
-  label: `${c.snippet}（${conversationTime(c.modifiedMs)}${c.active ? ' · 進行中' : ''}）`,
+  // Its name, as Claude Code's own picker and the desktop app show it, when it has one; else what the user last said.
+  label: `${c.title ?? c.snippet}（${conversationTime(c.modifiedMs)}${c.active ? ' · 進行中' : ''}）`,
 });
 
 const NEW_AGY: ConversationRow = { key: 'new', choice: { kind: 'new' }, label: '開新對話（讀 STATE.md）' };

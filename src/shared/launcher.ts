@@ -17,6 +17,29 @@ export interface SpawnPlan {
   env: Record<string, string>;
 }
 
+/**
+ * What the tab of a project's terminal shows (12/10 分頁): the project's name, kept there (Claude Code would put its
+ * conversation's title in its place), in the colour of the project's room. Made by `terminalTab`, so it is clean.
+ */
+export interface TerminalTab {
+  readonly title: string;
+  readonly color: string;
+}
+
+const TAB_COLOR = /^#[0-9a-f]{6}$/i;
+const TAB_TITLE_MAX = 60;
+
+/**
+ * A tab for the project shown as `name` in colour `color` (`#rrggbb`), or null when nothing is left to show: control
+ * characters go, and leading dashes, which wt would read as an option.
+ */
+export function terminalTab(name: string | null, color: string): TerminalTab | null {
+  const cleaned = (name ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').replace(/^[\s-]+/, '').trim();
+  // By code point: a cut between the halves of an emoji would leave wt half a character.
+  const title = Array.from(cleaned).slice(0, TAB_TITLE_MAX).join('').trim();
+  return title === '' || !TAB_COLOR.test(color) ? null : { title, color };
+}
+
 /** wt splits its command line at `;`, so an argument (a folder name, say) keeps one only as `\;`. */
 const wtArg = (arg: string) => arg.replaceAll(';', '\\;');
 
@@ -45,12 +68,15 @@ function codexCommand(cli: string, choice: TerminalLaunch, codex: CodexLaunch | 
  * title has a space, or Node quotes it anyway, so `start` reads it as the title. cmd and PowerShell go by their full
  * paths: `start` and wt would otherwise look in the project folder first (審查第 1 點).
  */
-function shellWindow({ projectDir, wtPath, system, title, command }: { projectDir: string; wtPath: string | null; system: TerminalPrograms; title: string; command: string }): { file: string; args: string[] } {
+function shellWindow({ projectDir, wtPath, system, title, tab = null, command }: { projectDir: string; wtPath: string | null; system: TerminalPrograms; title: string; tab?: TerminalTab | null; command: string }): { file: string; args: string[] } {
   const shell = [system.powershell, '-NoLogo', '-NoExit', '-Command', command];
   // A detached child with ignored stdio gets NUL for its std handles, so PowerShell spawned directly
-  // could not take input. `start` opens a fresh console window whose handles are the console's own.
+  // could not take input. `start` opens a fresh console window whose handles are the console's own. Its title is
+  // the program's: start cannot keep one, and takes a title with no space for the program to run.
   if (wtPath === null) return { file: system.cmd, args: ['/d', '/c', 'start', title, ...shell] };
-  return { file: wtPath, args: ['-w', 'new', '-d', projectDir, '--title', title, ...shell].map(wtArg) };
+  // A project's tab keeps its name whatever the program sets (12/10 分頁), in its room's colour.
+  const named = tab === null ? ['--title', title] : ['--title', tab.title, '--suppressApplicationTitle', '--tabColor', tab.color];
+  return { file: wtPath, args: ['-w', 'new', '-d', projectDir, ...named, ...shell].map(wtArg) };
 }
 
 /** The typographic quotes PowerShell reads as quotes, and control characters: a path holding one is refused. */
@@ -82,7 +108,7 @@ export function powershellCall(program: string, env: Record<string, string | und
  * get the caller's environment, and removed once agy exits, so a `claude` typed later in the same `-NoExit` window
  * does not pass it on.
  */
-export function switchTerminalCommand({ projectDir, wtPath, system, controller, cli, launch = { kind: 'new' }, claude = null, codex = null }: {
+export function switchTerminalCommand({ projectDir, wtPath, system, controller, cli, launch = { kind: 'new' }, claude = null, codex = null, tab = null }: {
   projectDir: string;
   wtPath: string | null;
   system: TerminalPrograms;
@@ -91,6 +117,8 @@ export function switchTerminalCommand({ projectDir, wtPath, system, controller, 
   launch?: TerminalLaunch;
   claude?: ClaudeLaunch | null;
   codex?: CodexLaunch | null;
+  /** The project's tab (12/10 分頁); null keeps the program's name on it, as before. */
+  tab?: TerminalTab | null;
 }): { file: string; args: string[] } {
   // The types admit any `agy:<text>` and any id; only whitelisted ones may reach a command line, whoever calls this.
   if (parseControllerId(controller) === null) throw new Error(`invalid controller: ${JSON.stringify(controller)}`);
@@ -98,7 +126,8 @@ export function switchTerminalCommand({ projectDir, wtPath, system, controller, 
   if (choice === null) throw new Error(`invalid launch for ${controller}: ${JSON.stringify(launch)}`);
   if (claude !== null && (controller !== 'claude' || parseClaudeLaunch(claude) === null)) throw new Error(`invalid Claude Code launch for ${controller}: ${JSON.stringify(claude)}`);
   if (codex !== null && (controller !== 'codex' || parseCodexLaunch(codex) === null)) throw new Error(`invalid Codex launch for ${controller}: ${JSON.stringify(codex)}`);
-  const window = { projectDir, wtPath, system };
+  if (tab !== null && terminalTab(tab.title, tab.color)?.title !== tab.title) throw new Error(`invalid tab: ${JSON.stringify(tab)}`);
+  const window = { projectDir, wtPath, system, tab };
   if (controller === 'claude') return shellWindow({ ...window, title: 'Claude Code', command: (cli ?? 'claude') + claudeFlags(choice, claude) });
   if (controller === 'codex') return shellWindow({ ...window, title: 'Codex ChatGPT', command: codexCommand(cli ?? 'codex', choice, codex) });
   const model = agyModelOf(controller)!;
@@ -143,13 +172,13 @@ const wtPathOf = ({ env, exists }: Pick<LaunchInput, 'env' | 'exists'>) => (env.
  * the real plan as JSON instead of running it), `PIXEL_OFFICE_CLAUDE_CMD` (runs in place of `claude`, never of agy or
  * Codex) and `PIXEL_OFFICE_NO_WT=1` (acts as if wt were missing).
  */
-export function switchLaunchPlan(input: LaunchInput & { controller: ControllerId; launch?: TerminalLaunch; claude?: ClaudeLaunch | null; codex?: CodexLaunch | null }): SpawnPlan {
-  const { projectDir, controller, launch, claude, codex, env, exists } = input;
+export function switchLaunchPlan(input: LaunchInput & { controller: ControllerId; launch?: TerminalLaunch; claude?: ClaudeLaunch | null; codex?: CodexLaunch | null; tab?: TerminalTab | null }): SpawnPlan {
+  const { projectDir, controller, launch, claude, codex, tab, env, exists } = input;
   const program = controller === 'claude' || controller === 'codex' ? controller : 'agy';
   const fakeClaude = controller === 'claude' && env.PIXEL_OFFICE_DATA_DIR ? env.PIXEL_OFFICE_CLAUDE_CMD : undefined;
   const found = powershellCall(program, env, exists);
   const cli = fakeClaude || (found.ok ? found.call : program);
-  const real = { ...switchTerminalCommand({ projectDir, wtPath: wtPathOf(input), system: terminalPrograms(env, exists), controller, cli, launch, claude, codex }), cwd: projectDir, env: {} };
+  const real = { ...switchTerminalCommand({ projectDir, wtPath: wtPathOf(input), system: terminalPrograms(env, exists), controller, cli, launch, claude, codex, tab }), cwd: projectDir, env: {} };
   // `agy -i` and `codex '<prompt>'` run the hand-off prompt at once and spend quota, and neither has a stand-in, so an
   // isolated run must fake the terminal for agy and Codex whatever the launch.
   return throughFakeTerminal(real, input, controller === 'claude' ? null : `isolated mode launches ${controller === 'codex' ? 'Codex' : 'agy'} only through PIXEL_OFFICE_TERMINAL`);

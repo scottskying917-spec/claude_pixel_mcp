@@ -6,6 +6,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { displayPath } from '../src/shared/data-paths.ts';
 import { findWindowsTerminal, switchTerminalCommand } from '../src/shared/launcher.ts';
+import { firstRoomTab } from '../fixtures/terminal-tab.ts';
 import { linkExists, terminalPrograms } from '../src/shared/system-exe.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -48,7 +49,7 @@ test('--launch --project opens the terminal in the project, then the office boun
     await expect.poll(() => existsSync(record)).toBe(true);
     const { plan, cwd } = JSON.parse(readFileSync(record, 'utf8')) as { plan: { file: string; args: string[]; cwd: string }; cwd: string };
     expect(cwd).toBe(project);
-    expect(plan).toEqual({ ...switchTerminalCommand({ system: terminalPrograms(), projectDir: project, wtPath: findWindowsTerminal(process.env, linkExists), controller: 'claude' }), cwd: project });
+    expect(plan).toEqual({ ...switchTerminalCommand({ system: terminalPrograms(), projectDir: project, wtPath: findWindowsTerminal(process.env, linkExists), controller: 'claude', tab: firstRoomTab(project) }), cwd: project });
   });
 
   await test.step('launcher.json in the isolated userData remembers the project', () => {

@@ -52,7 +52,7 @@ export const BOARD_TEXT = {
   unlisted: '（agy 沒有列出）',
   noReset: '（讀不到重置時間）',
   pausedWarning: '這個選項的額度用完了：仍可寫入，但 Claude 會先照額度備援改用下一順位',
-  noteWarning: '這個選項現在用不了：仍可寫入，但要先到控制台（或 M 選單的「新增模型」）安裝、登入，Claude 才叫得動它',
+  noteWarning: '這個選項現在用不了：仍可寫入，但要先到控制台（或 M 選單的「串接模型」）安裝、登入，Claude 才叫得動它',
   written: (path: string) => `已寫入。新的 session 才會照新分工；目前的 session 請它重讀 ${path}`,
   applied: (name: string) => `已把「${name}」放進草稿：選好期限後按 Enter 寫入`,
   restored: '已放入標準分工：按 Enter 寫入就改回來',

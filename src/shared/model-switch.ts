@@ -88,7 +88,7 @@ export interface CodexAccount {
   login: LoginState;
 }
 
-export const CODEX_LOGIN_FIRST = 'ChatGPT（Codex）還沒登入：先選下面的「新增模型」登入';
+export const CODEX_LOGIN_FIRST = 'ChatGPT（Codex）還沒登入：先選下面的「串接模型」登入';
 
 /** The effort to start on: `wanted` when the row has it, else the row's first. */
 const startAt = (efforts: readonly ModelRowEffort[], wanted: (e: ModelRowEffort) => boolean) => Math.max(0, efforts.findIndex(wanted));

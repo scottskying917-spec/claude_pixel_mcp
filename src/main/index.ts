@@ -8,12 +8,12 @@ import { recordHookFromStdin } from '../hook/record-hook.ts';
 import { appUserModelId, defaultUserDataDir, displayPath, resolveDataPaths } from '../shared/data-paths.ts';
 import { packagedAgyHookSnippet, packagedHookSnippet } from '../shared/hook-snippet.ts';
 import { idleArgs } from '../shared/idle-settings.ts';
-import { redactHome } from '../shared/redact.ts';
+import { folderName, redactHome } from '../shared/redact.ts';
 import { checkDataDir, formatDoctor, runDoctor, type FsReader } from '../shared/doctor.ts';
 import { ACCOUNTS, controllerOfAccount, defaultAgyModel, isAccountAction, isAccountId, pickDefaultController, refusedProgramText, type AccountStatus } from '../shared/accounts.ts';
-import { accountLaunchPlan, launchTarget, loadLauncher, saveLauncher, switchLaunchPlan, writeTextAtomic, type SpawnPlan } from '../shared/launcher.ts';
+import { accountLaunchPlan, launchTarget, loadLauncher, saveLauncher, switchLaunchPlan, terminalTab, writeTextAtomic, type SpawnPlan, type TerminalTab } from '../shared/launcher.ts';
 import { loadOfficeSettings, saveOfficeSettings } from '../shared/office-settings.ts';
-import { MAX_PINNED_ROOMS, type ProjectOf } from '../shared/rooms.ts';
+import { MAX_PINNED_ROOMS, roomColor, type ProjectOf } from '../shared/rooms.ts';
 import { startMode } from '../shared/start-mode.ts';
 import type { SetupResult } from '../shared/setup.ts';
 import { STATUSLINE_SCRIPT } from '../shared/statusline.ts';
@@ -31,7 +31,7 @@ import { createCustomSoundReader, type CustomSoundReader } from './services/cust
 import { createModelSwitch, type ModelSwitch } from './services/model-switch-service.ts';
 import { createSetupService, type SetupService, type SetupTarget } from './services/setup-service.ts';
 import { bringToFront, createNotifier, findMeToast, onToastClick, type Notifier } from './services/notifier.ts';
-import { startOfficeStore, type OfficeStore } from './services/office-store.ts';
+import { folderKey, startOfficeStore, type OfficeStore } from './services/office-store.ts';
 import { UPDATE_CHECK_MS, createUpdateService, electronUpdaterBackend, fakeUpdateBackend, updaterLog, type UpdateService } from './services/update-service.ts';
 import { createWorkflowService, type WorkflowService } from './services/workflow-service.ts';
 
@@ -268,8 +268,8 @@ function startStore(projectDir: string | undefined, { notify }: { notify: boolea
     projectLabel: () => office.currentRoom().label,
     // Isolated runs never open a dialog: it would block a test.
     pickProject: dataDir ? undefined : () => pickProject(office),
-    openTerminal: (controller: ControllerId, dir: string, launch: SwitchLaunchChoice, claude: ClaudeLaunch | null, codex: CodexLaunch | null) =>
-      spawnTerminal(switchLaunchPlan({ projectDir: dir, controller, launch, claude, codex, env: process.env, execPath: process.execPath, exists: linkExists })),
+    openTerminal: (controller: ControllerId, dir: string, launch: SwitchLaunchChoice, claude: ClaudeLaunch | null, codex: CodexLaunch | null, projectDir: string) =>
+      spawnTerminal(switchLaunchPlan({ projectDir: dir, controller, launch, claude, codex, tab: projectTab(projectDir), env: process.env, execPath: process.execPath, exists: linkExists })),
     saved: () => controllerFor(controllers, office.currentRoom()),
     codexAccount: () => accounts().known('codex'),
     checkCodex: () => accounts().checkOne('codex'),
@@ -509,6 +509,17 @@ ipcMain.handle('room:add', async (): Promise<RoomSwitch | null> => {
 });
 
 /**
+ * The tab of a terminal the office opens for the project in `projectDir` (12/10 分頁), where it runs or not (a resumed
+ * conversation runs where it started): that folder's room's name and colour, looked up by the folder, as the current
+ * room may change while the terminal is on its way; with no such room (an office that did not start), the folder's
+ * name in its own colour. Never a path.
+ */
+function projectTab(projectDir: string): TerminalTab | null {
+  const room = store?.roomTab(projectDir) ?? null;
+  return room !== null ? terminalTab(room.label, room.color) : terminalTab(folderName(projectDir, HOME), roomColor(folderKey(projectDir)));
+}
+
+/**
  * A new room's terminal (審查第 3 點): never an autonomous run, so the CLI starts alone with no hand-off prompt. A
  * project with its own saved controller gets that one, once it passes the checks a switch makes; any other gets plain
  * Claude Code, as a double-click opens it. Nothing is saved. A failure only warns.
@@ -517,7 +528,7 @@ async function openRoomTerminal(dir: string, project: ProjectOf): Promise<void> 
   const own = ownController(controllers, project);
   const { controller, claude, codex } = own !== null && (await requireSwitch().mayStart(own.controller)) ? own : { controller: 'claude' as const, claude: null, codex: null };
   try {
-    await spawnTerminal(switchLaunchPlan({ projectDir: dir, controller, launch: { kind: 'interactive' }, claude: controller === 'claude' ? claude : null, codex: controller === 'codex' ? codex : null, env: process.env, execPath: process.execPath, exists: linkExists }));
+    await spawnTerminal(switchLaunchPlan({ projectDir: dir, controller, launch: { kind: 'interactive' }, claude: controller === 'claude' ? claude : null, codex: controller === 'codex' ? codex : null, tab: projectTab(dir), env: process.env, execPath: process.execPath, exists: linkExists }));
   } catch (error) {
     warn(`could not open the terminal: ${(error as Error).message}`);
   }
@@ -635,10 +646,13 @@ async function startUpdates(): Promise<void> {
   }
 }
 
-/** Opens the office on `projectDir`'s room. The start already holds the one-window lock. */
-function openOffice(projectDir: string | undefined): void {
+/**
+ * Opens the office on `projectDir`'s room once the app is ready; resolves once its store has started. The start already
+ * holds the one-window lock.
+ */
+function openOffice(projectDir: string | undefined): Promise<void> {
   app.on('window-all-closed', () => app.quit());
-  void app.whenReady().then(() => {
+  return app.whenReady().then(() => {
     const office = startStore(projectDir, { notify: true });
     mainWindow = createWindow(true, titleOf(office.currentRoom().label));
     mainWindow.on('closed', () => (mainWindow = null));
@@ -696,10 +710,12 @@ async function launch(): Promise<void> {
   if (dir !== undefined) {
     if (!isFolder(dir)) die(`--launch: not a folder: ${displayPath(dir, HOME)}`, 2);
     rememberProject(configFile, dir);
-    // A failed terminal only warns: the office is still useful.
-    if (target.terminal) await spawnTerminal(switchLaunchPlan({ projectDir: dir, controller: 'claude', env: process.env, execPath: process.execPath, exists: linkExists }));
   }
-  openOffice(dir);
+  // The office first, so the terminal's tab takes its room's name and colour (12/10 分頁); one that fails to start
+  // still leaves the terminal its folder's.
+  await openOffice(dir).catch((error: unknown) => warn(`the office did not start: ${(error as Error).message}`));
+  // A failed terminal only warns: the office is still useful.
+  if (dir !== undefined && target.terminal) await spawnTerminal(switchLaunchPlan({ projectDir: dir, controller: 'claude', tab: projectTab(dir), env: process.env, execPath: process.execPath, exists: linkExists }));
 }
 
 /**
@@ -750,6 +766,6 @@ if (fatal) {
       .then(dumpState)
       .catch((error: unknown) => die(`--dump-state failed: ${(error as Error).message}`, 1));
   } else {
-    openOffice(projectArg);
+    void openOffice(projectArg);
   }
 }

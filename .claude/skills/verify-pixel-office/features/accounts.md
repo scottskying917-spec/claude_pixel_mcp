@@ -6,7 +6,7 @@ The pure parts are `src/shared/accounts.ts` (the four accounts, their commands, 
 
 ## Sub-features
 
-- `accounts-open`: Enter or Space beside the control panel `P` at `{16,12}` opens the window, and so does a click that walks there, and 「新增模型」 on the M menu's home step (its second item, 12/10 第 9 點). The desk labels and 「+N」 hide while it is open, as for every window.
+- `accounts-open`: Enter or Space beside the control panel `P` at `{16,12}` opens the window, and so does a click that walks there, and 「串接模型」 on the M menu's home step (its second item, 12/10 第 9 點). The desk labels and 「+N」 hide while it is open, as for every window.
 - `accounts-list`: one row per account in `claude`, `agy`, `codex`, `grok` order: `沒有安裝` (Codex: `沒有安裝 → Enter 安裝`), `未登入 → Enter 登入`, `讀不到登入狀態 → Enter 開終端機登入`, or `已登入 · 可用在：…`. With none of Claude, agy and Codex logged in it says to log one in first.
 - `accounts-confirm`: Enter on a row shows the command it would run and waits. A second Enter opens the terminal in the home folder, never a project's (in isolated mode, the fake terminal records it; its cwd is the data dir), Esc goes back. The command calls the CLI by the full path PATH gives, `& '<folder>\codex.cmd' login`: an npm CLI's `.cmd` shim, never the `.ps1` a Restricted execution policy refuses. cmd and PowerShell go by their System32 paths. agy logged in has nothing to open (agy has no logout); a missing Claude, agy or Grok shows how to install it.
 - `accounts-recheck`: while the window is open main checks every account again 5 s after each answer, one status command at a time. A login that appears says 「<name> 已登入，可以在 M 選單選它當主控」 (Grok: the X research seat). Closing the window stops the checks.
@@ -19,7 +19,7 @@ The pure parts are `src/shared/accounts.ts` (the four accounts, their commands, 
 ## How to get to it (user POV)
 
 - Walk to the control panel right of the terminal, bottom right, and press Enter, or click it.
-- Or press M, move down to 「新增模型」, and press Enter.
+- Or press M, move down to 「串接模型」, and press Enter.
 
 ## Driving it with drive.ts
 
@@ -28,7 +28,7 @@ The pure parts are `src/shared/accounts.ts` (the four accounts, their commands, 
   2. A click on the control panel walks beside it and opens the window: Claude logged in, agy and Grok not installed, Codex installed and logged out. The desk labels are hidden (`NN-accounts-window.png`).
   3. Two ArrowDowns and Enter ask before running `codex login` (`NN-accounts-confirm.png`); the second Enter opens one terminal, in the data dir, running `& '<data dir>\bin\codex.cmd' login`, with no bare `cmd` or `powershell` anywhere in the plan.
   4. The journey writes `{"claude":"in","codex":"in"}` to `fake-logins.json`; within a recheck the Codex row turns logged in with the notice (`NN-accounts-codex-logged-in.png`). Esc closes it and the labels come back.
-  5. M opens the home step; one ArrowDown reaches 「新增模型」 (`homeItem=accounts`, `NN-menu-accounts-row.png`), and Enter opens the window with the menu closed. The model step, opened later with M and Enter, lists `codex` fifth.
+  5. M opens the home step; one ArrowDown reaches 「串接模型」 (`homeItem=accounts`, `NN-menu-accounts-row.png`), and Enter opens the window with the menu closed. The model step, opened later with M and Enter, lists `codex` fifth.
   6. M, four ArrowDowns to Codex, ArrowRight to High (`NN-menu-codex-high.png`), Enter, Enter on 「開新對話」: the second launch runs `& '<data dir>\bin\codex.cmd' -c model_reasoning_effort=high '<hand-off prompt>'` in the project, the controller is `codex`, and Opus's desk wears `codex` (`NN-codex-controller.png`).
 - **Proof.** `steps.jsonl`, the screenshots, `result.json`, `terminal-launches.jsonl` and `controller.json`.
 

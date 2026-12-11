@@ -2,14 +2,16 @@
  * A left click outside the open window closes it (12/10 第 8 點), as Escape pressed until it closes would: the menu
  * from its conversation step, the setup window from its confirm step. A window that is busy (a switch, a terminal
  * opening, a write) ignores Escape, so it stays. The click does nothing else, inside the window or out: no walk, no tab,
- * no banner. A click that only brings the office window back to the front does nothing at all.
+ * no banner. A click that only brings the office window back to the front does nothing at all. Inside, a click on a
+ * line that stands for a row (`data-row`, the menu's since 12/11 第 3 點) hands it to the window's `choose`.
  */
 import type { KeyInput } from './model-switch-menu.ts';
 
-/** What the click needs of a window: whether it is open, and its keys. */
+/** What the click needs of a window: whether it is open, its keys, and a click on one of its rows if it takes one. */
 export interface Dismissable {
   readonly isOpen: boolean;
   handleKey(e: KeyInput): void;
+  choose?(row: number, enter: boolean): void;
 }
 
 const ESCAPE: KeyInput = { key: 'Escape', code: 'Escape', repeat: false, ctrlKey: false, altKey: false, metaKey: false };
@@ -51,8 +53,18 @@ export function clickOutside(boxes: readonly WindowBox[], focused: boolean, x: n
   const open = boxes.find(([w]) => w.isOpen);
   if (open === undefined || !focused) return 'pass';
   const [window, el] = open;
-  if (inBox(el.getBoundingClientRect(), x, y)) return 'inside';
-  return dismiss(window) ? 'closed' : 'kept';
+  if (!inBox(el.getBoundingClientRect(), x, y)) return dismiss(window) ? 'closed' : 'kept';
+  const line = rowAt(el, x, y);
+  if (line && window.choose) window.choose(Number(line.dataset.row), line.dataset.enter === 'true');
+  return 'inside';
+}
+
+/** The line of `el` at `x`, `y` that stands for a row, if any. */
+function rowAt(el: HTMLElement, x: number, y: number): HTMLElement | undefined {
+  for (const child of Array.from(el.children) as HTMLElement[]) {
+    if (child.dataset?.row !== undefined && inBox(child.getBoundingClientRect(), x, y)) return child;
+  }
+  return undefined;
 }
 
 /**

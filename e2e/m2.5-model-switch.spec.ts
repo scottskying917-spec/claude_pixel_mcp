@@ -3,9 +3,11 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { DEMO_AGY, DEMO_CLAUDE, DEMO_SNIPPETS, seedDemoConversations } from '../fixtures/conversation-fixtures.ts';
+import { DEMO_AGY, DEMO_CLAUDE, DEMO_ROWS, seedDemoConversations } from '../fixtures/conversation-fixtures.ts';
+import { firstRoomTab } from '../fixtures/terminal-tab.ts';
 import { findWindowsTerminal, switchTerminalCommand } from '../src/shared/launcher.ts';
 import { linkExists, terminalPrograms } from '../src/shared/system-exe.ts';
+import { DOUBLE_CLICK_MS } from '../src/renderer/model-switch-menu.ts';
 import { OFFICE_ROWS, parseOffice } from '../src/shared/office.ts';
 import type { ClaudeLaunch, ControllerId, CreatureDump, Effort, ModelId, SwitchLaunchChoice, Tile } from '../src/shared/types.ts';
 
@@ -61,7 +63,8 @@ const savedController = () => (JSON.parse(readFileSync(controllerFile(), 'utf8')
 const terminal = () => JSON.parse(readFileSync(record, 'utf8')) as { plan: { file: string; args: string[]; cwd: string }; cwd: string };
 /** What the real terminal would run, in `at`: the project, or where a resumed Claude Code conversation started. */
 const realPlan = (controller: ControllerId, launch?: SwitchLaunchChoice, at = project, claude: ClaudeLaunch | null = null) => ({
-  ...switchTerminalCommand({ system: terminalPrograms(), projectDir: at, wtPath: findWindowsTerminal(process.env, linkExists), controller, launch, claude }),
+  // The tab is the project's, even when a resumed conversation runs where it started (12/10 分頁).
+  ...switchTerminalCommand({ system: terminalPrograms(), projectDir: at, wtPath: findWindowsTerminal(process.env, linkExists), controller, launch, claude, tab: firstRoomTab(project) }),
   cwd: at,
 });
 const shot = (name: string) => page.screenshot({ path: join(SHOTS, `${name}.png`) });
@@ -188,7 +191,7 @@ test('M2.5-U3 the terminal and M open the menu; an open menu takes every key; on
     const text = await menuBox().textContent();
     // Eleven of the twelve rows show; the last, an Orchestrator, scrolls in with the cursor.
     for (const name of ['Claude Code · Fable', 'agy · Gemini 4 Hydrogen', 'agy · Orchestrator (Carbon)', '▼ 下面還有 1 個', '↑↓ 選擇 · ←→ 強度 · Enter 下一步 · Esc 關閉']) expect(text).toContain(name);
-    for (const name of ['新增模型', '模型 hook 設定', '使用說明']) expect(text).not.toContain(name);
+    for (const name of ['串接模型', '模型 hook 設定', '使用說明']) expect(text).not.toContain(name);
     expect(text).not.toContain('agy · Orchestrator (Argon)');
     expect(text).not.toMatch(/\((Low|Medium|High|XHigh)\)/);
     expect(text).not.toContain(dir);
@@ -220,7 +223,7 @@ test('M2.5-U3 the terminal and M open the menu; an open menu takes every key; on
     await walk(['ArrowLeft', 'ArrowLeft', 'ArrowLeft'], spawn);
     await press('m');
     await expect.poll(menu).toMatchObject({ open: true, step: 'home', homeItem: 'model', models: [], detect: null });
-    await expect(menuBox().locator('> div')).toHaveText(['選單', '選一項，Enter 進入', '▶ 切換模型', '  新增模型（登入 Claude、Gemini、ChatGPT、Grok）', '  模型 hook 設定', '  使用說明', '↑↓ 選擇 · Enter 進入 · Esc 關閉']);
+    await expect(menuBox().locator('> div')).toHaveText(['選單', '選一項，Enter 進入', '▶ 切換模型', '  串接模型（登入 Claude、Gemini、ChatGPT、Grok）', '  模型 hook 設定', '  使用說明', '↑↓ 選擇 · Enter 進入 · Esc 關閉']);
     await shot('menu-home');
     await press('Enter');
     await expect.poll(async () => (await menu())?.detect).toBe('done');
@@ -293,6 +296,76 @@ test('M2.5-U3 the terminal and M open the menu; an open menu takes every key; on
     await press('Escape');
     await page.waitForTimeout(800);
     expect((await state()).player).toMatchObject({ tile: stopped, moving: false });
+  });
+});
+
+test('M2.5 (12/11 第 3、4 點) Escape opens the menu; a left click on a row picks it: an item, a model, 「▼ 還有」, a conversation', async () => {
+  await open();
+  /** The middle of the menu line that reads `text` (whole, or as a pattern), once it shows. */
+  const lineAt = async (text: string | RegExp) => {
+    const line = menuBox().locator('> div').filter({ hasText: text }).first();
+    await expect(line).toBeVisible();
+    const r = (await line.boundingBox())!;
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  };
+  /** Left-clicks that line, past the double-click time of the click before, as a person's next click would be. */
+  const clickLine = async (text: string | RegExp) => {
+    await page.waitForTimeout(DOUBLE_CLICK_MS + 50);
+    const { x, y } = await lineAt(text);
+    await page.mouse.click(x, y);
+  };
+
+  await test.step('Escape with nothing open opens the home step; Escape again closes it', async () => {
+    await press('Escape');
+    await expect.poll(menu).toMatchObject({ open: true, step: 'home', homeItem: 'model' });
+    await shot('esc-opens-menu');
+    await press('Escape');
+    expect(await menu()).toMatchObject({ open: false });
+    expect(await tile()).toEqual(office.spawn);
+  });
+
+  await test.step('a click on 「串接模型」 closes the menu and opens 模型帳號, like Enter on it', async () => {
+    await press('Escape');
+    await expect.poll(async () => (await menu())?.step).toBe('home');
+    // A row shows it takes the pointer.
+    expect(await menuBox().locator('> div').filter({ hasText: '串接模型' }).evaluate((el) => getComputedStyle(el).cursor)).toBe('pointer');
+    await clickLine('串接模型');
+    await expect.poll(async () => (await state()).accounts !== null).toBe(true);
+    expect(await menu()).toMatchObject({ open: false });
+    expect((await state()).player).toMatchObject({ tile: office.spawn, moving: false, route: null });
+    await press('Escape');
+    await expect.poll(async () => (await state()).accounts).toBeNull();
+  });
+
+  await test.step('「切換模型」 by click enters the model step; 「▼ 下面還有」 scrolls to the model out of sight and enters nothing', async () => {
+    await press('m');
+    await clickLine('切換模型');
+    await expect.poll(async () => (await menu())?.detect).toBe('done');
+    expect(await menu()).toMatchObject({ step: 'model', selectedIndex: 0 });
+    await clickLine(/^▼ 下面還有 1 個$/);
+    await expect.poll(async () => (await menu())?.selectedIndex).toBe(FIXTURE_MODELS.length - 1);
+    expect(await menu()).toMatchObject({ step: 'model', rows: [] });
+    await expect(menuBox()).toContainText('▲ 上面還有 1 個');
+    await shot('click-more-scrolled');
+  });
+
+  await test.step('a double-click on Claude Code · Sonnet picks it once, at the effort its row shows: its second click opens no conversation (審查第 1 點)', async () => {
+    await page.waitForTimeout(DOUBLE_CLICK_MS + 50);
+    const { x, y } = await lineAt(/Claude Code · Sonnet/);
+    await page.mouse.dblclick(x, y);
+    await expect.poll(async () => (await menu())?.rows.length ?? 0).toBeGreaterThan(0);
+    await page.waitForTimeout(DOUBLE_CLICK_MS);
+    expect(await menu()).toMatchObject({ open: true, step: 'conversation', selectedModel: 'claude:sonnet', selectedEffort: 'medium', busy: false });
+    expect(existsSync(record)).toBe(false);
+    await shot('click-conversation-step');
+  });
+
+  await test.step('then a click on 開新對話 opens its terminal', async () => {
+    await clickLine(/^\s*▶?\s*開新對話$/);
+    await expect.poll(async () => (await menu())?.open).toBe(false);
+    await expect.poll(() => existsSync(record)).toBe(true);
+    expect(terminal()).toEqual({ plan: realPlan('claude', { kind: 'new' }, project, { model: 'sonnet', effort: 'medium' }), cwd: project });
+    expect((await state()).player).toMatchObject({ tile: office.spawn, moving: false, route: null });
   });
 });
 
@@ -473,11 +546,11 @@ test('M2.5-U3 (12/8 v2) the conversation step: this project conversations by wha
     await page.keyboard.press('Enter');
     await expect.poll(menu).toMatchObject({ open: true, step: 'conversation', selectedController: AGY_OPUS, rows: AGY_ROWS, selectedRow: AGY_ROWS[0], busy: false, error: null });
     await expect(menuBox()).toContainText('agy · Claude Opus 5.5 · High · 選擇對話');
-    await expect(menuBox()).toContainText(`▶ ${DEMO_SNIPPETS[DEMO_AGY.recent]}（`);
+    await expect(menuBox()).toContainText(`▶ ${DEMO_ROWS[DEMO_AGY.recent]}（`);
     await expect(menuBox()).toContainText(' · 進行中）');
     await expect(menuBox()).toContainText('開新對話（讀 STATE.md）');
     await expect(menuBox()).toContainText('接手未完成的工作（');
-    await expect(menuBox()).toContainText(DEMO_SNIPPETS[DEMO_AGY.subfolder]);
+    await expect(menuBox()).toContainText(DEMO_ROWS[DEMO_AGY.subfolder]);
     for (const never of ['/plan', '別的專案', 'untitled', 'Resume']) await expect(menuBox()).not.toContainText(never);
     expect(existsSync(record)).toBe(false);
     await shot('menu-agy-conversations');
@@ -515,8 +588,8 @@ test('M2.5-U3 (12/8 v2) the conversation step: this project conversations by wha
     await page.keyboard.press('Enter');
     await expect.poll(async () => (await menu())?.rows ?? []).toEqual([`resume:${DEMO_CLAUDE.current}`, 'new', `resume:${DEMO_CLAUDE.older}`, 'resume-picker']);
     expect((await menu())!.selectedRow).toBe(`resume:${DEMO_CLAUDE.current}`);
-    await expect(menuBox()).toContainText(`▶ ${DEMO_SNIPPETS[DEMO_CLAUDE.current]}（`);
-    await expect(menuBox()).toContainText(DEMO_SNIPPETS[DEMO_CLAUDE.older]);
+    await expect(menuBox()).toContainText(`▶ ${DEMO_ROWS[DEMO_CLAUDE.current]}（`);
+    await expect(menuBox()).toContainText(DEMO_ROWS[DEMO_CLAUDE.older]);
     await expect(menuBox()).toContainText('從 Claude 的對話清單挑…');
     await shot('menu-claude-conversations');
     await page.keyboard.press('Enter');

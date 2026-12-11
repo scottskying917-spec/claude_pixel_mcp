@@ -12,6 +12,7 @@ import {
   postToolUse,
   preToolUse,
   sessionEnd,
+  sessionStart,
   stop,
   subagentStart,
   subagentStop,
@@ -42,14 +43,18 @@ import {
   buildOfficeSnapshot,
   completeBackgroundJob,
   createOfficeMachine,
-  drainCalls,
+  drainCalls as drainCallsNow,
+  dropHeldStops,
   NESTED_AGY_WINDOW_MS,
+  releaseHeldStops,
   releaseStaleWait,
+  STOP_GRACE_MS,
   setController,
   setQuotas,
   tickTimeouts,
 } from './state-machine.ts';
 import type { ControllerId, CreatureSnapshot, FindMeCall, ModelId } from './types.ts';
+import type { OfficeMachine } from './state-machine.ts';
 
 const T0 = Date.parse('2026-12-04T01:00:00Z');
 const SEC = 1000;
@@ -59,6 +64,15 @@ const neonBg = { command: 'agy -p "review" --model gemini-4-neon-high', run_in_b
 const hydrogenBg = { command: 'agy -p "review" --model gemini-4-hydrogen-high', run_in_background: true };
 const grokFg = { command: 'grok -p "what do people say"' };
 const melo = (agent_id: string, agent_type = 'Explore') => ({ agent_id, agent_type });
+
+/**
+ * The calls raised once every held Stop is due: most tests here are about who comes and with what, not when. The wait
+ * itself has its own tests (「Stop 之後等一下」), which take the calls as they stand with `drainCallsNow`.
+ */
+function drainCalls(m: OfficeMachine): FindMeCall[] {
+  releaseHeldStops(m, Number.POSITIVE_INFINITY);
+  return drainCallsNow(m);
+}
 
 /** A fresh office fed hook payloads at offsets from T0, read back through snapshots. */
 function office() {
@@ -727,6 +741,134 @@ describe('plain text on the card (M2.6)', () => {
   });
 });
 
+describe('Stop 之後等一下: only a session still open after its Stop waits on the player (12/11)', () => {
+  /** `payload` from session `id`. */
+  const of = (id: string, payload: Record<string, unknown>) => ({ ...payload, session_id: id });
+  const reasons = (o: ReturnType<typeof office>, offsetMs: number) => {
+    tickTimeouts(o.m, T0 + offsetMs);
+    return drainCallsNow(o.m).map((c) => [c.reason, c.ts]);
+  };
+
+  it('comes STOP_GRACE_MS after the Stop, at the Stop\'s own time; Koru waits for the reply at once', () => {
+    const o = office();
+    o.feed(0, preToolUse('Edit', {}, 't1'));
+    o.feed(SEC, stop());
+    expect(o.state(SEC, 'opus')).toBe('waiting_user');
+    expect(reasons(o, SEC + STOP_GRACE_MS - 1)).toEqual([]);
+    expect(reasons(o, SEC + STOP_GRACE_MS)).toEqual([['opus_stop', new Date(T0 + SEC).toISOString()]]);
+    expect(reasons(o, 60 * SEC)).toEqual([]);
+  });
+
+  it('a one-shot run in the project (claude -p from a script) never comes: its Stop, its SessionEnd, one more Stop', () => {
+    const o = office();
+    o.feed(0, of('main', preToolUse('Bash', { command: 'node run-batch.js', run_in_background: true }, 't1')));
+    o.feed(SEC, of('one-shot', sessionStart()));
+    o.feed(90 * SEC, of('one-shot', stop()));
+    o.feed(90 * SEC + 104, of('one-shot', sessionEnd()));
+    o.feed(90 * SEC + 107, of('one-shot', stop()));
+    expect(reasons(o, 120 * SEC)).toEqual([]);
+    // Its late Stop neither leaves Koru waiting nor counts it among the room's sessions.
+    expect(o.state(120 * SEC, 'opus')).not.toBe('waiting_user');
+    expect(sessionsOf(o, 120 * SEC)).toEqual(['main']);
+    // The main session's own Stop still comes.
+    o.feed(150 * SEC, of('main', stop()));
+    expect(reasons(o, 160 * SEC)).toEqual([['opus_stop', new Date(T0 + 150 * SEC).toISOString()]]);
+  });
+
+  it('two Stops then the SessionEnd, as a one-shot run may send them, never come either', () => {
+    const o = office();
+    o.feed(0, of('one-shot', stop()));
+    o.feed(188, of('one-shot', stop()));
+    o.feed(188, of('one-shot', sessionEnd()));
+    expect(reasons(o, 30 * SEC)).toEqual([]);
+  });
+
+  it('work again within the wait: that turn was not the last, so only the next Stop comes', () => {
+    const o = office();
+    o.feed(0, stop());
+    o.feed(SEC, preToolUse('Read', {}, 't2'));
+    expect(reasons(o, 10 * SEC)).toEqual([]);
+    o.feed(20 * SEC, stop());
+    expect(reasons(o, 30 * SEC)).toEqual([['opus_stop', new Date(T0 + 20 * SEC).toISOString()]]);
+  });
+
+  it("a subagent's late event within the wait does not cancel it", () => {
+    const o = office();
+    o.feed(0, stop());
+    o.feed(SEC, subagentStop('agent-late', 'Explore'));
+    expect(reasons(o, 10 * SEC).map(([reason]) => reason)).toEqual(['subagent_done', 'opus_stop']);
+  });
+
+  it('a session resumed after its SessionEnd is open again: its next Stop comes, and it counts again', () => {
+    const o = office();
+    o.feed(0, stop());
+    o.feed(100, sessionEnd());
+    expect(reasons(o, 10 * SEC)).toEqual([]);
+    o.feed(60 * SEC, { ...sessionStart(), source: 'resume' });
+    o.feed(61 * SEC, preToolUse('Read', {}, 't3'));
+    o.feed(70 * SEC, stop());
+    expect(reasons(o, 80 * SEC)).toEqual([['opus_stop', new Date(T0 + 70 * SEC).toISOString()]]);
+  });
+
+  it('a line of an earlier event that lands after the Stop (hooks run on their own) does not cancel it (審查第 1 點)', () => {
+    const o = office();
+    o.feed(10 * SEC, stop());
+    o.feed(10 * SEC - 100, postToolUse('Bash', { command: 'npm test' }, 't9', bashOutput('ok')));
+    expect(reasons(o, 20 * SEC)).toEqual([['opus_stop', new Date(T0 + 10 * SEC).toISOString()]]);
+  });
+
+  it('a later event read with the Stop, past its wait, finds the call already raised (審查第 2 點)', () => {
+    const o = office();
+    o.feed(0, stop());
+    // No tick between them: the office read both in one go.
+    o.feed(5 * SEC, preToolUse('Read', {}, 't2'));
+    expect(drainCallsNow(o.m).map((c) => c.reason)).toEqual(['opus_stop']);
+  });
+
+  it("a one-shot run while the project's session works leaves Koru working for that session (審查第 3 點)", () => {
+    const o = office();
+    o.feed(0, of('main', preToolUse('Edit', {}, 't1')));
+    o.feed(SEC, of('one-shot', stop()));
+    expect(o.state(SEC, 'opus')).toBe('working');
+    o.feed(SEC + 130, of('one-shot', sessionEnd()));
+    o.feed(SEC + 134, of('one-shot', stop()));
+    expect(o.state(30 * SEC, 'opus')).toBe('working');
+    expect(reasons(o, 30 * SEC)).toEqual([]);
+  });
+
+  it('another session still open after its Stop, while Koru works for the first: Koru waits for it once the call comes', () => {
+    const o = office();
+    o.feed(0, of('main', preToolUse('Edit', {}, 't1')));
+    o.feed(SEC, of('second', stop()));
+    expect(o.state(2 * SEC, 'opus')).toBe('working');
+    expect(reasons(o, SEC + STOP_GRACE_MS)).toEqual([['opus_stop', new Date(T0 + SEC).toISOString()]]);
+    expect(o.creature(SEC + STOP_GRACE_MS, 'opus')).toMatchObject({ state: 'waiting_user', task: '等你回覆' });
+  });
+
+  it('a newer Stop of the session that lists background work still running takes back the held one (審查第 4 點)', () => {
+    const o = office();
+    o.feed(0, stop());
+    o.feed(SEC, stop([backgroundTask('bg-1')]));
+    expect(reasons(o, 30 * SEC)).toEqual([]);
+  });
+
+  it('a late line of the one-shot run from before its SessionEnd does not open it again', () => {
+    const o = office();
+    o.feed(10 * SEC, of('one-shot', stop()));
+    o.feed(10 * SEC + 100, of('one-shot', sessionEnd()));
+    o.feed(10 * SEC - 500, of('one-shot', postToolUse('Bash', { command: 'echo hi' }, 't9', bashOutput('hi'))));
+    o.feed(10 * SEC + 104, of('one-shot', stop()));
+    expect(reasons(o, 30 * SEC)).toEqual([]);
+  });
+
+  it('dropHeldStops forgets a call still waiting (the startup replay)', () => {
+    const o = office();
+    o.feed(0, stop());
+    dropHeldStops(o.m);
+    expect(reasons(o, 10 * SEC)).toEqual([]);
+  });
+});
+
 describe('AI 找我: who comes to find the player (D2)', () => {
   /** What each call says, without its id and time. */
   const said = (calls: FindMeCall[]) => calls.map(({ model, instanceId, tier, reason, summary }) => ({ model, instanceId, tier, reason, summary }));
@@ -987,15 +1129,16 @@ describe('AI 找我: who comes to find the player (D2)', () => {
       expect(o.creature(2 * SEC, 'opus')).toMatchObject({ state: 'idle', bubble: null });
     });
 
-    it("wins over work for another session, as a permission wait does, and keeps an earlier wait", () => {
+    it("wins over work for another session once its call comes (STOP_GRACE_MS, 12/11), as a permission wait does, and keeps an earlier wait", () => {
       const o = office();
       o.feed(0, { ...preToolUse('Edit', {}, 't1'), session_id: 'session-a' });
       o.feed(SEC, stop([], 'session-b'));
-      expect(o.creature(2 * SEC, 'opus')).toMatchObject({ state: 'waiting_user', task: '等你回覆', toolName: null });
+      expect(o.creature(2 * SEC, 'opus')).toMatchObject({ state: 'working' });
+      expect(o.creature(SEC + STOP_GRACE_MS, 'opus')).toMatchObject({ state: 'waiting_user', task: '等你回覆', toolName: null });
       const p = office();
       p.feed(0, { ...permissionRequest('Bash', { command: 'ls' }), session_id: 'session-a' });
       p.feed(SEC, stop([], 'session-b'));
-      expect(p.creature(2 * SEC, 'opus')).toMatchObject({ state: 'waiting_user', task: '等你核准' });
+      expect(p.creature(SEC + STOP_GRACE_MS, 'opus')).toMatchObject({ state: 'waiting_user', task: '等你核准' });
     });
 
     it('lasts 12 hours at most, so a Claude Code closed without SessionEnd leaves no ! behind', () => {

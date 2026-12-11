@@ -102,6 +102,14 @@ export const STOPPED_SUBAGENTS_REMEMBERED = 64;
 /** How many sessions the office remembers as just stopped, to know their late idle_prompt. */
 export const STOPPED_SESSIONS_REMEMBERED = 64;
 /**
+ * How long a session's Stop waits before it brings anyone over (12/11): one still open by then waits on the player.
+ * A one-shot run (`claude -p`, which a controller's script may start in the project) ends its session within a few
+ * tenths of a second of its Stop, and nobody can reply to it.
+ */
+export const STOP_GRACE_MS = 3000;
+/** How many ended sessions the office remembers, to know a one-shot run's late Stop after its SessionEnd. */
+export const ENDED_SESSIONS_REMEMBERED = 64;
+/**
  * A controller-marked agy conversation that starts while the controller seat works for another one within this long is
  * an `agy -p` the controller itself runs (the marker is inherited by everything it starts), not a new controller turn.
  */
@@ -132,6 +140,13 @@ export interface OfficeMachine {
    * a minute after a Stop; in such a session it is the same stop, so nobody comes twice.
    */
   stoppedSessions: Set<string>;
+  /** Stop calls waiting out `STOP_GRACE_MS`, by session: its SessionEnd or its next work drops one. */
+  heldStops: Map<string, HeldStop>;
+  /**
+   * Sessions ended and silent since, oldest first, with their end's time: a one-shot run may send one more Stop after
+   * its SessionEnd.
+   */
+  endedSessions: Map<string, number>;
   /** Controller-marked agy conversations taken as the controller's own `agy -p` runs, oldest first (NESTED_AGY_WINDOW_MS). */
   nestedAgy: Set<string>;
   /** Active sessions by id, first seen first: what the room's tab counts (M4 D7). */
@@ -169,6 +184,8 @@ export function createOfficeMachine(): OfficeMachine {
     seq: 0,
     calls: [],
     stoppedSessions: new Set(),
+    heldStops: new Map(),
+    endedSessions: new Map(),
     nestedAgy: new Set(),
     sessions: new Map(),
     codexHooked: false,
@@ -303,12 +320,49 @@ const REASON_TIER: Readonly<Record<FindMeReason, FindMeTier | null>> = {
 };
 
 /**
- * `c` comes to find the player. `key` is what the event says to make the id unique and the same on every replay.
- * `project` is the raising event's when it names one: Opus may have last worked for another session.
+ * The call by which `c` comes to find the player. `key` is what the event says to make the id unique and the same on
+ * every replay. `project` is the raising event's when it names one: Opus may have last worked for another session.
  */
-function call(m: OfficeMachine, c: CreatureRuntime, reason: FindMeReason, key: string, atMs: number, summary: string, project = c.project): void {
+function findMeCall(m: OfficeMachine, c: CreatureRuntime, reason: FindMeReason, key: string, atMs: number, summary: string, project = c.project): FindMeCall {
   const tier = REASON_TIER[reason] ?? (c.id === 'opus' ? 1 : 2);
-  m.calls.push({ id: `${reason}:${c.instanceId}:${key}`, ts: iso(atMs), model: c.id, look: lookOf(m, c), instanceId: c.instanceId, tier, reason, project, summary });
+  return { id: `${reason}:${c.instanceId}:${key}`, ts: iso(atMs), model: c.id, look: lookOf(m, c), instanceId: c.instanceId, tier, reason, project, summary };
+}
+
+/** `c` comes to find the player now (see findMeCall). */
+function call(m: OfficeMachine, c: CreatureRuntime, reason: FindMeReason, key: string, atMs: number, summary: string, project = c.project): void {
+  m.calls.push(findMeCall(m, c, reason, key, atMs, summary, project));
+}
+
+/**
+ * A Stop's call waiting out `STOP_GRACE_MS` (12/11). `wait` is the Stop when its caller was busy for another session:
+ * the caller waits for this one's reply only once the call comes, so a one-shot run never takes the seat from that work.
+ */
+interface HeldStop {
+  call: FindMeCall;
+  stopMs: number;
+  dueMs: number;
+  wait: PixelEvent | null;
+}
+
+/** Raises the held Stop calls due by `nowMs`, at their Stop's time, each caller waiting from then on. Returns whether any was raised. */
+export function releaseHeldStops(m: OfficeMachine, nowMs: number): boolean {
+  let raised = false;
+  for (const [session, held] of m.heldStops) {
+    if (held.dueMs > nowMs) continue;
+    m.heldStops.delete(session);
+    m.calls.push(held.call);
+    if (held.wait !== null) {
+      const caller = callerOf(m, held.wait);
+      if (!waitsForSameTool(caller, held.wait)) waitForReply(caller, held.wait, held.stopMs);
+    }
+    raised = true;
+  }
+  return raised;
+}
+
+/** Forgets the held Stop calls: a replay's, like its other calls, never reach the player. */
+export function dropHeldStops(m: OfficeMachine): void {
+  m.heldStops.clear();
 }
 
 /** Takes the calls raised so far. The office store hands them on once loaded, and drops the ones a replay raised. */
@@ -318,9 +372,21 @@ export function drainCalls(m: OfficeMachine): FindMeCall[] {
   return calls;
 }
 
-/** A main-agent Stop starts a session's quiet; any other main-agent event but a notification ends it. */
-function trackStoppedSession(m: OfficeMachine, e: PixelEvent): void {
+/**
+ * A main-agent Stop starts a session's quiet; any other main-agent event but a notification ends it, and with it the
+ * Stop's held call (the turn was not the last); SessionEnd drops that call too (12/11). After SessionEnd the session
+ * is ended until it does anything but stop.
+ */
+function trackStoppedSession(m: OfficeMachine, e: PixelEvent, atMs: number): void {
   if (e.subagent !== null || e.session_id === null) return;
+  // Hooks run on their own (async), so a line may land after a later one: only what came after the Stop cancels it.
+  const held = m.heldStops.get(e.session_id);
+  if (held && (e.event === 'SessionEnd' || (e.event !== 'Stop' && e.event !== 'Notification' && atMs >= held.stopMs))) m.heldStops.delete(e.session_id);
+  if (e.event === 'SessionEnd') {
+    m.endedSessions.delete(e.session_id);
+    m.endedSessions.set(e.session_id, atMs);
+    if (m.endedSessions.size > ENDED_SESSIONS_REMEMBERED) m.endedSessions.delete(m.endedSessions.keys().next().value!);
+  } else if (e.event !== 'Stop' && atMs >= (m.endedSessions.get(e.session_id) ?? Infinity)) m.endedSessions.delete(e.session_id);
   if (e.event === 'Stop') {
     m.stoppedSessions.delete(e.session_id);
     m.stoppedSessions.add(e.session_id);
@@ -445,19 +511,38 @@ function finishOwnWork(m: OfficeMachine, e: PixelEvent, atMs: number, outcome: T
  * agy's Stop says how its run ended; only a finished one brings the controller over.
  */
 function onStop(m: OfficeMachine, e: PixelEvent, atMs: number): void {
+  // A one-shot run's last word after its own SessionEnd: the session is over, nobody waits on it.
+  if (endedSilently(m, e)) return;
   const caller = callerOf(m, e);
   const outcome = e.antigravity?.outcome ?? 'done';
+  const elsewhere = busyInOtherSession(caller, e);
   reconcileJobs(m, caller.instanceId, e, atMs);
   finishOwnWork(m, e, atMs, outcome);
-  // Every session's stop counts, busy elsewhere or not: that session now waits on the player. A Stop that lists
-  // background work still running only pauses the task until that work reports back, so it brings nobody over.
+  // A Stop that lists background work still running only pauses the task until that work reports back, so it brings
+  // nobody over, and an earlier Stop of the session still held does not either.
   const wholeTaskDone = !e.background_task_ids?.length;
-  if (e.subagent !== null || !wholeTaskDone) return;
-  if (outcome === 'done') call(m, caller, 'opus_stop', `${e.session_id}:${e.ts}`, atMs, TURN_DONE, e.project ?? caller.project);
-  if (!waitsForSameTool(caller, e)) {
-    busy(caller, 'waiting_user', e, atMs, TIMEOUT_MS.awaitingReply, { task: REPLY, calledTool: false });
-    caller.activity!.toolName = null;
+  if (e.subagent !== null || !wholeTaskDone) {
+    if (e.session_id !== null) m.heldStops.delete(e.session_id);
+    return;
   }
+  const waits = !waitsForSameTool(caller, e);
+  if (outcome === 'done') {
+    const raised = findMeCall(m, caller, 'opus_stop', `${e.session_id}:${e.ts}`, atMs, TURN_DONE, e.project ?? caller.project);
+    if (e.session_id === null) m.calls.push(raised);
+    else {
+      // Every session still open STOP_GRACE_MS after its Stop waits on the player, busy elsewhere or not (12/11). One
+      // busy for another session waits from then on, so a one-shot run that ends first leaves that work alone.
+      m.heldStops.set(e.session_id, { call: raised, stopMs: atMs, dueMs: atMs + STOP_GRACE_MS, wait: waits && elsewhere ? e : null });
+      if (elsewhere) return;
+    }
+  }
+  if (waits) waitForReply(caller, e, atMs);
+}
+
+/** `c` waits for the player's reply to the turn `e` ended. */
+function waitForReply(c: CreatureRuntime, e: PixelEvent, atMs: number): void {
+  busy(c, 'waiting_user', e, atMs, TIMEOUT_MS.awaitingReply, { task: REPLY, calledTool: false });
+  c.activity!.toolName = null;
 }
 
 /** A prompt starts the caller's turn (Codex sends it; the office never asks Claude Code for it): it works from here. */
@@ -591,21 +676,26 @@ function onAgyEvent(m: OfficeMachine, e: PixelEvent, agy: PixelAgy, role: AgySea
  * of it adds it back. The controller's Stop does not: the controller seat now waits on that conversation.
  */
 function trackSession(m: OfficeMachine, e: PixelEvent, atMs: number, endsAtStop = false): void {
-  if (e.session_id === null) return;
+  if (e.session_id === null || endedSilently(m, e)) return;
   const known = m.sessions.get(e.session_id);
   if (e.event === 'SessionEnd' || (endsAtStop && e.event === 'Stop')) m.sessions.delete(e.session_id);
   else m.sessions.set(e.session_id, { lastEventMs: Math.max(atMs, known?.lastEventMs ?? atMs) });
 }
 
+/** A main-agent Stop of a session that ended and did nothing since. */
+const endedSilently = (m: OfficeMachine, e: PixelEvent) => e.event === 'Stop' && e.subagent === null && e.session_id !== null && m.endedSessions.has(e.session_id);
+
 /** Applies one events.jsonl line at its own time. Unknown event names change nothing but `seq`. */
 export function applyPixelEvent(m: OfficeMachine, e: PixelEvent): void {
   const atMs = Date.parse(e.ts);
+  // A Stop whose wait is over by this event's time comes first, whatever the tick did: this event may cancel it.
+  releaseHeldStops(m, atMs);
   // Codex's events are shaped like Claude Code's: its main agent works at the controller's seat, Opus's.
   if (e.codex !== null) m.codexHooked = true;
   const seat = e.antigravity && agySeat(m, e, e.antigravity, atMs);
   if (e.antigravity && seat) onAgyEvent(m, e, e.antigravity, seat, atMs);
   else if (Object.hasOwn(HANDLERS, e.event) && !isLateForStoppedSubagent(m, e)) HANDLERS[e.event](m, e, atMs);
-  trackStoppedSession(m, e);
+  trackStoppedSession(m, e, atMs);
   // The agy that Claude started belongs to Claude's session, which already lists its project.
   if (seat !== 'claude') trackSession(m, e, atMs, seat === 'own');
   m.seq++;
@@ -628,6 +718,8 @@ export function releaseStaleWait(m: OfficeMachine): boolean {
 
 /** Ends every job and busy state whose deadline has passed. Returns whether anything changed. */
 export function tickTimeouts(m: OfficeMachine, nowMs: number): boolean {
+  // A call is no change to what the office shows: the store hands calls on by themselves.
+  releaseHeldStops(m, nowMs);
   let changed = false;
   for (const job of [...m.backgroundJobs.values()]) {
     if (job.deadlineMs <= nowMs) changed = completeBackgroundJob(m, job.taskId, 'timed_out', job.deadlineMs) || changed;

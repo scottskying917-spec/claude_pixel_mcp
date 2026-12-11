@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { findWindowsTerminal, switchTerminalCommand } from '../src/shared/launcher.ts';
 import { linkExists, terminalPrograms } from '../src/shared/system-exe.ts';
-import { DEMO_AGY, DEMO_CLAUDE, DEMO_SNIPPETS, seedDemoConversations } from '../fixtures/conversation-fixtures.ts';
+import { DEMO_AGY, DEMO_CLAUDE, DEMO_ROWS, seedDemoConversations } from '../fixtures/conversation-fixtures.ts';
+import { firstRoomTab } from '../fixtures/terminal-tab.ts';
 import type { ClaudeLaunch, ControllerId, CreatureDump, ModelId, SwitchLaunchChoice } from '../src/shared/types.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -50,7 +51,8 @@ const savedController = () => (JSON.parse(readFileSync(controllerFile(), 'utf8')
 const terminal = () => JSON.parse(readFileSync(record, 'utf8')) as { plan: { file: string; args: string[]; cwd: string }; cwd: string };
 /** What the real terminal would run, in `at`: the project, or where a resumed Claude Code conversation started. */
 const realPlan = (controller: ControllerId, launch?: SwitchLaunchChoice, at = project, claude: ClaudeLaunch | null = null) => ({
-  ...switchTerminalCommand({ system: terminalPrograms(), projectDir: at, wtPath: findWindowsTerminal(process.env, linkExists), controller, launch, claude }),
+  // The tab is the project's, even when a resumed conversation runs where it started (12/10 分頁).
+  ...switchTerminalCommand({ system: terminalPrograms(), projectDir: at, wtPath: findWindowsTerminal(process.env, linkExists), controller, launch, claude, tab: firstRoomTab(project) }),
   cwd: at,
 });
 
@@ -171,11 +173,11 @@ test('M2.5 (12/8 v2) the conversation IPC: this project own conversations by wha
   await test.step('newest first, each row what the user last said; never a /plan run, another project or one without its file', async () => {
     const claude = await rows('claude');
     expect(claude.map((r) => r.key)).toEqual([`resume:${DEMO_CLAUDE.current}`, 'new', `resume:${DEMO_CLAUDE.older}`, 'resume-picker']);
-    expect(claude[0].label).toMatch(new RegExp(`^${DEMO_SNIPPETS[DEMO_CLAUDE.current]}（\\d\\d/\\d\\d \\d\\d:\\d\\d · 進行中）$`));
-    expect(claude[2].label).toMatch(new RegExp(`^${DEMO_SNIPPETS[DEMO_CLAUDE.older]}（\\d\\d/\\d\\d \\d\\d:\\d\\d）$`));
+    expect(claude[0].label).toMatch(new RegExp(`^${DEMO_ROWS[DEMO_CLAUDE.current]}（\\d\\d/\\d\\d \\d\\d:\\d\\d · 進行中）$`));
+    expect(claude[2].label).toMatch(new RegExp(`^${DEMO_ROWS[DEMO_CLAUDE.older]}（\\d\\d/\\d\\d \\d\\d:\\d\\d）$`));
     const agy = await rows(AGY_OPUS);
     expect(agy.map((r) => r.key)).toEqual([`resume:${DEMO_AGY.recent}`, 'new', `resume:${DEMO_AGY.handoff}`, `resume:${DEMO_AGY.subfolder}`]);
-    expect(agy.map((r) => r.label.replace(/（[^（]*）$/, ''))).toEqual([DEMO_SNIPPETS[DEMO_AGY.recent], '開新對話', '接手未完成的工作', DEMO_SNIPPETS[DEMO_AGY.subfolder]]);
+    expect(agy.map((r) => r.label.replace(/（[^（]*）$/, ''))).toEqual([DEMO_ROWS[DEMO_AGY.recent], '開新對話', '接手未完成的工作', DEMO_ROWS[DEMO_AGY.subfolder]]);
     expect(agy[0].label).toContain(' · 進行中）');
     await expect(listConversations('agy:claude-opus;calc')).rejects.toThrow(/not a model in the menu/);
   });

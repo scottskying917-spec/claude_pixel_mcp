@@ -194,7 +194,8 @@ test('M15 another room calls: the banner names the project, its tab shows 「!�
     await expect(page.locator('#find-me-banner')).toHaveText(/^beta：Koru 找你→ 點這裡切過去$/);
     await expect(tab('beta').locator('.mark')).toHaveText('!');
     // A Tier 1 call: the sound, and the toast where one may show (titled `Pixel Office: beta`; unit-tested, never in isolated runs).
-    expect((await state()).notifications).toMatchObject({ tier1: 1, toast: 1, sound: 1 });
+    // The sound counts once it really plays, after an IPC round and the file's load: a busy machine takes a moment.
+    await expect.poll(async () => (await state()).notifications).toMatchObject({ tier1: 1, toast: 1, sound: 1 });
     expect((await state()).creatures.find((c) => c.id === 'opus')!.visit).toBe('seated');
     expect((await state()).rooms.find((r) => r.name === 'beta')).toMatchObject({ findMe: 1, attention: true });
     expect((await page.evaluate(() => window.pixelApi.listFindMe())).map((e) => [e.reason, e.project])).toEqual([['opus_stop', 'beta']]);
@@ -288,6 +289,16 @@ test('M15 two folders of one name are two rooms: each tab adds the folder it is 
   expect((await state()).rooms.map((r) => r.name)).toEqual(['alpha（data）', 'alpha（other）']);
   expect(await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getTitle())).toBe('Pixel Office: alpha（other）');
   await expect.poll(() => launched().at(-1)?.cwd).toBe(twin);
+  // Its terminal's tab keeps the room's name, in the room's colour, which its tab here shows too (12/10 分頁).
+  const rooms = (await state()).rooms;
+  const colors = rooms.map((r) => r.color);
+  expect(new Set(colors).size).toBe(2);
+  const args = launched().at(-1)!.plan.args;
+  const title = args.indexOf('--title');
+  expect(args.slice(title, title + 5)).toEqual(['--title', 'alpha（other）', '--suppressApplicationTitle', '--tabColor', colors[1]]);
+  const swatches = await page.locator('#room-tabs .tab .swatch').evaluateAll((els) => els.map((el) => getComputedStyle(el).backgroundColor));
+  const rgb = (hex: string) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
+  expect(swatches).toEqual(colors.map((c) => rgb(c!)));
 
   // Work in each folder goes to its own room; the same folder spelled in upper case is the same room.
   hook(preToolUse('Edit', { file_path: 'a.ts' }, 't-twin'), 's-twin', twin.toUpperCase());
@@ -302,4 +313,79 @@ test('M15 two folders of one name are two rooms: each tab adds the folder it is 
   app = undefined;
   await open([]);
   expect((await state()).rooms.map((r) => r.name)).toEqual(['alpha（data）', 'alpha（other）']);
+});
+
+test('M15 back in a room, everyone is where they were: switching fast leaves each room its own places (12/11 第 5 點)', async () => {
+  // Idle creatures doze or head for the pantry 1.5 s after the window is ready, and stay there until new work.
+  env.PIXEL_OFFICE_IDLE_MS = '1500';
+  env.PIXEL_OFFICE_IDLE_SEED = '1';
+  await open();
+  // Beta's Koru works; alpha has no work at all.
+  hook(preToolUse('Edit', { file_path: 'b.ts', old_string: 'a', new_string: 'b' }, 'toolu_m15_places'), 's-beta', beta);
+  await expect.poll(async () => (await state()).rooms.map((r) => r.name)).toEqual(['alpha', 'beta']);
+  /** Each fixed creature's tile and what it does with nothing to do, in desk order. */
+  const places = async () => (await state()).creatures.filter((c) => c.subagent === null).map((c) => `${c.id} ${c.tile.x},${c.tile.y} ${c.idle}`);
+  const settled = async () => (await state()).creatures.every((c) => c.idle === 'dozing' || c.idle === 'at_pantry');
+  await expect.poll(settled, { timeout: 20_000 }).toBe(true);
+  const inAlpha = await places();
+  expect(inAlpha.some((p) => p.endsWith('at_pantry'))).toBe(true);
+  await shot('places-01-alpha');
+
+  await page.keyboard.press('2');
+  await expect.poll(async () => (await state()).currentRoom).toBe('beta');
+  // A room shown for the first time: everyone at their seat.
+  expect((await places()).every((p) => p.endsWith(' none'))).toBe(true);
+  await page.keyboard.press('1');
+  await expect.poll(async () => (await state()).currentRoom).toBe('alpha');
+  expect(await places()).toEqual(inAlpha);
+  await shot('places-02-alpha-again');
+
+  // Beta settles too (its Koru keeps working at its desk), then both keep their own through a fast run of switches.
+  await page.keyboard.press('2');
+  await expect.poll(async () => (await state()).currentRoom).toBe('beta');
+  await expect.poll(async () => (await state()).creatures.filter((c) => c.id !== 'opus').every((c) => c.idle === 'dozing' || c.idle === 'at_pantry'), { timeout: 20_000 }).toBe(true);
+  const inBeta = await places();
+  expect(inBeta).not.toEqual(inAlpha);
+  await shot('places-03-beta');
+  for (const key of ['1', '2', '1', '2', '1']) {
+    await page.keyboard.press(key);
+    await page.waitForTimeout(120);
+  }
+  await expect.poll(async () => (await state()).currentRoom).toBe('alpha');
+  expect(await places()).toEqual(inAlpha);
+  await shot('places-04-alpha-after-fast');
+  await page.keyboard.press('2');
+  await expect.poll(async () => (await state()).currentRoom).toBe('beta');
+  expect(await places()).toEqual(inBeta);
+  await shot('places-05-beta-after-fast');
+});
+
+test('M15 back in a room, a visitor whose creature took new work while the player was away heads back at once (12/11 第 5 點 審查)', async () => {
+  await open();
+  hook(preToolUse('Edit', { file_path: 'a.ts' }, 'toolu_m15_back_1'), 's-alpha', alpha);
+  hook(preToolUse('Edit', { file_path: 'b.ts' }, 'toolu_m15_back_2'), 's-beta', beta);
+  await expect.poll(async () => (await state()).rooms.map((r) => r.name)).toEqual(['alpha', 'beta']);
+  const koru = async () => (await state()).creatures.find((c) => c.id === 'opus')!;
+  // Alpha's Koru finishes: once the Stop's wait is over it walks over to the player.
+  hook(stop([], 's-alpha'), 's-alpha', alpha);
+  await expect.poll(async () => (await koru()).visit, { timeout: 10_000 }).toBe('going');
+  await page.keyboard.press('2');
+  await expect.poll(current).toBe('beta');
+  // The player answers in alpha's terminal meanwhile: new work.
+  hook(preToolUse('Edit', { file_path: 'c.ts' }, 'toolu_m15_back_3'), 's-alpha', alpha);
+  await expect.poll(async () => (await state()).rooms.find((r) => r.name === 'alpha')?.busy).toBe(1);
+  // Long enough that the room's snapshot already has the new work when the player goes back: the visitor's creature
+  // is working from the first frame there, so only what the scene saw before leaving tells it the work is new.
+  await page.waitForTimeout(3_000);
+  await page.keyboard.press('1');
+  await expect.poll(current).toBe('alpha');
+  await expect.poll(async () => (await koru()).visit, { timeout: 1_500 }).toMatch(/^(returning|seated)$/);
+  // It never stops to talk on the way.
+  for (let i = 0; i < 10; i++) {
+    expect((await koru()).visit).not.toBe('talking');
+    await page.waitForTimeout(200);
+  }
+  await expect.poll(async () => (await koru()).visit, { timeout: 10_000 }).toBe('seated');
+  expect((await koru()).state).toBe('working');
+  await shot('places-06-koru-back-to-work');
 });

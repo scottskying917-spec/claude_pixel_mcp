@@ -74,6 +74,10 @@ export interface SeedClaude {
   modified: Date;
   /** A tool result this big after the last prompt, to push it far from the end. */
   tailNoiseBytes?: number;
+  /** The title Claude Code generates (`ai-title`), written after every prompt as Claude Code does. */
+  aiTitle?: string;
+  /** The name given with `/rename` (`custom-title`), written after every prompt as Claude Code does. */
+  customTitle?: string;
 }
 
 /** One `.jsonl` record per conversation under `projectsDir/<key of startDir>/`, with the noise a real one carries. */
@@ -93,6 +97,8 @@ export function seedClaudeConversations(projectsDir: string, conversations: read
         { type: 'user', message: { role: 'user', content: '<command-name>/demo</command-name>' }, cwd, sessionId },
       );
       if (c.lastPromptLines !== false) lines.push({ type: 'last-prompt', lastPrompt: prompt.replace(/\s*\n\s*/g, ' '), sessionId });
+      if (c.customTitle !== undefined) lines.push({ type: 'custom-title', customTitle: c.customTitle, sessionId }, { type: 'agent-name', agentName: c.customTitle, sessionId });
+      if (c.aiTitle !== undefined) lines.push({ type: 'ai-title', aiTitle: c.aiTitle, sessionId });
     });
     if (c.tailNoiseBytes) {
       lines.push({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_big', content: '資'.repeat(Math.ceil(c.tailNoiseBytes / 3)) }] }, cwd: c.lastCwd ?? c.startDir, sessionId });
@@ -130,7 +136,7 @@ export const DEMO_CLAUDE = {
   otherProject: claudeId(3),
 } as const;
 
-/** What each offered conversation's row starts with, by id. */
+/** What the user last said in each offered conversation, by id. */
 export const DEMO_SNIPPETS: Readonly<Record<string, string>> = {
   [DEMO_AGY.recent]: '測試失敗的那三個先修好再跑一次',
   [DEMO_AGY.handoff]: '接手未完成的工作',
@@ -138,6 +144,12 @@ export const DEMO_SNIPPETS: Readonly<Record<string, string>> = {
   [DEMO_CLAUDE.current]: '切換時要顯示現在的對話紀錄',
   [DEMO_CLAUDE.older]: '先把 README 的狀態更新',
 };
+
+/** The title Claude Code generated for the conversation in use (12/10 對話標題); `older` predates titles. */
+export const DEMO_CLAUDE_TITLE = '切換選單顯示對話標題';
+
+/** What each offered conversation's row starts with, by id: its title when it has one, else what the user last said. */
+export const DEMO_ROWS: Readonly<Record<string, string>> = { ...DEMO_SNIPPETS, [DEMO_CLAUDE.current]: DEMO_CLAUDE_TITLE };
 
 /**
  * The standard set in an isolated data dir: agy's in `agy/`, Claude Code's in `claude-projects/`. `startDir` is the
@@ -162,7 +174,7 @@ export function seedDemoConversations({ dataDir, projectDir, startDir, otherDir,
     { id: DEMO_AGY.orphan, workspace: projectDir, modified: ago(4), messages: null },
   ]);
   seedClaudeConversations(join(dataDir, 'claude-projects'), [
-    { id: DEMO_CLAUDE.current, startDir, lastCwd: projectDir, prompts: ['先看圖片再決定 [Image #1]', DEMO_SNIPPETS[DEMO_CLAUDE.current]], modified: ago(1) },
+    { id: DEMO_CLAUDE.current, startDir, lastCwd: projectDir, prompts: ['先看圖片再決定 [Image #1]', DEMO_SNIPPETS[DEMO_CLAUDE.current]], aiTitle: DEMO_CLAUDE_TITLE, modified: ago(1) },
     { id: DEMO_CLAUDE.older, startDir: projectDir, prompts: [DEMO_SNIPPETS[DEMO_CLAUDE.older]], lastPromptLines: false, modified: ago(180) },
     { id: DEMO_CLAUDE.otherProject, startDir: otherDir, prompts: ['別的專案'], modified: ago(30) },
   ]);

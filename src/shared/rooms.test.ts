@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { DEMO_HOME, preToolUse, sessionEnd, stop } from '../../fixtures/hook-payloads.ts';
 import { hookPayloadToPixelEvent } from './model-detector.ts';
-import { MAX_PINNED_ROOMS, PENDING_CALLS_KEPT, ROOM_GRACE_MS, addRoom, applyRoomEvent, buildRoomsSnapshot, createRooms, officeSeq, switchRoom, takeCalls, tidyRooms, unpinRoom, type Rooms } from './rooms.ts';
+import { releaseHeldStops } from './state-machine.ts';
+import { MAX_PINNED_ROOMS, PENDING_CALLS_KEPT, ROOM_COLORS, ROOM_GRACE_MS, addRoom, applyRoomEvent, buildRoomsSnapshot, createRooms, officeSeq, roomColor, switchRoom, takeCalls, tidyRooms, unpinRoom, type Rooms } from './rooms.ts';
 
 const T0 = Date.parse('2026-12-10T01:00:00Z');
 const SEC = 1_000;
@@ -25,7 +26,10 @@ function office(start: string | null, pinned: string[] = []) {
 /** `payload` from session `session` working in project `folder` (no folder: none named), at `offsetMs`. */
 function feed(rooms: Rooms, offsetMs: number, folder: string | null, payload: Record<string, unknown>, session = `s-${folder}`) {
   const e = hookPayloadToPixelEvent({ ...payload, session_id: session, cwd: folder === null ? undefined : dirOf(folder) }, new Date(T0 + offsetMs), DEMO_HOME)!;
-  return applyRoomEvent(rooms, e);
+  const room = applyRoomEvent(rooms, e);
+  // Each Stop's call as if its wait were over (STOP_GRACE_MS, tested in state-machine.test): these tests are about rooms.
+  for (const r of rooms.list) releaseHeldStops(r.machine, Number.POSITIVE_INFINITY);
+  return room;
 }
 const edit = (id: string) => preToolUse('Edit', { file_path: 'a.ts' }, id);
 const tabs = (rooms: Rooms) => buildRoomsSnapshot(rooms, T0).rooms.map((r) => `${r.name}${r.current ? '*' : ''}${r.pinned ? '📌' : ''}`);
@@ -325,7 +329,59 @@ describe('buildRoomsSnapshot', () => {
     feed(rooms, 0, 'beta', edit('t1'));
     const shown = buildRoomsSnapshot(rooms, T0 + SEC);
     expect(shown.creatures.every((c) => c.project !== 'beta')).toBe(true);
-    expect(shown.rooms[1]).toEqual({ id: idOf(rooms, 'beta'), name: 'beta', current: false, pinned: false, sessions: 1, busy: 1, findMe: 0, attention: false });
+    expect(shown.rooms[1]).toEqual({ id: idOf(rooms, 'beta'), name: 'beta', color: rooms.list[1].color, current: false, pinned: false, sessions: 1, busy: 1, findMe: 0, attention: false });
+    expect(ROOM_COLORS).toContain(shown.rooms[1].color);
     expect(JSON.stringify(shown)).not.toContain('projects\\\\');
+  });
+});
+
+describe('room colours (12/10 分頁顏色)', () => {
+  it('gives a folder the same colour every time, one of the palette, whatever case its path is spelled in', () => {
+    expect(ROOM_COLORS).toHaveLength(10);
+    expect(new Set(ROOM_COLORS).size).toBe(10);
+    expect(ROOM_COLORS.every((c) => /^#[0-9a-f]{6}$/.test(c))).toBe(true);
+    const key = 'c:\\work\\alpha';
+    expect(roomColor(key)).toBe(roomColor(key));
+    expect(ROOM_COLORS).toContain(roomColor(key));
+    // Spread over the palette, not piled on a few.
+    expect(new Set(Array.from({ length: 200 }, (_, i) => roomColor(`c:\\work\\p${i}`))).size).toBe(10);
+    const once = createRooms({ ...OPTIONS, start: at('alpha'), pinned: [] });
+    const again = createRooms({ ...OPTIONS, start: { name: 'ALPHA', dir: dirOf('ALPHA') }, pinned: [] });
+    expect(again.current.color).toBe(once.current.color);
+    expect(once.current.color).toBe(roomColor(once.current.key!));
+  });
+
+  it("never gives two rooms one colour while the palette lasts, the same ones from run to run, and frees a closed room's", () => {
+    const names = Array.from({ length: 10 }, (_, i) => `p${i}`);
+    const open = () => {
+      const { rooms } = office(names[0], names.slice(1, MAX_PINNED_ROOMS));
+      names.slice(MAX_PINNED_ROOMS).forEach((name, i) => feed(rooms, i, name, edit(`t${i}`)));
+      return rooms;
+    };
+    const rooms = open();
+    const colors = rooms.list.map((r) => r.color);
+    expect(colors).toHaveLength(10);
+    expect(new Set(colors).size).toBe(10);
+    expect(open().list.map((r) => r.color)).toEqual(colors);
+    // A quiet pinned room closes once unpinned: the one room added next, with every other colour taken, gets its colour.
+    const closed = rooms.list[1];
+    expect(unpinRoom(rooms, closed.id)).toBe(true);
+    expect(rooms.list).not.toContain(closed);
+    expect(addRoom(rooms, 'p10', dirOf('p10')).room.color).toBe(closed.color);
+  });
+
+  it('colours a room once it has a project: the room with no project has none until one shows up', () => {
+    const { rooms } = office(null);
+    expect(rooms.current.color).toBeNull();
+    expect(buildRoomsSnapshot(rooms, T0).rooms[0].color).toBeNull();
+    feed(rooms, 0, 'alpha', edit('t1'));
+    expect(rooms.current.color).toBe(roomColor(rooms.current.key!));
+  });
+
+  it('a room added with 「＋」 takes a colour no other room has', () => {
+    const { rooms } = office('alpha');
+    const { room } = addRoom(rooms, 'beta', dirOf('beta'));
+    expect(room.color).not.toBe(rooms.list[0].color);
+    expect(ROOM_COLORS).toContain(room.color);
   });
 });

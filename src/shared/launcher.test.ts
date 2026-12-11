@@ -4,7 +4,7 @@ import { join, win32 } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ClaudeLaunch, CodexLaunch, ControllerId, SwitchLaunchChoice } from './types.ts';
 import type { AccountAction, AccountId } from './accounts.ts';
-import { accountLaunchPlan, findWindowsTerminal, launchTarget, loadLauncher, saveLauncher, switchLaunchPlan, switchTerminalCommand } from './launcher.ts';
+import { accountLaunchPlan, findWindowsTerminal, launchTarget, loadLauncher, saveLauncher, switchLaunchPlan, switchTerminalCommand, terminalTab } from './launcher.ts';
 import { MAX_PINNED_ROOMS } from './rooms.ts';
 import { HANDOFF_PROMPT } from './model-switch.ts';
 import { terminalPrograms } from './system-exe.ts';
@@ -143,6 +143,35 @@ describe('switchTerminalCommand', () => {
       file: WT,
       args: ['-w', 'new', '-d', projectDir, '--title', 'agy claude-opus-5-5-high', ...agyShell('claude-opus-5-5-high', '\\;')],
     });
+  });
+
+  it("keeps a project's tab on its name in its room's colour, whatever the program sets; start keeps the program's name (12/10 分頁)", () => {
+    const tab = terminalTab('my project; demo', '#2fb5a3')!;
+    const inWt = switchTerminalCommand({ system: SYSTEM, projectDir, wtPath: WT, controller: 'claude', tab });
+    expect(inWt.args.slice(0, 9)).toEqual(['-w', 'new', '-d', projectDir, '--title', 'my project\\; demo', '--suppressApplicationTitle', '--tabColor', '#2fb5a3']);
+    expect(inWt.args.slice(9)).toEqual(switchTerminalCommand({ system: SYSTEM, projectDir, wtPath: WT, controller: 'claude' }).args.slice(6));
+    const agy = switchTerminalCommand({ system: SYSTEM, projectDir, wtPath: WT, controller: 'agy:claude-opus-5-5-high', tab });
+    expect(agy.args.slice(4, 9)).toEqual(['--title', 'my project\\; demo', '--suppressApplicationTitle', '--tabColor', '#2fb5a3']);
+    const noWt = switchTerminalCommand({ system: SYSTEM, projectDir, wtPath: null, controller: 'claude', tab });
+    expect(noWt.args.slice(0, 4)).toEqual(['/d', '/c', 'start', 'Claude Code']);
+  });
+
+  it('takes no tab that terminalTab would not make, whoever calls it', () => {
+    for (const tab of [{ title: '--help', color: '#2fb5a3' }, { title: 'a\nb', color: '#2fb5a3' }, { title: '', color: '#2fb5a3' }, { title: 'alpha', color: 'red' }, { title: 'alpha', color: '#2fb5a3;x' }]) {
+      expect(() => switchTerminalCommand({ system: SYSTEM, projectDir, wtPath: WT, controller: 'claude', tab })).toThrow(/invalid tab/);
+    }
+  });
+
+  it('a tab shows only what can be shown: no control character, no leading dash wt would take for an option', () => {
+    expect(terminalTab('alpha（work）', '#e05d5d')).toEqual({ title: 'alpha（work）', color: '#e05d5d' });
+    expect(terminalTab('--evil\tname\n', '#e05d5d')).toEqual({ title: 'evil name', color: '#e05d5d' });
+    expect(terminalTab('x'.repeat(80), '#e05d5d')!.title).toHaveLength(60);
+    // Cut by character, never between the halves of an emoji.
+    expect(terminalTab('x'.repeat(59) + '😀😀', '#e05d5d')!.title).toBe('x'.repeat(59) + '😀');
+    expect(terminalTab('  -  ', '#e05d5d')).toBeNull();
+    expect(terminalTab(null, '#e05d5d')).toBeNull();
+    expect(terminalTab('alpha', 'red')).toBeNull();
+    expect(terminalTab('alpha', '#e05d5d; x')).toBeNull();
   });
 
   it('escapes `;` for wt in the folder and in the command that marks the controller', () => {

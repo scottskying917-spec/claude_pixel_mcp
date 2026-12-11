@@ -581,7 +581,8 @@ export async function multiProject(s: Session): Promise<void> {
   check(s, "Grok turns red in beta's room, whose own STATE.md says Grok is out, and stays normal in alpha's", creatureOf(alphaGrok, 'grok').quotaColor !== 'red', creatureOf(alphaGrok, 'grok').quotaColor);
 
   await hook('beta Stop', from(stop([], 's-beta'), 's-beta', beta));
-  const banner = await until(s, () => s.page.evaluate(() => document.getElementById('find-me-banner')!.innerText), (t) => t.includes('beta：'), 5_000);
+  // The call waits STOP_GRACE_MS (3 s, 12/11) for the session to show it is still open, then the next tick hands it on.
+  const banner = await until(s, () => s.page.evaluate(() => document.getElementById('find-me-banner')!.innerText), (t) => t.includes('beta：'), 10_000);
   const called = await readState(s);
   check(
     s,

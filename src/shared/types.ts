@@ -226,7 +226,7 @@ export type TerminalLaunch = SwitchLaunchChoice | { kind: 'interactive' };
 
 /**
  * One conversation the second step may offer (12/8 v2), read from agy's or Claude Code's own files on this computer.
- * Only the cleaned snippet leaves the main process; the files are never copied or kept.
+ * Only the cleaned snippet and title leave the main process; the files are never copied or kept.
  */
 export interface ConversationEntry {
   /** A lowercase UUID (`isValidConversationId`). */
@@ -236,6 +236,11 @@ export interface ConversationEntry {
   active: boolean;
   /** The user's last message in it, cleaned for display (`conversationSnippet`). */
   snippet: string;
+  /**
+   * Claude Code only: its name as Claude Code shows it (the one given with `/rename`, else the one it generated),
+   * cleaned like the snippet; the row shows it in place of the snippet (12/10 對話標題). Null for agy or when it has none.
+   */
+  title: string | null;
   /** Claude Code only: the folder it started in, where `claude --resume` must run. Null for agy or when unknown. */
   launchCwd: string | null;
 }
@@ -394,6 +399,11 @@ export interface RoomSnapshot {
    * the room of an office opened with no project, until a project's work shows up.
    */
   name: string | null;
+  /**
+   * Its tab's colour, `#rrggbb` from the room palette, which the terminals the office opens for it share (12/10 分頁顏色):
+   * no two rooms have one while the palette lasts. Null with `name`.
+   */
+  color: string | null;
   current: boolean;
   /** Kept as a tab while idle: the project the office opened for, and those added with 「＋」 (`launcher.json`). */
   pinned: boolean;

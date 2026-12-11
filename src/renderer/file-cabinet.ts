@@ -1,6 +1,7 @@
 /**
  * The file cabinet window (M3 D8, D9): which keys open and drive it, its states, and its text. Like the model switch
- * menu it never takes focus or the mouse, so the scene's single keydown handler feeds it every key while it is open.
+ * menu it never takes focus, so the scene's single keydown handler feeds it every key while it is open, and a click
+ * inside it does nothing.
  * Files show as plain text: the view sets every line with `textContent`, and nothing is rendered as Markdown.
  * Its last tab is the manual (12/9 第 5 點): fixed text from `manual.ts`, read without asking main.
  */

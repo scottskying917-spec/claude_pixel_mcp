@@ -10,7 +10,7 @@
  * player; a quiet one closes ROOM_GRACE_MS after its last event, so one Stop never makes a tab blink away.
  */
 import type { PixelEvent } from './formats.ts';
-import { applyPixelEvent, buildOfficeSnapshot, createOfficeMachine, drainCalls, type OfficeMachine } from './state-machine.ts';
+import { applyPixelEvent, buildOfficeSnapshot, createOfficeMachine, drainCalls, dropHeldStops, type OfficeMachine } from './state-machine.ts';
 import type { OfficeSnapshot, RoomCall, RoomSnapshot } from './types.ts';
 
 /** Rooms kept as tabs while idle, at most (`launcher.json`). */
@@ -28,6 +28,8 @@ export interface Room {
   key: string | null;
   /** The name of the folder the project folder is in: shown beside `name` while another room has that name too. */
   parent: string | null;
+  /** Its tab's colour, which its terminals' tabs share (12/10 分頁顏色): one of ROOM_COLORS; null with `name`. */
+  color: string | null;
   machine: OfficeMachine;
   pinned: boolean;
   /** Its folder when the office may use it: the one pinned, else an event's cwd that is this folder. Never leaves main. */
@@ -79,12 +81,40 @@ interface Project {
 
 type RoomMaker = Pick<Rooms, 'prepare' | 'nextId' | 'keyOf' | 'parentName'>;
 
-/** The project's fields of a room: its name, key and parent folder's name, all null for no project. */
-const projectFields = (rooms: RoomMaker, project: Project | null) =>
-  project === null ? { name: null, key: null, parent: null } : { name: project.name, key: rooms.keyOf(project.path), parent: rooms.parentName(project.path) };
+/**
+ * The tabs' colours (12/10 分頁顏色): a room's on its tab in the office and on the tab of each terminal the office
+ * opens for it, so a project is told apart at a glance. Mid tones: readable on the office's dark tabs, and Windows
+ * Terminal picks its tab text to suit.
+ */
+export const ROOM_COLORS: readonly string[] = ['#e05d5d', '#e8913a', '#d4b83c', '#6cbf4f', '#2fb5a3', '#3f9fdc', '#6f7fe0', '#a368d8', '#d65fa8', '#8f9a3e'];
 
-function newRoom(rooms: RoomMaker, project: Project | null, pinned: boolean): Room {
-  const room: Room = { id: rooms.nextId++, ...projectFields(rooms, project), machine: createOfficeMachine(), pinned, dir: project?.dir ?? null, pending: [], seen: new Set(), lastEventMs: 0 };
+/** The colour a project folder starts from: its key hashed (FNV-1a), so a folder keeps it from one run to the next. */
+export function roomColor(key: string): string {
+  let hash = 0x811c9dc5;
+  for (const ch of key) hash = Math.imul(hash ^ ch.codePointAt(0)!, 0x01000193) >>> 0;
+  return ROOM_COLORS[hash % ROOM_COLORS.length];
+}
+
+/** `key`'s colour, or the next one round the palette that no room of `others` has, while one is free. */
+function colorFor(key: string, others: readonly Room[]): string {
+  const taken = new Set(others.map((r) => r.color));
+  const start = ROOM_COLORS.indexOf(roomColor(key));
+  for (let i = 0; i < ROOM_COLORS.length; i++) {
+    const color = ROOM_COLORS[(start + i) % ROOM_COLORS.length];
+    if (!taken.has(color)) return color;
+  }
+  return roomColor(key);
+}
+
+/** The project's fields of a room: its name, key, parent folder's name and colour beside `others`, all null for no project. */
+function projectFields(rooms: RoomMaker, project: Project | null, others: readonly Room[]) {
+  if (project === null) return { name: null, key: null, parent: null, color: null };
+  const key = rooms.keyOf(project.path);
+  return { name: project.name, key, parent: rooms.parentName(project.path), color: colorFor(key, others) };
+}
+
+function newRoom(rooms: RoomMaker, project: Project | null, pinned: boolean, others: readonly Room[]): Room {
+  const room: Room = { id: rooms.nextId++, ...projectFields(rooms, project, others), machine: createOfficeMachine(), pinned, dir: project?.dir ?? null, pending: [], seen: new Set(), lastEventMs: 0 };
   rooms.prepare(room.machine, room);
   return room;
 }
@@ -112,8 +142,10 @@ export function createRooms({ start, pinned, ...options }: RoomsOptions & { star
     if (!all.some((q) => options.keyOf(q.path) === options.keyOf(dir))) all.push({ name, path: dir, dir });
   }
   const left = new Set(all.filter((p) => options.keyOf(p.path) !== startKey).slice(0, Math.max(0, all.length - MAX_PINNED_ROOMS)));
-  const list = all.filter((p) => !left.has(p)).map((p) => newRoom(ids, p, true));
-  const current = list.find((r) => r.key === startKey) ?? list[0] ?? newRoom(ids, null, false);
+  // One by one, in tab order: each room's colour is told from those before it.
+  const list: Room[] = [];
+  for (const p of all.filter((q) => !left.has(q))) list.push(newRoom(ids, p, true, list));
+  const current = list.find((r) => r.key === startKey) ?? list[0] ?? newRoom(ids, null, false, list);
   if (list.length === 0) list.push(current);
   return { ...options, list, current, sessions: new Map(), nextId: ids.nextId, closedSeq: 0, changes: 0 };
 }
@@ -132,10 +164,10 @@ function roomOf(rooms: Rooms, e: PixelEvent): Room {
   rooms.changes++;
   const project = { name: e.project, path: e.cwd, dir: null };
   if (rooms.current.key === null) {
-    Object.assign(rooms.current, projectFields(rooms, project));
+    Object.assign(rooms.current, projectFields(rooms, project, rooms.list.filter((r) => r !== rooms.current)));
     return rooms.current;
   }
-  const room = newRoom(rooms, project, false);
+  const room = newRoom(rooms, project, false, rooms.list);
   rooms.list.push(room);
   return room;
 }
@@ -159,11 +191,13 @@ export function applyRoomEvent(rooms: Rooms, e: PixelEvent): Room {
 /**
  * Takes every room's new calls, each naming its room. The current room's go to the player now; another room's are
  * kept for the player's visit too, except Opus running out, which only the current room tells (it is the account's).
- * `live` false (the startup replay) drops them all.
+ * `live` false (the startup replay) drops them all, with the Stops still held.
  */
 export function takeCalls(rooms: Rooms, live: boolean): RoomCall[] {
   const out: RoomCall[] = [];
   for (const room of rooms.list) {
+    // A replay's Stop still held (12/11) is the replay's too.
+    if (!live) dropHeldStops(room.machine);
     const calls = drainCalls(room.machine).map((c) => ({ ...c, project: roomLabel(rooms, room), room: room.id }));
     if (!live || calls.length === 0) continue;
     if (room === rooms.current) {
@@ -245,7 +279,7 @@ export function switchRoom(rooms: Rooms, id: number): RoomCall[] | null {
 export function addRoom(rooms: Rooms, name: string, dir: string): { room: Room; created: boolean } {
   const known = byKey(rooms, rooms.keyOf(dir));
   if (known?.pinned) return { room: known, created: false };
-  const room = known ?? newRoom(rooms, { name, path: dir, dir }, true);
+  const room = known ?? newRoom(rooms, { name, path: dir, dir }, true, rooms.list);
   if (known) Object.assign(known, { pinned: true, dir });
   else rooms.list.push(room);
   limitPins(rooms, room);
@@ -288,6 +322,7 @@ function roomSnapshot(rooms: Rooms, room: Room): RoomSnapshot {
   return {
     id: room.id,
     name: roomLabel(rooms, room),
+    color: room.color,
     current: room === rooms.current,
     pinned: room.pinned,
     sessions: room.machine.sessions.size,

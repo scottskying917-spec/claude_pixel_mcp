@@ -224,7 +224,7 @@ export async function workflowBoard(s: Session): Promise<void> {
 /**
 /**
  * 12/9 第 4 點: the control panel opens 模型帳號; Codex logs in through a confirmed terminal and the window follows the
- * fake's answer; 新增模型 in the menu opens it too; Codex then takes over from the menu at High, wearing its look.
+ * fake's answer; 串接模型 in the menu opens it too; Codex then takes over from the menu at High, wearing its look.
  */
 export async function accountsJourney(s: Session): Promise<void> {
   const { click, press, waitState, shot } = stepsFor(s);
@@ -292,7 +292,7 @@ export async function accountsJourney(s: Session): Promise<void> {
   await shot('menu-accounts-row');
   await press('Enter');
   await waitState('accounts.step=list');
-  check(s, '新增模型 closes the menu and opens 模型帳號', (await readState(s)).modelMenu?.open === false, (await readState(s)).modelMenu);
+  check(s, '串接模型 closes the menu and opens 模型帳號', (await readState(s)).modelMenu?.open === false, (await readState(s)).modelMenu);
   await press('Escape');
   await waitState('accounts=null');
 

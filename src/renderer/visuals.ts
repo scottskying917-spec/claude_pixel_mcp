@@ -161,6 +161,8 @@ export interface RoomTab {
   key: number | null;
   /** The folder's name; the room of an office opened with no project has none. */
   label: string;
+  /** The room's colour, which its terminals' tabs share (12/10 分頁顏色): `#rrggbb` only, else null (no swatch). */
+  color: string | null;
   current: boolean;
   /** 「!」: a call waits there, or someone there waits on the player. */
   attention: boolean;
@@ -170,6 +172,17 @@ export interface RoomTab {
 
 export const NO_PROJECT_ROOM = '（沒有專案）';
 
+/** A colour the page may set as is: `#rrggbb`. */
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+
 /** The tabs, one per room in the snapshot's order. */
 export const roomTabs = (rooms: readonly RoomSnapshot[]): RoomTab[] =>
-  rooms.map((r, i) => ({ id: r.id, key: i < 9 ? i + 1 : null, label: r.name ?? NO_PROJECT_ROOM, current: r.current, attention: r.attention, closable: r.pinned && r.sessions === 0 && !r.current }));
+  rooms.map((r, i) => ({
+    id: r.id,
+    key: i < 9 ? i + 1 : null,
+    label: r.name ?? NO_PROJECT_ROOM,
+    color: r.color !== null && HEX_COLOR.test(r.color) ? r.color : null,
+    current: r.current,
+    attention: r.attention,
+    closable: r.pinned && r.sessions === 0 && !r.current,
+  }));

@@ -1,5 +1,5 @@
 /**
- * The accounts window (12/9 第 4 點): opened from the control panel or the menu's 「新增模型」, one row per account with
+ * The accounts window (12/9 第 4 點): opened from the control panel or the menu's 「串接模型」, one row per account with
  * whether its CLI is installed and logged in. Enter on a row opens a new terminal running the official command (log in,
  * log out, or install Codex), only after a confirm step; the office never sees a password or a token. While the window
  * is open main checks every account again five seconds after each answer, one command at a time, and at once when the

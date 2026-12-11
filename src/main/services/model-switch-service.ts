@@ -28,8 +28,12 @@ export interface ModelSwitchDeps {
   projectLabel(): string | null;
   /** Asks the user for a folder when no project is known; absent in isolated mode, which never shows a dialog. */
   pickProject?(): Promise<string | undefined>;
-  /** Starts a new terminal for `controller` in `dir`, as `launch` asks, Claude Code and Codex as their launch says; false or a throw means it did not start. */
-  openTerminal(controller: ControllerId, dir: string, launch: SwitchLaunchChoice, claude: ClaudeLaunch | null, codex: CodexLaunch | null): Promise<boolean>;
+  /**
+   * Starts a new terminal for `controller` in `dir`, as `launch` asks, Claude Code and Codex as their launch says, for
+   * the project in `projectDir` (`dir` too, unless a resumed conversation runs where it started); false or a throw means
+   * it did not start.
+   */
+  openTerminal(controller: ControllerId, dir: string, launch: SwitchLaunchChoice, claude: ClaudeLaunch | null, codex: CodexLaunch | null, projectDir: string): Promise<boolean>;
   /** The current room's last Claude Code and Codex launches (`controller.json`); null when none was saved. */
   saved(): Pick<CurrentModel, 'claude' | 'codex'>;
   /** Whether Codex is on PATH, and its login as last checked (第 4 點). */
@@ -107,9 +111,9 @@ export function createModelSwitch(deps: ModelSwitchDeps): ModelSwitch {
   }
 
   /** False when the terminal did not start, however `openTerminal` says so: false, a rejection or a plain throw. */
-  async function opens(controller: ControllerId, dir: string, launch: SwitchLaunchChoice, launchClaude: ClaudeLaunch | null, launchCodex: CodexLaunch | null): Promise<boolean> {
+  async function opens(controller: ControllerId, dir: string, launch: SwitchLaunchChoice, launchClaude: ClaudeLaunch | null, launchCodex: CodexLaunch | null, projectDir: string): Promise<boolean> {
     try {
-      return await deps.openTerminal(controller, dir, launch, launchClaude, launchCodex);
+      return await deps.openTerminal(controller, dir, launch, launchClaude, launchCodex, projectDir);
     } catch {
       return false;
     }
@@ -131,7 +135,7 @@ export function createModelSwitch(deps: ModelSwitchDeps): ModelSwitch {
     // Claude Code finds a conversation only from the folder it started in; one gone since runs in the project.
     const startDir = launch.kind === 'resume' ? offer?.startDirs.get(launch.id) : undefined;
     const dir = startDir !== undefined && isAbsolute(startDir) && deps.isDirectory(startDir) ? startDir : projectDir;
-    if (!(await opens(controller, dir, launch, launchClaude, launchCodex))) return failed('could not open the terminal');
+    if (!(await opens(controller, dir, launch, launchClaude, launchCodex, projectDir))) return failed('could not open the terminal');
     if (shown === offer) shown = null;
     // Claude Code or Codex started without a launch keeps none; a switch to another keeps its last (D5).
     const last = deps.saved();

@@ -36,6 +36,7 @@
       #room-tabs .tab { flex: 0 1 auto; min-width: 0; display: flex; gap: 6px; }
       #room-tabs .tab.current { border-color: #4ecdc4; color: #f4ecd8; background: rgba(20, 52, 56, 0.9); }
       #room-tabs .tab:hover, #room-tabs .add:hover { border-color: #ffe066; }
+      #room-tabs .swatch { flex: 0 0 auto; align-self: center; width: 8px; height: 8px; }
       #room-tabs .num { color: #8a8a96; }
       #room-tabs .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
       #room-tabs .mark { color: #ff6b6b; font-weight: bold; }
@@ -100,7 +101,8 @@
       /* One screen line each, however long: a long one ends in an ellipsis, so the card keeps its height on screen. */
       #inspect-popup > div { overflow: hidden; text-overflow: ellipsis; }
       #inspect-popup > :first-child { color: #ffe066; }
-      /* The model switch menu: see-through over the empty floor, never focused, so the scene's keydown keeps every key. */
+      /* The model switch menu: see-through over the empty floor, never focused, so the scene's keydown keeps every key.
+         Only its rows take the pointer (12/11), and the click-outside listener swallows that click before it lands. */
       #model-switch-menu {
         position: absolute;
         top: 298px; /* between the desks (they end at 288px) and the player beside the terminal */
@@ -126,6 +128,9 @@
       #model-switch-menu .title { color: #ffe066; }
       #model-switch-menu .info, #model-switch-menu .hint { color: #b8b8c4; }
       #model-switch-menu .selected { background: #4ecdc4; color: #14121e; }
+      /* A row takes a left click (12/11 第 3 點): the pointer shows it, and a faint band marks the row under it. */
+      #model-switch-menu [data-row] { pointer-events: auto; cursor: pointer; }
+      #model-switch-menu .option[data-row]:hover, #model-switch-menu .info[data-row]:hover { background: rgba(78, 205, 196, 0.22); }
       #model-switch-menu .warning { color: #ffa94d; }
       #model-switch-menu .error { color: #ff6b6b; }
       /* The AI 找我 log: where the menu opens (only one is ever open), see-through, never focused or clicked. */

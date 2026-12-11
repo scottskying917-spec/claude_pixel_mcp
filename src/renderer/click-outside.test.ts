@@ -20,8 +20,12 @@ function fakeWindow(steps = 1, busy = false) {
   return w;
 }
 
+type Rect = { left: number; top: number; right: number; bottom: number };
+/** An element with box `r` and the lines `children`, each with its own box and `data-*`. */
+const element = (r: Rect, children: HTMLElement[] = []) => ({ getBoundingClientRect: () => r, children, dataset: {} }) as unknown as HTMLElement;
+const line = (top: number, dataset: Record<string, string> = {}) => ({ getBoundingClientRect: () => ({ left: 100, top, right: 300, bottom: top + 20 }), dataset }) as unknown as HTMLElement;
 /** An element whose box is 100 to 300 across and 50 to 150 down. */
-const box = { getBoundingClientRect: () => ({ left: 100, top: 50, right: 300, bottom: 150 }) } as unknown as HTMLElement;
+const box = element({ left: 100, top: 50, right: 300, bottom: 150 });
 
 describe('dismiss', () => {
   it('presses Escape until the window closes, and no more', () => {
@@ -75,6 +79,24 @@ describe('clickOutside', () => {
     const w = fakeWindow(1, true);
     expect(clickOutside([[w, box]], true, 20, 100)).toBe('kept');
     expect(w.isOpen).toBe(true);
+  });
+
+  it("a click on a line that stands for a row hands its row to the window's choose (12/11 第 3 點); any other line, or a window with no choose, gets nothing", () => {
+    const menu = element({ left: 100, top: 50, right: 300, bottom: 150 }, [line(50), line(70, { row: '0', enter: 'true' }), line(90, { row: '3', enter: 'false' })]);
+    const chosen: [number, boolean][] = [];
+    const w = Object.assign(fakeWindow(), { choose: (row: number, enter: boolean) => chosen.push([row, enter]) });
+    expect(clickOutside([[w, menu]], true, 200, 60)).toBe('inside');
+    expect(clickOutside([[w, menu]], true, 200, 80)).toBe('inside');
+    expect(clickOutside([[w, menu]], true, 200, 100)).toBe('inside');
+    expect(clickOutside([[w, menu]], true, 200, 140)).toBe('inside');
+    expect(chosen).toEqual([
+      [0, true],
+      [3, false],
+    ]);
+    expect(w.keys).toEqual([]);
+    const plain = fakeWindow();
+    expect(clickOutside([[plain, menu]], true, 200, 80)).toBe('inside');
+    expect(plain.isOpen).toBe(true);
   });
 });
 

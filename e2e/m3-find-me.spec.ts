@@ -3,10 +3,11 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { backgroundTask, bashOutput, FAKE_KEY, GROK_COMMAND, permissionRequest, postToolUse, preToolUse, stop } from '../fixtures/hook-payloads.ts';
+import { backgroundTask, bashOutput, FAKE_KEY, GROK_COMMAND, permissionRequest, postToolUse, preToolUse, sessionEnd, sessionStart, stop } from '../fixtures/hook-payloads.ts';
 import { buildFindMeWav } from '../scripts/build-sfx.ts';
 import { parseManifest } from '../src/shared/manifest.ts';
 import { OFFICE_ROWS, TILE_SIZE, parseOffice } from '../src/shared/office.ts';
+import { STOP_GRACE_MS } from '../src/shared/state-machine.ts';
 import type { CreatureDump, Facing, ModelId, Tile } from '../src/shared/types.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -191,6 +192,34 @@ test("M3-U3 an Opus Stop: Opus walks over and says 找你！, with the banner, a
   });
 });
 
+test("M3 a one-shot run in the project (claude -p in the session's own script) brings nobody; the session's own Stop does (12/11)", async () => {
+  await open();
+  const main = { session_id: 'session-main' };
+  const oneShot = { session_id: 'session-one-shot' };
+  hook({ ...preToolUse('Bash', { command: 'node run-batch.js', run_in_background: true }, 'toolu_m3_batch'), ...main });
+  // What such a run sends, as Claude Code did on 12/10: it starts, stops, ends a moment later, and stops once more.
+  hook({ ...sessionStart(), ...oneShot });
+  hook({ ...stop(), ...oneShot });
+  hook({ ...sessionEnd(), ...oneShot });
+  hook({ ...stop(), ...oneShot });
+
+  await test.step('past the wait, no banner, no toast, no sound, no log row, and Koru is not left waiting', async () => {
+    await page.waitForTimeout(STOP_GRACE_MS + 2_000);
+    expect((await state()).notifications).toEqual({ tier1: 0, tier2: 0, toast: 0, sound: 0, lastSound: null });
+    await expect(banner()).toBeHidden();
+    expect(await page.evaluate(() => window.pixelApi.listFindMe())).toEqual([]);
+    expect((await creature('opus')).state).not.toBe('waiting_user');
+    await shot('11-one-shot-nobody');
+  });
+
+  await test.step("the session's own Stop, which leaves it open, comes once its wait is over", async () => {
+    hook({ ...stop(), ...main });
+    await expect.poll(async () => (await state()).notifications).toMatchObject({ tier1: 1, toast: 1 });
+    await expect(banner()).toHaveText(`${nameOf('opus')}：這輪做完了`);
+    await shot('12-session-stop-comes');
+  });
+});
+
 test('M3-U3 a finished grok call: Grok walks over and says 做完了！ with no banner and no sound', async () => {
   await open();
   const input = { command: GROK_COMMAND, description: GROK_TASK };
@@ -243,7 +272,7 @@ test("M3-U3 a PermissionRequest walks Opus over, waiting: its inspect card opens
   // Fully on screen, and clear of Opus, its speech bubble and the player.
   expect(box.y).toBeGreaterThanOrEqual(0);
   expect(box.y + box.height).toBeLessThan((opus.tile.y - 1) * TILE_SIZE * ZOOM);
-  expect((await state()).notifications).toEqual({ tier1: 1, tier2: 0, toast: 1, sound: 1, lastSound: 'default' });
+  await expect.poll(async () => (await state()).notifications).toEqual({ tier1: 1, tier2: 0, toast: 1, sound: 1, lastSound: 'default' });
   await shot('09-waiting-visitor-card');
 });
 

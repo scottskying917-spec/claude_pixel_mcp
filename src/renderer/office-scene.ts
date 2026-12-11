@@ -160,7 +160,7 @@ export interface OfficeSceneParts {
   board: WorkflowBoard;
   /** One-click setup (12/9 第 1 點): opened by main's say-so at start, or from the model menu. */
   setup: SetupWindow;
-  /** The accounts window (12/9 第 4 點): opened at the control panel, or from the model menu's 「新增模型」. */
+  /** The accounts window (12/9 第 4 點): opened at the control panel, or from the model menu's 「串接模型」. */
   accounts: AccountsWindow;
   /** The tutorial (12/10 第 7 點): opened from the menu's 「使用說明」, and by itself on the first start. */
   tutorial: TutorialWindow;
@@ -206,7 +206,12 @@ export class OfficeScene extends Phaser.Scene {
   /** The room whose creatures are drawn: when the world's changes, they are all drawn again where it has them. */
   private roomShown: number | null = null;
   /** Each creature's activity on the last frame, to see new work begin (D5: new work calls a visitor back). */
-  private readonly activity = new Map<CreatureKey, SeenActivity>();
+  private activity = new Map<CreatureKey, SeenActivity>();
+  /**
+   * Each room left, its `activity` as last seen (12/11 第 5 點, 審查第 2 點): back there, a visitor whose creature took
+   * new work meanwhile still heads back, as it would have in the room.
+   */
+  private readonly roomActivity = new Map<number, Map<CreatureKey, SeenActivity>>();
   /** One per `world.creatures` entry: a subagent's comes and goes with it. */
   private readonly overlays = new Map<CreatureKey, CreatureOverlay>();
   /** Arrow keys currently down, most recent last. */
@@ -344,16 +349,21 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   /**
-   * Another room (12/10 第 11 點): every creature is drawn anew where the world has it, with nothing kept of the last
-   * room's, and the player stands still on the tile `enterRoom` left it on, a step under way cut short.
+   * Another room (12/10 第 11 點): every creature is drawn anew where the world has it (where it stood when the player
+   * left, for a room seen before, 12/11 第 5 點), with nothing kept of the last room's sprites, and the player stands
+   * still on the tile `enterRoom` left it on, a step under way cut short.
    */
   private showRoom(): void {
-    const first = this.roomShown === null;
+    const left = this.roomShown;
     this.roomShown = this.world.room;
-    if (first) return;
+    if (left === null) return;
     for (const overlay of this.overlays.values()) overlay.destroy();
     this.overlays.clear();
-    this.activity.clear();
+    this.roomActivity.set(left, this.activity);
+    const open = new Set(this.world.rooms.map((r) => r.id));
+    for (const id of this.roomActivity.keys()) if (!open.has(id)) this.roomActivity.delete(id);
+    this.activity = (this.world.room === null ? undefined : this.roomActivity.get(this.world.room)) ?? new Map();
+    if (this.world.room !== null) this.roomActivity.delete(this.world.room);
     this.dropInput();
     this.tweens.killTweensOf(this.player);
     const player = this.world.player;
@@ -462,7 +472,7 @@ export class OfficeScene extends Phaser.Scene {
     this.board.open(true);
   }
 
-  /** Opens the accounts window (the menu's 「新增模型」 closed the menu first), unless a window is open. */
+  /** Opens the accounts window (the menu's 「串接模型」 closed the menu first), unless a window is open. */
   openAccounts(): void {
     if (this.openOne()) return;
     this.dropInput();

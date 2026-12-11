@@ -212,14 +212,19 @@ describe('creatureBadge', () => {
 });
 
 describe('roomTabs (12/10 第 11 點)', () => {
-  const room = (id: number, name: string | null, fields: Partial<RoomSnapshot> = {}): RoomSnapshot => ({ id, name, current: false, pinned: false, sessions: 0, busy: 0, findMe: 0, attention: false, ...fields });
+  const room = (id: number, name: string | null, fields: Partial<RoomSnapshot> = {}): RoomSnapshot => ({ id, name, color: null, current: false, pinned: false, sessions: 0, busy: 0, findMe: 0, attention: false, ...fields });
 
   it('gives each room a tab in order, numbered 1 to 9, with its folder name and whether it is current or calls', () => {
-    const tabs = roomTabs([room(4, 'alpha', { current: true, pinned: true }), room(7, 'beta', { sessions: 1, attention: true })]);
+    const tabs = roomTabs([room(4, 'alpha', { current: true, pinned: true, color: '#2fb5a3' }), room(7, 'beta', { sessions: 1, attention: true, color: '#E05D5D' })]);
     expect(tabs).toEqual([
-      { id: 4, key: 1, label: 'alpha', current: true, attention: false, closable: false },
-      { id: 7, key: 2, label: 'beta', current: false, attention: true, closable: false },
+      { id: 4, key: 1, label: 'alpha', color: '#2fb5a3', current: true, attention: false, closable: false },
+      { id: 7, key: 2, label: 'beta', color: '#E05D5D', current: false, attention: true, closable: false },
     ]);
+  });
+
+  it('shows a colour only as #rrggbb: anything else is no swatch (12/10 分頁顏色)', () => {
+    const tabs = roomTabs([room(1, 'a', { color: 'red; background: url(x)' }), room(2, 'b', { color: '#12345' }), room(3, null)]);
+    expect(tabs.map((t) => t.color)).toEqual([null, null, null]);
   });
 
   it('names the room with no project, and numbers no tab past the ninth', () => {

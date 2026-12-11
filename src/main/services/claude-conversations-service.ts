@@ -4,7 +4,8 @@
  * project when it started there or works there now: each line carries the `cwd` of its moment, so the record's head
  * names where it started (where `claude --resume` must run) and its tail where it is now. Records reach tens of MB,
  * so only both ends are read. Claude Code's private format, measured, not published: anything odd gives fewer rows
- * or a warning, never a menu that cannot open. Only the cleaned snippet and the start folder leave this module.
+ * or a warning, never a menu that cannot open. Only the cleaned title and snippet and the start folder leave this
+ * module.
  */
 import { closeSync, existsSync, fstatSync, openSync, readSync, readdirSync, statSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -90,6 +91,15 @@ function wholeLines(bytes: Buffer, startsMidFile: boolean, endsMidFile: boolean)
 
 const absoluteCwd = (line: Record<string, unknown> | null): string | null => (typeof line?.cwd === 'string' && isAbsolute(line.cwd) ? line.cwd : null);
 
+/**
+ * The conversation's name, if this line sets one: `custom-title` (`/rename`, `--name`) or `ai-title` (the one Claude
+ * Code generates, which its terminal tab shows). Claude Code writes them again each turn, so they sit near the end.
+ */
+function titleOf(line: Record<string, unknown>): { custom: boolean; text: string } | null {
+  const text = line.type === 'custom-title' ? line.customTitle : line.type === 'ai-title' ? line.aiTitle : null;
+  return typeof text === 'string' && text.trim() !== '' ? { custom: line.type === 'custom-title', text: text.trim() } : null;
+}
+
 export interface ClaudeRecord {
   /** The folder it started in: its first line with a `cwd`. */
   startCwd: string | null;
@@ -97,6 +107,12 @@ export interface ClaudeRecord {
   lastCwd: string | null;
   /** What the user last said, cleaned; `NO_MESSAGE` when nothing was found. */
   snippet: string;
+  /**
+   * Its name as Claude Code shows it, cleaned: the last `custom-title`, else the last `ai-title`, among the lines read
+   * for the rest (never a read of its own, and past what the rest needs only a line that names one is parsed); null
+   * when they hold neither.
+   */
+  title: string | null;
   /** Read to its start: nothing found then means nothing was ever typed in it. */
   readWhole: boolean;
 }
@@ -111,13 +127,23 @@ export function readClaudeRecord(file: string, homeDir: string): ClaudeRecord {
     let lastCwd: string | null = null;
     let snippet: string | null = null;
     let readWhole = false;
+    let custom: string | null = null;
+    let generated: string | null = null;
     for (const span of TAIL_BYTES) {
       const start = Math.max(0, size - span);
       const lines = wholeLines(readBytes(fd, start, size - start), start > 0, false);
-      for (let i = lines.length - 1; i >= 0 && (lastCwd === null || snippet === null); i--) {
+      // Each span starts again from the end: the titles too, so a later span never mixes with an earlier one's.
+      custom = null;
+      generated = null;
+      for (let i = lines.length - 1; i >= 0 && (lastCwd === null || snippet === null || custom === null); i--) {
+        // Once the rest is found, only the titles are left: a line that cannot name one is not worth parsing.
+        if (lastCwd !== null && snippet !== null && !lines[i].includes('-title"')) continue;
         const line = parseLine(lines[i]);
         if (line === null) continue;
         lastCwd ??= absoluteCwd(line);
+        const named = titleOf(line);
+        if (named?.custom) custom ??= named.text;
+        else if (named) generated ??= named.text;
         const text: string | null = snippet === null ? claudeUserText(line) : null;
         const shown: string = text === null ? NO_MESSAGE : conversationSnippet(text, homeDir);
         if (shown !== NO_MESSAGE) snippet = shown;
@@ -125,7 +151,9 @@ export function readClaudeRecord(file: string, homeDir: string): ClaudeRecord {
       readWhole = start === 0;
       if ((lastCwd !== null && snippet !== null) || readWhole) break;
     }
-    return { startCwd, lastCwd, snippet: snippet ?? NO_MESSAGE, readWhole };
+    const name = custom ?? generated;
+    const title = name === null ? null : conversationSnippet(name, homeDir);
+    return { startCwd, lastCwd, snippet: snippet ?? NO_MESSAGE, title: title === NO_MESSAGE ? null : title, readWhole };
   } finally {
     closeSync(fd);
   }
@@ -197,7 +225,7 @@ export function createClaudeConversationsService({ projectsDir, homeDir, now = D
         if (!belongs(record, own)) continue;
         // Opened and closed with nothing typed: nothing to go back to. A huge record read only in part stays.
         if (record.snippet === NO_MESSAGE && record.readWhole) continue;
-        conversations.push({ id: r.id, modifiedMs: r.mtimeMs, active: now() - r.mtimeMs < ACTIVE_MS, snippet: record.snippet, launchCwd: record.startCwd });
+        conversations.push({ id: r.id, modifiedMs: r.mtimeMs, active: now() - r.mtimeMs < ACTIVE_MS, snippet: record.snippet, title: record.title, launchCwd: record.startCwd });
       }
       return { conversations, warning: null };
     },

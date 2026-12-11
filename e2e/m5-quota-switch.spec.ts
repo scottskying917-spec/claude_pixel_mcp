@@ -4,6 +4,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { findWindowsTerminal, switchTerminalCommand } from '../src/shared/launcher.ts';
+import { firstRoomTab } from '../fixtures/terminal-tab.ts';
 import { linkExists, terminalPrograms } from '../src/shared/system-exe.ts';
 import { OFFICE_ROWS, TILE_SIZE, parseOffice } from '../src/shared/office.ts';
 import type { ControllerId, Tile } from '../src/shared/types.ts';
@@ -43,7 +44,7 @@ const terminal = () => JSON.parse(readFileSync(record, 'utf8')) as { plan: { fil
 /** The project's own choice, kept by its folder: resolved, and in lower case on Windows (優化第 4 點). */
 const savedController = () => (JSON.parse(readFileSync(controllerFile(), 'utf8')) as { projects: Record<string, unknown> }).projects[resolve(project).toLowerCase()];
 const controllerFile = () => join(dataDir, 'electron-user-data', 'controller.json');
-const realPlan = (controller: ControllerId) => ({ ...switchTerminalCommand({ system: terminalPrograms(), projectDir: project, wtPath: findWindowsTerminal(process.env, linkExists), controller }), cwd: project });
+const realPlan = (controller: ControllerId) => ({ ...switchTerminalCommand({ system: terminalPrograms(), projectDir: project, wtPath: findWindowsTerminal(process.env, linkExists), controller, tab: firstRoomTab(project) }), cwd: project });
 const shot = (name: string) => page.screenshot({ path: join(SHOTS, `${name}.png`) });
 const clickTile = (tile: Tile) => page.mouse.click((tile.x + 0.5) * TILE_SIZE * ZOOM, (tile.y + 0.5) * TILE_SIZE * ZOOM);
 
