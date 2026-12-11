@@ -146,7 +146,7 @@ export function applySetup(s: Scratch, opts: { mkdir?: string[]; set?: string[];
 
 /** Refuses a build older than src/, which would prove the old app. */
 export function checkBuild(): void {
-  const outputs = ['dist/index.html', 'dist-electron/main/index.js', 'dist-electron/preload/index.cjs'];
+  const outputs = ['dist/index.html', 'dist-electron/main/boot.js', 'dist-electron/main/index.js', 'dist-electron/preload/index.cjs'];
   const missing = outputs.find((p) => !existsSync(join(ROOT, p)));
   if (missing) usage(`no build (${missing} is missing): run npm run build`);
   const built = Math.min(...outputs.map((p) => statSync(join(ROOT, p)).mtimeMs));

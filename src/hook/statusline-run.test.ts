@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { DriftFinding } from '../shared/drift.ts';
+import { parseDriftLog } from '../shared/drift.ts';
 import { parseStatusline } from '../shared/formats.ts';
 import { encodeWrap, findGitBash } from '../shared/statusline.ts';
 import { killTree } from '../shared/system-exe.ts';
@@ -37,6 +39,7 @@ async function limitFor(shell: 'powershell' | 'bash'): Promise<number> {
 /** A run on the isolated data dir; the shell only records what it was asked. */
 async function run(args: string[], over: Partial<StatuslineContext> = {}) {
   const calls: { shell: string; command: string; input: string; env: NodeJS.ProcessEnv }[] = [];
+  const drift: DriftFinding[] = [];
   const out = await runStatusline({
     args,
     stdin: STDIN,
@@ -49,9 +52,10 @@ async function run(args: string[], over: Partial<StatuslineContext> = {}) {
       return { stdout: Buffer.from('theirs\n'), status: 3 };
     },
     writeFile: writeTextAtomicSync,
+    recordDrift: (findings) => void drift.push(...findings),
     ...over,
   });
-  return { ...out, text: out.stdout.toString('utf8'), calls };
+  return { ...out, text: out.stdout.toString('utf8'), calls, drift };
 }
 const stateFile = () => join(data, 'statusline-state.json');
 
@@ -77,6 +81,30 @@ describe('runStatusline', () => {
     expect(await run([], { stdin: 'not json' })).toMatchObject({ code: 0, text: 'Claude Code\n' });
     expect(existsSync(stateFile())).toBe(false);
     expect(await run(['--nope'])).toMatchObject({ code: 2, text: '' });
+  });
+
+  it('says nothing of an input it reads whole, and names what it could not read of another (12/11)', async () => {
+    expect((await run([])).drift).toEqual([]);
+    expect((await run([], { stdin: '{"x":1}' })).drift).toEqual([]);
+    expect((await run([], { stdin: 'not json' })).drift).toMatchObject([{ source: 'statusline', kind: 'unreadable' }]);
+    const renamed = JSON.stringify({ version: '2.2.0', model: { display_name: 'Opus 5.5' }, rate_limits: { five_hour: { utilization: 24, resets_at: 1796321400 } } });
+    const r = await run([], { stdin: renamed });
+    expect(r.drift).toEqual([{ source: 'statusline', kind: 'missing-field', event: null, field: 'rate_limits.five_hour', keys: ['model', 'rate_limits', 'version'], version: '2.2.0' }]);
+    // The line itself still prints, without the window it could not read.
+    expect(r).toMatchObject({ code: 0, text: 'Opus 5.5\n' });
+  });
+
+  it('leaves its drift line before a wrapped status line runs, so a slow one cannot lose it', async () => {
+    const order: string[] = [];
+    await run(['--shell', 'bash', '--wrap', encodeWrap('x')], {
+      stdin: 'not json',
+      recordDrift: (findings) => void order.push(`drift ${findings.length}`),
+      runShell: async () => {
+        order.push('shell');
+        return { stdout: Buffer.alloc(0), status: 0 };
+      },
+    });
+    expect(order).toEqual(['drift 1', 'shell']);
   });
 
   it('a file it cannot write loses the reading, never the line', async () => {
@@ -136,6 +164,14 @@ describe('pixel-statusline (the script Claude Code runs)', () => {
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toBe('Opus 5.5 | 5h 24% | 7d 41%\n');
     expect(parseStatusline(readFileSync(stateFile(), 'utf8')).rate_limits.seven_day?.used_percentage).toBe(41);
+  });
+
+  it('an input it cannot read whole leaves a line in the data dir drift.jsonl, and still prints; a whole one leaves none', () => {
+    expect(existsSync(join(data, 'drift.jsonl'))).toBe(false);
+    const r = entry([], JSON.stringify({ model: { id: 'claude-opus-5-5' }, rate_limits: { seven_day: { used_percentage: 41 } } }));
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toBe('Claude Code\n');
+    expect(parseDriftLog(readFileSync(join(data, 'drift.jsonl'), 'utf8')).map((d) => `${d.source} ${d.kind} ${d.field}`)).toEqual(['statusline missing-field rate_limits.seven_day', 'statusline missing-field model.display_name']);
   });
 
   it.skipIf(findGitBash(process.env, existsSync) === null)('runs a wrapped command in Git Bash: stdin in, stdout and exit code out', () => {

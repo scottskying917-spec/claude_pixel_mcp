@@ -4,7 +4,6 @@ import { readdirSync, readFileSync, statSync, writeFileSync, writeSync } from 'n
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { cabinetSpec } from '../shared/cabinet.ts';
-import { recordHookFromStdin } from '../hook/record-hook.ts';
 import { appUserModelId, defaultUserDataDir, displayPath, resolveDataPaths } from '../shared/data-paths.ts';
 import { packagedAgyHookSnippet, packagedHookSnippet } from '../shared/hook-snippet.ts';
 import { idleArgs } from '../shared/idle-settings.ts';
@@ -47,11 +46,12 @@ const FINISH_TIMEOUT_MS = 3_000;
 const UNSETUP_TIMEOUT_MS = 10_000;
 const MODE = startMode(process.argv, app.isPackaged);
 
-// An installed app's Claude Code, agy and Codex (`--hook --codex`) hook (M6 D4): record the event and leave before any
-// window, lock or setting.
+// An installed app's Claude Code, agy and Codex (`--hook --codex`) hook (M6 D4) records its event and leaves in the
+// entry, boot.ts, before this file and all it imports are loaded. Started on this file directly, `--hook` has no hook
+// to run.
 if (MODE === 'hook') {
-  recordHookFromStdin();
-  process.exit(0);
+  process.stderr.write('pixel-office: --hook runs from the app entry (dist-electron/main/boot.js)\n');
+  process.exit(2);
 }
 
 const diskReader: FsReader = {
@@ -747,7 +747,7 @@ if (fatal) {
   setTimeout(() => app.exit(1), UNSETUP_TIMEOUT_MS);
   unsetup();
 } else if (MODE === 'doctor') {
-  finish(formatDoctor(runDoctor(app.getVersion(), dataPaths(projectArg), diskReader), HOME), 0);
+  finish(formatDoctor(runDoctor(app.getVersion(), dataPaths(projectArg), diskReader, new Date()), HOME), 0);
 } else if (MODE !== 'dump-state' && !dataDir && !app.requestSingleInstanceLock()) {
   // An office is open already: it comes to the front, and this start opens nothing, not even a dialog or a terminal.
   // Isolated runs skip the lock so they never touch the user's window.

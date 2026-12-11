@@ -66,7 +66,7 @@ Run it first whenever anything looks off. It is read-only, and the app run also 
 node .claude/skills/verify-pixel-office/scripts/drive.ts cli --name doctor --expect-code 0 -- --doctor
 ```
 
-Healthy means exit 0, a `Pixel Office 0.2.0 doctor` header, `mode: isolated`, five `[ok]` sources (statusline, agyUsage, events, state, cabinet) whose `path:` lines all sit inside the temp data dir, and a last line of `all sources ok`. A `[warn]` source means a file is missing or unreadable. The app still starts, but the warned data is not what you think.
+Healthy means exit 0, a `Pixel Office 0.2.0 doctor` header, `mode: isolated`, five `[ok]` sources (statusline, agyUsage, events, state, cabinet) whose `path:` lines all sit inside the temp data dir, `[ok] cli-format` (nothing a CLI sent went unread in the last 7 days), and a last line of `all sources ok`. A `[warn]` source means a file is missing or unreadable. The app still starts, but the warned data is not what you think.
 
 For the instance itself, the app run writes `instance.json`, holding the PID, the Electron version (`45.x`), the window titles, visibility, focus and content size (`[960, 672]`), and `userData`. The driver aborts unless `userData` is inside the temp data dir, which is the proof that this instance is ours and isolated.
 

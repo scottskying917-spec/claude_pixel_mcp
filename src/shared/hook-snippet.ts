@@ -8,7 +8,10 @@
 export const HOOK_EVENTS = ['SessionStart', 'PreToolUse', 'PostToolUse', 'PermissionRequest', 'Notification', 'SubagentStart', 'SubagentStop', 'Stop', 'SessionEnd'] as const;
 export type HookEvent = (typeof HOOK_EVENTS)[number];
 
-/** Seconds; the hook only appends one line, so this is a ceiling, never a wait (it runs async). */
+/**
+ * Seconds; the hook only appends one line, so this is a ceiling, never a wait (it runs async). The hook itself gives
+ * an event up after `HOOK_WAIT_MS` (src/hook/record-hook.ts), long before this.
+ */
 export const HOOK_TIMEOUT_SEC = 5;
 
 /**
@@ -35,14 +38,14 @@ export function hookSnippet(command: string, args: readonly string[]): HookSnipp
 
 /**
  * The installed app runs the hook itself, `<exe> --hook` (M6 D4): it may have no node, and Claude Code's command
- * hook cannot set ELECTRON_RUN_AS_NODE.
+ * hook cannot set ELECTRON_RUN_AS_NODE. The app's entry (src/main/boot.ts) runs it without loading the app.
  */
 export const packagedHookSnippet = (execPath: string): HookSnippet => hookSnippet(execPath, ['--hook']);
 
 // ---- agy (.ai/agy-hook-measurement.md) ----
 
 /**
- * The agy events the office reads. agy waits for each hook (about 0.1 s for `--hook`), so only these are registered:
+ * The agy events the office reads. agy waits for each hook (about 0.06 s for `--hook` since 12/11, 0.075 s before, and 0.2 s at the longest), so only these are registered:
  * SessionStart and PostInvocation would add a wait and change nothing.
  */
 export const AGY_HOOK_EVENTS = ['PreInvocation', 'PreToolUse', 'PostToolUse', 'Stop'] as const;

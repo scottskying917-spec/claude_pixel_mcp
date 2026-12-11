@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { defaultUserDataDir, resolveDataPaths } from '../shared/data-paths.ts';
+import { statuslineDrift, type DriftFinding } from '../shared/drift.ts';
 import { findGitBash, parseStatuslineArgs, statuslineState, statuslineText, type StatuslineShell } from '../shared/statusline.ts';
 import { killTree, systemProgram } from '../shared/system-exe.ts';
 
@@ -32,6 +33,8 @@ export interface StatuslineContext {
   /** Runs `command` in `shell` with `input` on its stdin; null when the shell cannot be started. */
   runShell(shell: StatuslineShell, command: string, input: string, env: NodeJS.ProcessEnv): Promise<ShellResult | null>;
   writeFile(path: string, text: string): void;
+  /** Leaves what the input lacks in drift.jsonl for `--doctor` (src/hook/drift-log.ts); never throws. */
+  recordDrift(findings: readonly DriftFinding[]): void;
 }
 
 /** What the run prints and exits with. */
@@ -53,6 +56,8 @@ export async function runStatusline(ctx: StatuslineContext): Promise<StatuslineO
   } catch {
     // Not Claude Code's JSON: nothing to record; a wrapped status line still gets the stdin as it came.
   }
+  // Before anything a wrapped status line may take its time over.
+  ctx.recordDrift(statuslineDrift(input));
   const state = statuslineState(input, ctx.now);
   if (state !== null) {
     try {

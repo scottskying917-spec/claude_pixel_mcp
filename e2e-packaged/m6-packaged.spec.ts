@@ -1,11 +1,14 @@
 import { listPackage } from '@electron/asar';
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { CODEX_MODEL, codexStop } from '../fixtures/codex-hook-payloads.ts';
 import { postToolUse } from '../fixtures/hook-payloads.ts';
+import { firstRoomTab } from '../fixtures/terminal-tab.ts';
+import { HOOK_WAIT_MS } from '../src/hook/record-hook.ts';
+import { parseDriftLog } from '../src/shared/drift.ts';
 import { HOOK_EVENTS, codexShimText, packagedAgyHookSnippet, packagedHookSnippet } from '../src/shared/hook-snippet.ts';
 import { findWindowsTerminal, switchTerminalCommand } from '../src/shared/launcher.ts';
 import { linkExists, terminalPrograms } from '../src/shared/system-exe.ts';
@@ -51,6 +54,7 @@ test.afterEach(async () => {
 const state = () => page.evaluate(() => window.__pixelOffice.state());
 const snippetFile = () => join(dataDir, 'hook-snippet.json');
 const eventLines = () => readFileSync(join(dataDir, 'events.jsonl'), 'utf8').trim().split('\n');
+const driftFile = () => join(dataDir, 'drift.jsonl');
 
 /** A package's name from its folder path: what follows the last `node_modules/`, scope included. */
 const packageName = (path: string) => path.slice(path.lastIndexOf('node_modules/') + 'node_modules/'.length);
@@ -66,6 +70,9 @@ const RUNTIME_PACKAGES: ReadonlySet<string> = (() => {
 
 test('M6 the package holds only what runs: no sprite source, no tests, no src, and only the runtime node_modules', () => {
   const files = listPackage(join(UNPACKED, 'resources', 'app.asar'), { isPack: false }).map((f) => f.replace(/\\/g, '/'));
+  // The entry, which runs a hook without loading the app (12/11), and the app it loads otherwise.
+  expect(JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).main).toBe('dist-electron/main/boot.js');
+  expect(files).toContain('/dist-electron/main/boot.js');
   expect(files).toContain('/dist-electron/main/index.js');
   expect(files).toContain('/dist/index.html');
   expect(files).toContain('/dist/sfx/find-me.wav');
@@ -128,7 +135,8 @@ test('M6 with no mode flag the packaged app launches: Claude Code in the project
 
   await test.step('the launch opened Claude Code in the project through the fake terminal', async () => {
     await expect.poll(() => existsSync(record)).toBe(true);
-    const plan = { ...switchTerminalCommand({ system: terminalPrograms(), projectDir: project, wtPath: findWindowsTerminal(process.env, linkExists), controller: 'claude' }), cwd: project };
+    // Its tab is named and coloured as the project's room (12/10), as in e2e/m1-u3.
+    const plan = { ...switchTerminalCommand({ system: terminalPrograms(), projectDir: project, wtPath: findWindowsTerminal(process.env, linkExists), controller: 'claude', tab: firstRoomTab(project) }), cwd: project };
     expect(JSON.parse(readFileSync(record, 'utf8'))).toEqual({ plan, cwd: project });
     expect(JSON.parse(readFileSync(join(dataDir, 'electron-user-data', 'launcher.json'), 'utf8'))).toEqual({ lastProject: project, projects: [project] });
   });
@@ -168,9 +176,75 @@ test('M6 the snippet command records a hook event with only Windows on PATH, qui
   const lines = eventLines();
   expect(lines).toHaveLength(before + 1);
   expect(JSON.parse(lines.at(-1)!)).toMatchObject({ v: 2, source: 'hook', event: 'PostToolUse', tool_name: 'Read', tool_use_id: 'toolu_packaged_1' });
+  // A payload read whole leaves nothing for the doctor.
+  expect(existsSync(driftFile())).toBe(false);
   // A broken payload is lost, never an error Claude Code would show.
   expect(spawnSync(EXE, ['--hook'], { input: 'not json', env: hookEnv, timeout: 30_000 }).status).toBe(0);
   expect(eventLines()).toHaveLength(before + 1);
+});
+
+test('M6 (12/11) the hook never waits on its caller: a stdin left open costs it 0.2 s, and what it could not read is in --doctor', async () => {
+  const hookEnv = { SystemRoot: process.env.SystemRoot ?? 'C:\\Windows', PATH: BARE_PATH, PIXEL_OFFICE_DATA_DIR: dataDir };
+  rmSync(driftFile(), { force: true });
+  const before = eventLines().length;
+  /** The hook as a caller that writes `stdin` and never closes it would see it. */
+  const runOpen = (stdin: string, args: string[] = []) =>
+    new Promise<{ code: number | null; ms: number }>((done, fail) => {
+      const start = Date.now();
+      const child = spawn(EXE, ['--hook', ...args], { env: hookEnv, stdio: ['pipe', 'ignore', 'ignore'] });
+      child.stdin.on('error', () => undefined);
+      child.stdin.write(stdin);
+      child.once('error', fail);
+      child.once('exit', (code) => {
+        child.stdin.destroy();
+        done({ code, ms: Date.now() - start });
+      });
+    });
+  const payload = JSON.stringify(postToolUse('Read', { file_path: 'C:\\Users\\demo\\demo-office\\README.md' }, 'toolu_packaged_open', { content: 'x' }));
+
+  await test.step('a whole payload on a stdin that never ends is recorded, the hook gone long before its 5 s timeout', async () => {
+    const r = await runOpen(payload);
+    expect(r.code).toBe(0);
+    expect(r.ms).toBeGreaterThanOrEqual(HOOK_WAIT_MS - 50);
+    expect(r.ms).toBeLessThan(3_000);
+    expect(JSON.parse(eventLines().at(-1)!)).toMatchObject({ event: 'PostToolUse', tool_use_id: 'toolu_packaged_open' });
+    expect(eventLines()).toHaveLength(before + 1);
+  });
+
+  await test.step('half a payload is given up, and a Codex payload without its folder is kept: each leaves its line, once', async () => {
+    expect((await runOpen(payload.slice(0, 40), ['--codex'])).code).toBe(0);
+    const { cwd: _folder, ...noFolder } = codexStop();
+    expect(spawnSync(EXE, ['--hook', '--codex'], { input: JSON.stringify(noFolder), env: hookEnv, timeout: 30_000 }).status).toBe(0);
+    // Twice: what was already said within the hour is not said again.
+    for (let i = 0; i < 2; i++) expect(spawnSync(EXE, ['--hook'], { input: 'not json', env: hookEnv, timeout: 30_000 }).status).toBe(0);
+    expect(eventLines()).toHaveLength(before + 2);
+    expect(parseDriftLog(readFileSync(driftFile(), 'utf8')).map((d) => `${d.source} ${d.kind} ${d.event} ${d.field}`)).toEqual([
+      'claude stdin-open PostToolUse null',
+      'codex stdin-timeout null null',
+      'codex missing-field Stop cwd',
+      'hook unreadable null null',
+    ]);
+    // Names only: nothing of the payloads.
+    expect(readFileSync(driftFile(), 'utf8')).not.toMatch(/demo-office|README|codex-session|sk-test/);
+  });
+
+  await test.step('--doctor reads them back as one warning, and is all ok again once the file is gone', () => {
+    const out = join(dir, 'doctor-drift.txt');
+    const doctor = () => {
+      const r = spawnSync(EXE, ['--doctor', '--out', out], { env: { ...process.env, PIXEL_OFFICE_DATA_DIR: dataDir }, encoding: 'utf8', timeout: 60_000 });
+      expect(r.status, r.stderr).toBe(0);
+      return readFileSync(out, 'utf8');
+    };
+    const report = doctor();
+    expect(report).toContain('[warn] cli-format');
+    expect(report).toMatch(/ {2}Codex hook: Stop without cwd \(noted once, [^)]*; fields: [a-z_, ]*hook_event_name[a-z_, ]*\)/);
+    expect(report).toMatch(/ {2}Codex hook: input that never finished arriving, and was given up \(noted once/);
+    expect(report).toMatch(/ {2}Claude Code hook: PostToolUse kept, on a stdin its caller never closed: the hook waited its whole time \(noted once/);
+    expect(report).toMatch(/ {2}hook: input that is not a JSON object \(noted once/);
+    expect(report.trim().split('\n').at(-1)).toBe('1 warning(s)');
+    rmSync(driftFile());
+    expect(doctor()).toContain('[ok] cli-format');
+  });
 });
 
 test('M6 in default mode the packaged app keeps its data in claude-pixel-office, where the hook writes, not in Pixel Office', () => {
@@ -204,7 +278,9 @@ test('M6 --doctor in the packaged app reads every fixture source and writes its 
   expect(r.status, r.stderr).toBe(0);
   const report = readFileSync(out, 'utf8');
   expect(report).toContain('mode: isolated');
-  expect(report.match(/^\[ok\] /gm)).toHaveLength(5);
+  // The five sources, and the CLI formats (12/11): nothing unread in a data dir no broken payload reached.
+  expect(report.match(/^\[ok\] /gm)).toHaveLength(6);
+  expect(report).toContain('[ok] cli-format');
   expect(report).toContain('all sources ok');
   expect(existsSync(snippetFile())).toBe(false);
 });

@@ -1,6 +1,7 @@
 /** `--doctor`: a read-only report on every data source. Pure over an injected reader, so tests never touch disk. */
 import { join } from 'node:path';
 import { CUSTOM_SOUND_NAMES, DATA_SOURCE_IDS, displayPath, type DataPaths, type DataSourceId } from './data-paths.ts';
+import { describeDrift, oldDriftPath, parseDriftLog, summarizeDrift, type DriftGroup } from './drift.ts';
 import { redactHome } from './redact.ts';
 import { findAgyGroup, parseAgyUsage, parsePixelEvent, parseStateQuota, parseStatusline, type StatuslineWindow } from './formats.ts';
 
@@ -30,6 +31,8 @@ export interface DoctorReport {
   dataDir: string | null;
   customSound: boolean;
   sources: SourceReport[];
+  /** What the hook and the status line could not read of a CLI's input in the last week (src/shared/drift.ts). */
+  drift: { path: string; groups: DriftGroup[] };
 }
 
 /** The one fatal config error: `PIXEL_OFFICE_DATA_DIR` set to something that is not a directory. */
@@ -116,7 +119,19 @@ function inspect(id: DataSourceId, path: string | null, reader: FsReader): Omit<
   }
 }
 
-export function runDoctor(version: string, paths: DataPaths, reader: FsReader): DoctorReport {
+/** The drift file and the one it was last set aside as; a missing or unreadable one holds nothing. */
+function readDrift(path: string, reader: FsReader, now: Date): DriftGroup[] {
+  const records = [oldDriftPath(path), path].flatMap((file) => {
+    try {
+      return reader.stat(file)?.isDirectory === false ? parseDriftLog(reader.readText(file)) : [];
+    } catch {
+      return [];
+    }
+  });
+  return summarizeDrift(records, now);
+}
+
+export function runDoctor(version: string, paths: DataPaths, reader: FsReader, now: Date): DoctorReport {
   const customSound = CUSTOM_SOUND_NAMES.some((name) => reader.stat(join(paths.customSoundDir, name))?.isDirectory === false);
   return {
     version,
@@ -124,6 +139,7 @@ export function runDoctor(version: string, paths: DataPaths, reader: FsReader): 
     dataDir: paths.dataDir,
     customSound,
     sources: DATA_SOURCE_IDS.map((id) => ({ id, path: paths.sources[id], ...inspect(id, paths.sources[id], reader) })),
+    drift: { path: paths.driftLog, groups: readDrift(paths.driftLog, reader, now) },
   };
 }
 
@@ -147,7 +163,13 @@ export function formatDoctor(report: DoctorReport, homeDir: string): string {
       `  summary: ${redactHome(s.summary, homeDir).replace(/\s+/g, ' ')}`,
     );
   }
-  const warnings = report.sources.filter((s) => !(s.exists && s.readable && s.parses)).length;
+  // Input a CLI sent that the office could not read: a CLI update may have changed its format.
+  const { groups } = report.drift;
+  lines.push('', `[${groups.length ? 'warn' : 'ok'}] cli-format`, `  path: ${show(report.drift.path)}`);
+  if (groups.length === 0) lines.push('  summary: every hook and status line input of the last 7 days was read whole');
+  else lines.push('  summary: input the office could not read whole in the last 7 days; a repeat within the hour is noted once');
+  for (const group of groups) lines.push(`  ${describeDrift(group)}`);
+  const warnings = report.sources.filter((s) => !(s.exists && s.readable && s.parses)).length + (groups.length ? 1 : 0);
   lines.push('', warnings ? `${warnings} warning(s)` : 'all sources ok');
   return lines.join('\n');
 }

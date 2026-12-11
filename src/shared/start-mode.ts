@@ -5,7 +5,8 @@ export type StartMode = 'hook' | 'unsetup' | 'doctor' | 'dump-state' | 'launch' 
 const VALUE_FLAGS = new Set(['--project', '--out']);
 
 /**
- * From the command line: `--hook` (an installed app's Claude Code hook), `--unsetup` (the uninstaller takes the office out
+ * From the command line: `--hook` (an installed app's Claude Code, agy or Codex hook, which the entry, src/main/boot.ts,
+ * runs without loading the app), `--unsetup` (the uninstaller takes the office out
  * of Claude Code's and agy's settings, 12/9 第 1 點), `--doctor`, `--dump-state`, then
  * `--launch`. A packaged app with none of them launches, so a double-click picks a project and opens Claude Code
  * with the office; in development `electron .` opens the office only. `--project --hook` is then a usage error

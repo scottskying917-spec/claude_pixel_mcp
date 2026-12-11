@@ -47,11 +47,14 @@ test.describe('--doctor', () => {
     const { code, stdout } = run(['--doctor']);
     expect(code).toBe(0);
     expect(stdout).toContain('mode: isolated');
-    expect(stdout.match(/^\[ok\] /gm)).toHaveLength(5);
+    // The five sources, and the CLI formats (12/11).
+    expect(stdout.match(/^\[ok\] /gm)).toHaveLength(6);
+    expect(stdout).toContain('[ok] cli-format');
     expect(stdout).toContain('all sources ok');
     const shown = displayPath(dataDir, homedir());
     const paths = [...stdout.matchAll(/^ {2}path: (.*)$/gm)].map((m) => m[1]);
-    expect(paths).toHaveLength(5);
+    // drift.jsonl's too, which need not exist.
+    expect(paths).toHaveLength(6);
     for (const path of paths) expect(path.startsWith(shown)).toBe(true);
     expect(stdout).not.toContain(homedir());
   });

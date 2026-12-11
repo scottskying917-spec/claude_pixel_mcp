@@ -137,6 +137,13 @@ node scripts/release.ts --confirm   # 真的發布到 GitHub Releases
 - 片段掛 9 個事件：SessionStart、PreToolUse、PostToolUse、PermissionRequest、Notification、SubagentStart、SubagentStop、Stop、SessionEnd，全部 `"async": true, "timeout": 5`。
 - 片段用 exec 形式（`"command"` 是 node 的路徑，`"args"` 是 hook 腳本的路徑）。Claude Code 會直接執行 node，不經過任何 shell，所以 Windows 有沒有 Git Bash、會不會退回 PowerShell 都一樣能用，路徑裡有空格也不必加引號。
 - 事件檔的位置和 app 相同：有設 `PIXEL_OFFICE_DATA_DIR` 就寫到那裡（必須是已存在的資料夾），否則寫到 Electron 的 userData（Windows 是 `%APPDATA%\claude-pixel-office\events.jsonl`）。
+- hook 不會拖住 CLI：安裝版的 `--hook` 只載入 hook 自己的程式（不載入辦公室），每次約 0.06 秒（之前約 0.075 秒）；等輸入和等檔案鎖加起來最多 0.2 秒，超過就放棄這一筆，一律 exit 0、不輸出任何東西。Claude Code、agy、Codex 的 hook 都一樣。
+  - 取捨：0.2 秒從 hook 啟動算起，是硬上限。CLI 到那時還沒把內容送完，這一筆事件就不記（以前會一直等到 CLI 自己的 5 秒上限）；內容已經完整、只是 CLI 沒關閉輸入時，事件照記。實測 10 MB 的內容約 0.006 秒讀完，正常情況碰不到上限。
+- CLI 改版時看得出來：hook 或狀態列收到讀不懂的內容時，會在事件檔旁邊的 `drift.jsonl` 記一行，`--doctor` 最後一段 `cli-format` 會列出最近 7 天的記錄；沒有就是 `[ok]`，有就是 `[warn]`（算一個警告）。
+  - 會記的情況：不是 JSON、沒有事件名稱、辦公室沒登記的事件、少了辦公室要讀的欄位、等不到完整輸入（這筆事件丟掉）、內容完整但 CLI 沒關閉輸入（事件照記，但 hook 每次都等滿 0.2 秒）。
+  - 記什麼：CLI 是哪一家、事件名稱、少的欄位、內容裡有哪些欄位名稱、內容自帶的版本字串。欄位裡的值一律不記；事件名稱和版本字串只收英數字的短字串（事件名稱最多 40 字、版本最多 24 字），其他寫成 `?` 或不記，所以路徑、提示、指令、金鑰、工作階段 ID 都不會進檔案。
+  - 同一件事（同一家、同一種情況、同一個事件和欄位）一小時只記一行，所以 `--doctor` 的次數是「有幾個小時遇到」，不是遇到幾次。
+  - 檔案到 64 KB 時改名成 `drift.old.jsonl`（蓋掉上一份）再重新開始，兩個檔案合計不超過約 128 KB；改名做不到時就不再寫入。
 - 移動 repo 資料夾或換 node 之後，重新產生片段並替換。安裝版換了安裝資料夾的話，開一次新的安裝版，再用新的 `hook-snippet.json` 替換。
 - 解除安裝：從設定檔刪掉這 9 個事件裡指向 `pixel-hook.js`（原始碼版）或 `Pixel Office.exe` 加 `--hook`（安裝版）的項目。安裝版的解除安裝程式會問你要不要自動拿掉；手動裝的話，移除安裝版之前先刪，否則 Claude Code 每個事件都會找不到程式（不會擋住 Claude Code，但會一直失敗）。用過分工板的話，先在分工板選「停用」，或手動刪掉 `~/.claude/rules/pixel-office-workflow.md`；這個檔案不會隨解除安裝刪掉，留著的話 Claude Code 會繼續照它分工。
 
@@ -156,7 +163,7 @@ node scripts/release.ts --confirm   # 真的發布到 GitHub Releases
 3. 重新開 agy。
 
 說明：
-- 只掛 4 個事件：PreInvocation、PreToolUse、PostToolUse（`"matcher": "*"`）、Stop，`"timeout": 5`。agy 會等 hook 跑完（每次約 0.1 秒），所以沒用到的事件不掛。
+- 只掛 4 個事件：PreInvocation、PreToolUse、PostToolUse（`"matcher": "*"`）、Stop，`"timeout": 5`。agy 會等 hook 跑完（每次約 0.06 秒，最多等 0.2 秒就放棄），所以沒用到的事件不掛。
 - agy 的 `"command"` 是一整行指令，agy 用 `cmd /s /c "<那一行>"` 執行（實測）。所以程式路徑和每個參數都用雙引號包起來，路徑有空格或 `&`、`(`、`)` 也能執行。cmd 沒辦法處理路徑裡的 `"` 和 `%`：安裝資料夾的路徑有這兩個字元時，安裝版不寫 `agy-hook-snippet.json`（只留一行警告），原始碼版的 `hook-snippet -- --agy` 會印出錯誤。
 - 你自己開的 agy 每次 `agy -p` 都是新的對話，結束（Stop）時就從專案列的工作階段數拿掉，下一個事件再加回來。主控的回合結束不拿掉（主控座位還在等那個對話）。
 - hook 不輸出任何東西、永遠正常結束，不會影響 agy 的權限判斷。

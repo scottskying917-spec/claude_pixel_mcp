@@ -6,7 +6,7 @@
   "license": "MIT",
   "private": true,
   "type": "module",
-  "main": "dist-electron/main/index.js",
+  "main": "dist-electron/main/boot.js",
   "scripts": {
     "sprites": "node scripts/build-sprites.ts",
     "sfx": "node scripts/build-sfx.ts",

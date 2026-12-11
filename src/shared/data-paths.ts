@@ -42,6 +42,9 @@ export const CUSTOM_SOUND_FILES: readonly { name: string; mime: CustomSoundMime 
 ];
 export const CUSTOM_SOUND_NAMES: readonly string[] = CUSTOM_SOUND_FILES.map((f) => f.name);
 
+/** The drift log's file name (src/shared/drift.ts). */
+export const DRIFT_LOG_NAME = 'drift.jsonl';
+
 /** `isolated` reads every source from one data dir (tests, verify runs); `default` reads the user's real files. */
 export type DataMode = 'isolated' | 'default';
 
@@ -78,6 +81,11 @@ export interface DataPaths {
   codexSessionsDir: string;
   /** The AI 找我 log (M3 D4), next to the app's other files. Not a doctor source. */
   findMeLog: string;
+  /**
+   * What a CLI sent that the hook or the status line could not read (12/11, src/shared/drift.ts), next to the app's
+   * other files. The doctor reads it, and the file it is set aside as, apart from the sources.
+   */
+  driftLog: string;
   /** Folder where optional custom sound (`find-me-sound.wav|mp3|ogg`) lives: dataDir in isolated mode, userData in default. */
   customSoundDir: string;
   /** The workflow board's settings (M8), next to the app's other files. Not a doctor source. */
@@ -138,6 +146,7 @@ export function resolveDataPaths({ dataDir, homeDir, userDataDir, projectDir, co
       claudeProjectsDir: join(dataDir, 'claude-projects'),
       codexSessionsDir: join(dataDir, 'codex-sessions'),
       findMeLog: join(dataDir, 'find-me.jsonl'),
+      driftLog: join(dataDir, DRIFT_LOG_NAME),
       customSoundDir: dataDir,
       workflowFile: join(dataDir, 'workflow.json'),
       workflowRules: join(dataDir, 'claude-rules', RULES_FILE_NAME),
@@ -159,6 +168,7 @@ export function resolveDataPaths({ dataDir, homeDir, userDataDir, projectDir, co
     claudeProjectsDir: join(homeDir, '.claude', 'projects'),
     codexSessionsDir: join(homeDir, '.codex', 'sessions'),
     findMeLog: join(userDataDir, 'find-me.jsonl'),
+    driftLog: join(userDataDir, DRIFT_LOG_NAME),
     customSoundDir: userDataDir,
     workflowFile: join(userDataDir, 'workflow.json'),
     workflowRules: join(homeDir, '.claude', 'rules', RULES_FILE_NAME),

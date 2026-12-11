@@ -184,6 +184,7 @@ describe('createSetupService', () => {
       homeDir: paths.setupHome,
       now: NOW,
       runShell: async () => ({ stdout: Buffer.from('mine\n'), status: 0 }),
+      recordDrift: () => undefined,
       writeFile: writeTextAtomicSync,
     });
 

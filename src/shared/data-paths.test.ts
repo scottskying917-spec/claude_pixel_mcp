@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { join, resolve, sep } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { APP_NAME, APP_USER_MODEL_ID, DATA_SOURCE_IDS, appUserModelId, defaultUserDataDir, displayPath, expandHome, resolveDataPaths } from './data-paths.ts';
 
@@ -138,6 +138,16 @@ describe('agyModels', () => {
 
   it('is not a doctor source: the doctor still lists five (e2e/m1-u2 asserts it)', () => {
     expect(DATA_SOURCE_IDS).toEqual(['statusline', 'agyUsage', 'events', 'state', 'cabinet']);
+  });
+});
+
+describe('driftLog (12/11)', () => {
+  it('isolated: drift.jsonl in the data dir; default: in userData beside events.jsonl; never a doctor source', () => {
+    expect(resolveDataPaths({ dataDir, homeDir: home, userDataDir: userData, projectDir: project }).driftLog).toBe(join(dataDir, 'drift.jsonl'));
+    const paths = resolveDataPaths({ homeDir: home, userDataDir: userData, projectDir: project });
+    expect(paths.driftLog).toBe(join(userData, 'drift.jsonl'));
+    expect(dirname(paths.driftLog)).toBe(dirname(paths.sources.events!));
+    expect(DATA_SOURCE_IDS).not.toContain('driftLog');
   });
 });
 
